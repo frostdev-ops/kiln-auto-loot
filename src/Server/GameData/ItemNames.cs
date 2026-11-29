@@ -48,8 +48,10 @@ internal static class ItemNames
         try
         {
             if (!Items.Available) return map;
+            // Kiln 0.2.0-dev.31.35: DisplayName is never null (a name made from the debug name when nothing names the item);
+            // DisplayNameSource says whether a source does, else the next step (Kiln's text catalog) may
             foreach (var i in Items.All)
-                if (i.DisplayName is { Length: > 0 } d) map.TryAdd(i.Id.Value, d);
+                if (i.DisplayNameSource != DisplayNameSource.Derived && i.DisplayName is { Length: > 0 } d) map.TryAdd(i.Id.Value, d);
         }
         catch (Exception e) when (e is KilnUnavailableException or NotSupportedException or InvalidOperationException) { }
         return map;

@@ -1,4 +1,4 @@
-<Project Sdk="Kiln.Sdk/0.2.0-dev.30.6">
+<Project Sdk="Kiln.Sdk/0.2.0-dev.31.35">
   <!-- Lab probe of Kiln Auto Loot's smashing and world data (stack size, backpack recipes), player-free, on a lab dedicated
        server. Not part of the mod: it compiles the mod's own smash and world-data files and ships its own copy of the
        smash program (deploy it without the mod: both would register program 86bdce19).

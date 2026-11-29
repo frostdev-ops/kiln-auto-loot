@@ -1,4 +1,4 @@
-<Project Sdk="Kiln.Sdk/0.2.0-dev.30.6">
+<Project Sdk="Kiln.Sdk/0.2.0-dev.31.35">
   <!-- Lab probe of Kiln Auto Loot's loot loop and the bag rules (keepFreeSlots), player-free, on a lab dedicated server.
        Not part of the mod: it compiles the mod's own loot loop (src/Server/LootLoop.cs with KilnGame, the real game
        layer) and runs it for a spawned 1_Player stand-in among plants, crops, creature piles and corpses.
