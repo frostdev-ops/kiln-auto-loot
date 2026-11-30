@@ -1365,7 +1365,7 @@ internal sealed class LootLoop
         string? why = null;   // a watched target's lasting reason to stay (its kiln.log line)
         // a pickup that carries an item is judged by that item, not by the one its template names: the game may give it
         // its item at the spawn (the Archaic Essence orbs a Shroud creature drops name Wood Logs in their template, and
-        // the skip list left every one of them while Wood Logs were on it; HadToRegister, 0.2.14)
+        // the skip list left every one of them while Wood Logs were on it; HadToRegister, 0.2.14, fixed in 0.2.15)
         var judged = liveItem != 0 && (rule.Yield.Count != 1 || rule.Yield[0] != liveItem) ? rule with { Yield = [liveItem] } : rule;
         var verdict = LootRules.Decide(judged, released: false, d2, s, p.Filter, out var noticeItem, gp.NearBase);
         var wanted = verdict == Verdict.Allowed;

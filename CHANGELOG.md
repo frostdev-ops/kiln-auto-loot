@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.15
+- **Archaic Essence orbs in the Shroud are picked up with Wood Logs on your skip list.** The little glowing orbs
+  some Shroud creatures leave name Wood Logs in the game's data; the game gives each its Archaic Essence only when it
+  drops. The skip list went by that name and left every orb. Things on the ground are now judged by what they really
+  hold, so the orbs are taken and your Wood Logs still stay where they lie.
+- **The crates, sacks and bags of scavenger camps break too.** Their names say "enemy camp", and the mod kept anything
+  with "enemy" in its name whole (that word is meant for spawners and nests). The plain crates now break like any
+  other; the camp crates, sacks and bags players can also build break with "Also buildable furniture" on, away from
+  a base. Beds, lights, tents, banners and cages stay.
+- **The counter log says why something was not smashed.** With the counter log on, `kiln-auto-loot.log` now has a
+  line when you step into a base (nothing is smashed there) and one for each kind of buildable furniture left
+  standing, saying whether "Also buildable furniture" is off or you are near a base.
+- Thanks to HadToRegister for the reports.
+- Requires Kiln 0.2.0-dev.31.35 or later.
+
 ## 0.2.14
 - **Uses Kiln 0.2.0-dev.31.35's display names; needs Kiln 0.2.0-dev.31.35 or later.** Kiln 0.2.0-dev.31.35 gives every
   item a display name, making one from the item's internal name when nothing names it. The mod now asks Kiln where a
