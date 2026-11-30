@@ -12,12 +12,15 @@ public static class GenericDrops
     /// the item table does not know) is ground loot. Its yield is the item.</summary>
     public static TemplateRule? Live(TemplateRule rule, uint item, ItemTable items, QuestItems quest)
     {
-        if (item == 0) return null;
+        if (item == 0 || IsQuestThing(item, items, quest)) return null;
         var known = items.TryGet(item, out var row);
-        var collectionPiece = known && row.Internal.StartsWith("Collection_", StringComparison.OrdinalIgnoreCase);
-        if (quest.Contains(item) && !collectionPiece) return null;
         var group = known && TemplateRules.IsCollectibleItem(row.Category, row.Internal) ? Group.Collectible : Group.Ground;
         var flags = group == Group.Ground && known && TemplateRules.IsStoneName(row.Internal) ? TemplateFlags.Stone : TemplateFlags.None;
         return rule with { Group = group, Flags = flags | TemplateFlags.Generic, Yield = [item] };
     }
+
+    /// <summary>A quest item that is not a collection piece: a pickup carrying it stays for the player (as for a quest
+    /// item lying about, TemplateRules), whatever its template names.</summary>
+    public static bool IsQuestThing(uint item, ItemTable items, QuestItems quest) =>
+        quest.Contains(item) && !(items.TryGet(item, out var row) && row.Internal.StartsWith("Collection_", StringComparison.OrdinalIgnoreCase));
 }

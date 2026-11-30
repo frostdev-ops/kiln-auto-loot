@@ -228,6 +228,9 @@ internal sealed class LoopRig
     public static readonly Guid Fish = new("11111111-0000-0000-0000-000000000012");    // fish swimming free, a pickup of item 50
     public static readonly Guid Vukah = new("11111111-0000-0000-0000-000000000013");   // corpse (no drop flag), yield flint + twigs
     public static readonly Guid EliteCorpse = new("11111111-0000-0000-0000-000000000014"); // an elite enemy's corpse
+    // ground pickup with a stock of its own: its pickup names Twigs (1, a stand-in), its stock holds an apple (6), as a
+    // Chinese New Year flower names Pink Lily and holds a Fern
+    public static readonly Guid Flower = new("11111111-0000-0000-0000-000000000015");
     public static readonly Guid Unknown = new("11111111-0000-0000-0000-0000000000ff");
 
     public const string TemplatesText =
@@ -251,7 +254,8 @@ internal sealed class LoopRig
         "11111111-0000-0000-0000-000000000011\tlivestock\t\tPLACEMENT_HELPER_T1_Animal_Farm_Goat_Test\t\n" +
         "11111111-0000-0000-0000-000000000012\tfish\tanimal\tAnimal_wildlife_Fish_T1_common_01_Test\t50\n" +
         "11111111-0000-0000-0000-000000000013\tcorpse\t\tLootContainer_Enemy_Corpse_Vukah_Test\t7,1\n" +
-        "11111111-0000-0000-0000-000000000014\tcorpse\telite\tLootContainer_Enemy_Skeleton_Elite_Test\t7\n";
+        "11111111-0000-0000-0000-000000000014\tcorpse\telite\tLootContainer_Enemy_Skeleton_Elite_Test\t7\n" +
+        "11111111-0000-0000-0000-000000000015\tground\t\tLootPickup_ChineseNewYear_flower_Test\t1,6\n";
 
     public static readonly string[] OfferInv = [LootLoop.OfferComponent, LootLoop.InventoryComponent];
 

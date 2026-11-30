@@ -345,6 +345,7 @@ internal sealed class LootLoop
     {
         _players.Clear();
         _templates.Clear();
+        _judged.Clear();
         _critters.Reset();
         _fish.Reset();
         _left.Reset();
@@ -791,6 +792,13 @@ internal sealed class LootLoop
                 return;
             }
             rule = live;
+        }
+        else if (liveItem != 0 && GenericDrops.IsQuestThing(liveItem, _data.Items, _data.Quest))
+        {
+            // the quest rule by the item it carries, as the skip list (PickupTarget, JudgedBy): its template may name a
+            // stand-in the game replaces at the spawn
+            ProbeTrace.Note(e, $"pickup: left, it carries a quest item ({liveItem})");
+            return;
         }
         // a fish is grabbed as the pickup it is; without one the game shows nothing to grab (the container path holds
         // it)
@@ -1357,17 +1365,36 @@ internal sealed class LootLoop
 
     // ---------------------------------------------------------------- pickup path
 
+    // JudgedBy's rules, per template and carried item: no new rule for every pickup in every scan
+    private readonly Dictionary<(Guid Template, uint Item), (TemplateRule Source, TemplateRule Judged)> _judged = new();
+    private const int MaxJudged = 4096;
+
+    /// <summary>The rule a pickup is judged by. One without an inventory of its own gives the item it carries and nothing
+    /// else, so that item is its whole yield, whatever its template names: the game may give it its item at the spawn
+    /// (the Archaic Essence orbs a Shroud creature drops name Wood Logs in their template, and the skip list left every
+    /// one of them while Wood Logs were on it; HadToRegister, 0.2.14, fixed in 0.2.15). One with an inventory of its own
+    /// hands that inventory over, which the item it carries need not name (a Chinese New Year flower's pickup names Pink
+    /// Lily, its stock holds a Fern): it keeps its template's yield, and the item it carries is judged too (the item
+    /// filter). No item yet: its template.</summary>
+    private TemplateRule JudgedBy(TemplateRule rule, uint liveItem, bool withInventory)
+    {
+        if (liveItem == 0 || withInventory || (rule.Yield.Count == 1 && rule.Yield[0] == liveItem)) return rule;
+        if (_judged.TryGetValue((rule.Guid, liveItem), out var known) && ReferenceEquals(known.Source, rule)) return known.Judged;
+        if (_judged.Count >= MaxJudged) _judged.Clear();
+        var judged = rule with { Yield = [liveItem] };
+        _judged[(rule.Guid, liveItem)] = (rule, judged);
+        return judged;
+    }
+
     private void PickupTarget(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, float d2, uint item, WorldPosition at,
         uint liveItem = 0, double dy = 0)
     {
         var s = p.Settings;
         var watch = WatchOf(p, rule);   // critters, and fish while Fish is on: one kiln.log line each
         string? why = null;   // a watched target's lasting reason to stay (its kiln.log line)
-        // a pickup that carries an item is judged by that item, not by the one its template names: the game may give it
-        // its item at the spawn (the Archaic Essence orbs a Shroud creature drops name Wood Logs in their template, and
-        // the skip list left every one of them while Wood Logs were on it; HadToRegister, 0.2.14, fixed in 0.2.15)
-        var judged = liveItem != 0 && (rule.Yield.Count != 1 || rule.Yield[0] != liveItem) ? rule with { Yield = [liveItem] } : rule;
-        var verdict = LootRules.Decide(judged, released: false, d2, s, p.Filter, out var noticeItem, gp.NearBase);
+        var withInventory = _game.HasInventory(e);
+        var verdict = LootRules.Decide(JudgedBy(rule, liveItem, withInventory), released: false, d2, s, p.Filter, out var noticeItem,
+            gp.NearBase);
         var wanted = verdict == Verdict.Allowed;
         if (!wanted)
         {
@@ -1410,7 +1437,6 @@ internal sealed class LootLoop
             wanted = false;
             why = "a bag rule (no room for it, or a carry limit)";
         }
-        var withInventory = _game.HasInventory(e);
         ProbeTrace.Note(e, $"pickup: wanted after the item, rarity and bag rules: {wanted} (amount {details.Amount}, " +
                            $"rarity {details.Rarity}, own inventory {withInventory})");
         // takeInPlace off: static pickups (with an inventory) cannot be pulled: only within 0.75 m.

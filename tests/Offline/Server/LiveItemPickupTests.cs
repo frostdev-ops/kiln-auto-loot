@@ -35,6 +35,44 @@ public sealed class LiveItemPickupTests
     }
 
     [Fact]
+    public void A_pickup_with_an_inventory_of_its_own_keeps_its_template_yield()
+    {
+        // its pickup names Twigs (1), its stock holds an apple (6, on the skip list): the take hands the stock over, so
+        // the item the pickup carries is not all it gives (review of 0.2.15: the event flowers' stock fell out of the
+        // skip check)
+        var rig = new LoopRig(s => s.SkipList = "=Apple");
+        rig.Game.Add(LoopRig.Flower, 3, LoopRig.OfferInv, pickupItem: 1).Offer = new Offer(true, false, 77);
+        rig.ScanFor(3000);
+        Assert.Empty(rig.Game.Loots);
+        Assert.Empty(rig.Game.Interacts);
+        Assert.True(rig.Loop.Counters.YieldSkipped > 0);
+    }
+
+    [Fact]
+    public void A_static_pickup_carrying_another_item_than_its_template_names_is_still_judged_by_its_template()
+    {
+        // template yield: an apple (6, on the skip list); the live pickup carries flint (7), its inventory the apple
+        var rig = new LoopRig(s => s.SkipList = "=Apple");
+        rig.Game.Add(LoopRig.Mushroom, 3, LoopRig.OfferInv, pickupItem: 7).Offer = new Offer(true, false, 77);
+        rig.ScanFor(3000);
+        Assert.Empty(rig.Game.Loots);
+    }
+
+    [Fact]
+    public void A_pickup_carrying_a_quest_item_stays_whatever_its_template_names()
+    {
+        // template yield: Twigs (1); the live pickup carries the Old Key (4), a quest item
+        var rig = new LoopRig(quest: [4]);
+        rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 4);
+        rig.ScanFor(3000);
+        Assert.Empty(rig.Game.Loots);
+        // the same pickup carrying its own item is taken
+        rig.Game.Add(LoopRig.Twig, 4, [], pickupItem: 1);
+        rig.ScanFor(3000);
+        Assert.Single(rig.Game.Loots.Select(l => l.Host).Distinct());
+    }
+
+    [Fact]
     public void A_pickup_without_a_live_item_is_still_judged_by_its_template()
     {
         var rig = new LoopRig(s => s.SkipList = "=Twigs");
