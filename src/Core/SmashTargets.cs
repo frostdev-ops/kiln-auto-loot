@@ -60,12 +60,18 @@ internal static class SmashTargets
         return shared ? SmashKind.Shared : SmashKind.Smash;
     }
 
-    /// <summary>The part of a name the Keep words are looked for in. A scavenger camp's own props
+    /// <summary>The part of a name the Keep words are looked for in. A scavenger camp's own crates, sacks and bags
     /// ("Prop_Enemy_Camp_Box_02_A", "..._Sack_01_A", "..._Bag_01_A") carry "enemy" only to say whose camp they are in, so
-    /// the prefix is left out there: their crates, sacks and bags are clutter like any other, while the camp's bed, lights
-    /// and tents still meet their own Keep words, and its tents, pipes, rolls and cages have no clutter word.</summary>
-    private static string KeepWordsOf(string lowerName) =>
-        lowerName.StartsWith("prop_enemy_camp_", StringComparison.Ordinal) ? lowerName["prop_enemy_camp_".Length..] : lowerName;
+    /// the prefix is left out there when the rest of the name has a clutter word: they are clutter like any other, while
+    /// the rest still meets its own Keep words (a bed, lights, a spawner or nest). The camp's tents, pipes, rolls and
+    /// cages have no clutter word and keep "enemy", also should the game give them loot that drops when they break.</summary>
+    private static string KeepWordsOf(string lowerName)
+    {
+        const string camp = "prop_enemy_camp_";
+        if (!lowerName.StartsWith(camp, StringComparison.Ordinal)) return lowerName;
+        var rest = lowerName[camp.Length..];
+        return HasClutterWord(rest) ? rest : lowerName;
+    }
 
     /// <summary>A resource node of stone (boulders, and coal and ore for the game's tools).</summary>
     private static bool IsStoneNode(TemplateFacts t) =>

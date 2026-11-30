@@ -545,6 +545,11 @@ public class SmashTargetsTests
                      "Prop_Banner_Enemy_Camp_Ground01a", "Prop_Enemy_Camp_Cage_Critter", "Prop_Enemy_Camp_Pipe_01_A",
                      "Prop_Enemy_Camp_Roll_01_A", "Spawnpoints_Enemy_Spawner_Box_Trigger" })
             Assert.Null(Kind(n));
+        // the camp words let only its crates, sacks and bags through: a tent, cage or spawner a game update gives loot
+        // that drops when it breaks still stays (review of 0.2.15)
+        foreach (var n in new[] { "Prop_Enemy_Camp_Tent_01_A", "Prop_Enemy_Camp_Cage_Critter", "Prop_Enemy_Camp_Pipe_01_A",
+                     "Prop_Enemy_Camp_Spawner_Box_01", "Prop_Enemy_Camp_Nest_Sack_01" })
+            Assert.Null(Kind(n, ["Destructible", "RandomLootOnDestroy"]));
     }
 
     [Fact]
