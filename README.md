@@ -100,7 +100,7 @@ notes run in each player's game.
   mods and creatures keep theirs.
 
 ## Requirements
-Kiln 0.2.0-dev.30.6 or later, on the server and (for the window, the keys and the notes) in each player's game.
+Kiln 0.2.0-dev.31.35 or later, on the server and (for the window, the keys and the notes) in each player's game.
 
 ## Building
 ```sh

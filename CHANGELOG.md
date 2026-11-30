@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.14
+- **Uses Kiln 0.2.0-dev.31.35's display names; needs Kiln 0.2.0-dev.31.35 or later.** Kiln 0.2.0-dev.31.35 gives every
+  item a display name, making one from the item's internal name when nothing names it. The mod now asks Kiln where a
+  name comes from (DisplayNameSource) and takes Kiln's catalog names only for items a source really names. A server
+  whose catalog names nothing still gets its item names from Kiln's text catalog, as before, instead of names made
+  from internal names.
+- Requires Kiln 0.2.0-dev.31.35 or later.
+
 ## 0.2.13
 - **Plants and corpses are collected again with "Keep bag slots free" on.** With the setting at anything above 0,
   bushes, herbs, reeds, ripe crops and the piles creatures leave (bones, bat fur, critter parts) were never collected,
