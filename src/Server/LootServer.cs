@@ -483,6 +483,7 @@ internal sealed class LootServer(Data data)
                 continue;
             }
             _smash.Hit = _config.Value.CounterLog ? (t, kind, sw) => SmashLine(entity, t, kind, sw) : null;
+            _smash.Skipped = _config.Value.CounterLog ? SmashLeftLine : null;
             var started = LootLoop.StopwatchMicros();
             if (due) _smash.Run(entity, at, state.Settings, _config.Value.Limits);
             else _smash.Resume(entity, at, state.Settings, _config.Value.Limits);
@@ -501,6 +502,12 @@ internal sealed class LootServer(Data data)
     private void SmashLine(EntityId player, SmashTarget t, SmashKind kind, SmashSwitches sw) =>
         _diag?.Write($"smash: player {player} hit {Spawn.Template(t.Template)?.Name ?? t.Template.ToString()} as " +
                      $"{SmashTable.WordOf(kind)} (stones {B(sw.Stones)}, buildables {B(sw.Buildables)}, trees {B(sw.Trees)}, hives {B(sw.Hives)})");
+
+    /// <summary>counterLog: why a pass smashed nothing (a save zone) or left a buildable prop, once each (Smash.Skipped).</summary>
+    private void SmashLeftLine(EntityId player, Guid? template, string why) =>
+        _diag?.Write(template is { } g
+            ? $"smash: player {player} left {Spawn.Template(g)?.Name ?? g.ToString()}: {why}"
+            : $"smash: player {player} {why}");
 
     /// <summary>counterLog: the switches a player's settings came with, as the server applies them.</summary>
     private void SettingsLine(EntityId player, string how)

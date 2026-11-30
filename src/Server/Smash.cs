@@ -130,6 +130,18 @@ internal sealed class Smash
     /// <summary>Told after each hit (the debug log while counterLog is on): the target, its kind and the switches used.</summary>
     public Action<SmashTarget, SmashKind, SmashSwitches>? Hit { get; set; }
 
+    /// <summary>Told why nothing or a prop is left (the debug log while counterLog is on): the player, the template (null:
+    /// the whole pass) and the reason. Once each time a player enters a save zone, and once per player, template and
+    /// reason in a world session for furniture players can build that the switch or a nearby base leaves standing.</summary>
+    public Action<EntityId, Guid?, string>? Skipped { get; set; }
+
+    public const string InSaveZoneNote = "in a base (a Flame Altar's safe zone): nothing is smashed while you stand there";
+    public const string BuildablesOffNote = "furniture players can build: left while 'Also buildable furniture' is off";
+    public const string NearBaseNote = "furniture players can build: left while you are near a base (your build cursor is in a build zone)";
+    private const int MaxNotes = 4096;
+    private readonly HashSet<uint> _inSaveZone = new();
+    private readonly HashSet<(uint Player, Guid Template, bool Near)> _noted = new();
+
     /// <summary>At ServerStartedEvent (per hosted world).</summary>
     public void Start()
     {
@@ -151,6 +163,8 @@ internal sealed class Smash
         _tries.Clear();
         _known.Clear();
         _sight.Clear();
+        _inSaveZone.Clear();
+        _noted.Clear();
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
@@ -162,7 +176,12 @@ internal sealed class Smash
         LastRun = default;
         var sw = SmashSwitches.Of(s, limits);
         if (sw.Off) return;                                       // smashing off or no radius: nothing found
-        if (_world.InSaveZone(player)) return;                    // nothing at all in a save zone
+        if (_world.InSaveZone(player))                            // nothing at all in a save zone
+        {
+            if (_inSaveZone.Add(player.Value)) Skipped?.Invoke(player, null, InSaveZoneNote);
+            return;
+        }
+        _inSaveZone.Remove(player.Value);
 
         var now = _nowMs();
         var table = Table;
@@ -176,6 +195,19 @@ internal sealed class Smash
         var pass = new Pass(_world.Within(_candidates, position, sw.Radius), now);   // nearest first
         Slice(player, position, pass, s, sw, table, now);
         if (!pass.Done) _passes[player.Value] = pass;
+    }
+
+    /// <summary>A buildable prop the switch or a nearby base leaves (the kinds smashed only with buildable furniture on and
+    /// away from a base): told once per player, template and reason. <paramref name="near"/> is what the pass already asked
+    /// (null: not asked, the switch decided).</summary>
+    private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, bool? near)
+    {
+        if (Skipped is null || kind is not (SmashKind.Shared or SmashKind.StoneShared)) return;
+        if (kind == SmashKind.StoneShared && !sw.Stones) return;   // the stones switch leaves it: not about furniture
+        var isNear = sw.Buildables && near == true;
+        if (sw.Buildables && !isNear) return;
+        if (_noted.Count >= MaxNotes || !_noted.Add((player.Value, template, isNear))) return;
+        Skipped(player, template, isNear ? NearBaseNote : BuildablesOffNote);
     }
 
     /// <summary>At the start of every server step, before any player's Run or Resume (LootServer.SmashStep): the step's
@@ -266,7 +298,12 @@ internal sealed class Smash
             }
             ProbeTrace.Note(e, $"smash: {kind}, wanted {SmashRules.Wants(kind, sw, NearBuildZone)} (stones {sw.Stones}, " +
                                $"buildables {sw.Buildables}, trees {sw.Trees}, hives {sw.Hives}), may hit {MayHit(target, now)}");
-            if (!SmashRules.Wants(kind, sw, NearBuildZone) || !MayHit(target, now)) continue;
+            if (!SmashRules.Wants(kind, sw, NearBuildZone))
+            {
+                NoteLeft(player, target.Template, kind, sw, near);
+                continue;
+            }
+            if (!MayHit(target, now)) continue;
             // out of reach now (a pass that goes on after the player moved, or the radius was lowered): no ray for it
             var dist = target.Position.DistanceTo(position);
             if (dist > sw.Radius) continue;

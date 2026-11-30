@@ -231,6 +231,54 @@ public sealed class SmashRunTests
         Assert.False(HitOnce(TSmash, S()));
     }
 
+    // ---- 0.2.15: the counter log says why nothing or a buildable prop was left (HadToRegister: a cellar's lying barrel
+    // and bales stayed while the rest broke, and nothing in the log said why)
+
+    private List<(Guid? Template, string Why)> Notes()
+    {
+        var notes = new List<(Guid?, string)>();
+        _smash.Skipped = (_, template, why) => notes.Add((template, why));
+        return notes;
+    }
+
+    [Fact] public void A_save_zone_is_noted_once_each_time_the_player_enters_it()
+    {
+        var notes = Notes();
+        _world.Add(TSmash, 2);
+        _world.SaveZone = true;
+        Run(S());
+        _now += 1000; Run(S());
+        var (template, why) = Assert.Single(notes);
+        Assert.Null(template);
+        Assert.Contains("safe zone", why);
+        _world.SaveZone = false;
+        _now += 1000; Run(S());
+        _world.SaveZone = true;
+        _now += 1000; Run(S());
+        Assert.Equal(2, notes.Count);
+    }
+
+    [Fact] public void A_buildable_prop_left_is_noted_once_per_template_and_reason()
+    {
+        var notes = Notes();
+        _world.Add(TShared, 3);
+        _world.Add(TShared, 4);
+        _world.Add(TSmash, 5);
+        Run(S(x => x.SmashBuildables = false));
+        _now += 2000; Run(S(x => x.SmashBuildables = false));
+        var (template, why) = Assert.Single(notes);
+        Assert.Equal(TShared, template);
+        Assert.Contains("Also buildable furniture", why);
+        Assert.Equal(0, _world.BuildZoneCalls);   // the switch says it: the build zone is not asked for the note
+        _world.BuildZone = true;
+        _now += 2000; Run(S());
+        Assert.Equal(2, notes.Count);
+        Assert.Contains("near a base", notes[1].Why);
+        _smash.Stop();
+        _now += 2000; Run(S());
+        Assert.Equal(3, notes.Count);   // a new world session notes it again
+    }
+
     [Fact] public void World_props_are_hit_near_a_build_zone()
     {
         _world.BuildZone = true;
