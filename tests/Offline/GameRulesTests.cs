@@ -534,6 +534,20 @@ public class SmashTargetsTests
     }
 
     [Fact]
+    public void The_crates_sacks_and_bags_of_scavenger_camps_are_clutter()
+    {
+        // "enemy" keeps spawners and nests whole; in the name of a camp's own clutter it only says whose camp it is
+        Assert.Equal(SmashKind.Smash, Kind("Prop_Enemy_Camp_Box_02_A"));
+        Assert.Equal(SmashKind.Smash, Kind("Prop_Enemy_Camp_Sack_01_A", ["Destructible", "RandomLootOnDestroy"]));
+        Assert.Equal(SmashKind.Shared, Kind("Prop_Enemy_Camp_Bag_01_A", ["Destructible", "RandomLootOnDestroy"], buildable: true));
+        // the rest of a camp stays: its bed, lights, tents, banners, cages, pipes and rolls
+        foreach (var n in new[] { "Prop_Enemy_Camp_Bed_01_A", "Prop_Enemy_Camp_Lights_01_A", "Prop_Enemy_Camp_Tent_01_A",
+                     "Prop_Banner_Enemy_Camp_Ground01a", "Prop_Enemy_Camp_Cage_Critter", "Prop_Enemy_Camp_Pipe_01_A",
+                     "Prop_Enemy_Camp_Roll_01_A", "Spawnpoints_Enemy_Spawner_Box_Trigger" })
+            Assert.Null(Kind(n));
+    }
+
+    [Fact]
     public void Buildable_props_are_shared()
     {
         Assert.Equal(SmashKind.Shared, Kind("Prop_Destructible_Furniture_Barrel02_A", buildable: true));
