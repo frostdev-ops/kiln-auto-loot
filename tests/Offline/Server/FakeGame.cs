@@ -263,6 +263,8 @@ internal sealed class LoopRig
     public FakeGame Game { get; } = new();
     public List<(EntityId Player, Net.NoticeMsg Msg)> Notices { get; } = [];
     public List<string> KeyLines { get; } = [];
+    /// <summary>The counter log lines (LootLoop.CounterLine; written only with the server's counterLog on).</summary>
+    public List<string> CounterLines { get; } = [];
     public LootLoop Loop { get; }
     public EntityId Player { get; }
     public Data Data { get; }
@@ -274,7 +276,10 @@ internal sealed class LoopRig
         ItemTable? items = null, bool hasMod = true, uint[]? skipIds = null, uint[]? onlyIds = null)
     {
         Data = new Data(TemplateTable.Parse(new StringReader(TemplatesText)), items ?? Fixtures.Items(), Fixtures.Quest(quest ?? []));
-        Loop = new LootLoop(Game, Clock, Data, (p, m) => Notices.Add((p, m)), KeyLines.Add, () => Game.Micros);
+        Loop = new LootLoop(Game, Clock, Data, (p, m) => Notices.Add((p, m)), KeyLines.Add, () => Game.Micros)
+        {
+            CounterLine = CounterLines.Add,
+        };
         Loop.Configure(server ?? new ServerSettings());
         Player = Game.AddPlayer();
         var s = new PersonalSettings();

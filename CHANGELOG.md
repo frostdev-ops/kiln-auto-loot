@@ -4,8 +4,10 @@
 - **The counter log says when your skip list leaves a crop or plant.** With the counter log on, `kiln-auto-loot.log`
   gets one line for each kind of crop or plant left because something it gives is on your skip list, naming the
   item (a planted berry bush gives Purple Berries). After you change your settings the line comes again for anything
-  the list still leaves, so a log shows whether an edit worked.
-- **The settings line in the counter log shows your whole skip list.** It was cut after 80 characters.
+  the list still leaves, so a log shows whether an edit worked (up to 200 of these lines per world, so a busy server's log
+  stays small). With the counter log off nothing is written.
+- **The settings line in the counter log shows your whole skip list.** It was cut after 80 characters; now only a
+  very long list is shortened (after about 4,000 characters, saying how many entries more it has).
 - Nothing else changes: a crop whose harvest is on your skip list still stays, as before.
 - Thanks to HadToRegister for the report.
 - Requires Kiln 0.2.0-dev.31.35 or later.

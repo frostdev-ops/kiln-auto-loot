@@ -98,6 +98,15 @@ internal sealed class LootLoop
     private readonly HashSet<(EntityId Player, ulong Key, ulong Slot, string State)> _moveNotes = [];
     private int _moveLines;
     private bool _moveCapSaid;
+    private int _skipLeftLines;   // SkipLeftLine's lines in this world
+    private bool _skipLeftCapSaid;
+
+    /// <summary>Counter log lines (kiln-auto-loot.log, not kiln.log), written only while the server's counterLog is on;
+    /// null = none. Tick thread.</summary>
+    public Action<string>? CounterLine { get; set; }
+
+    /// <summary>Crop and plant "left by the skip list" lines per world, then one cap line (as the critter lines).</summary>
+    public const int MaxSkipLeftLines = CritterWatch.MaxLines;
 
     /// <summary>What one server step of the scan did (the "slow scan" line).</summary>
     private struct StepWork
@@ -352,6 +361,8 @@ internal sealed class LootLoop
         _moveNotes.Clear();
         _moveLines = 0;
         _moveCapSaid = false;
+        _skipLeftLines = 0;
+        _skipLeftCapSaid = false;
         _unread.Reset();
         _spotsSaid.Clear();
         if (_near is { } near) StopNear(near);
@@ -1322,11 +1333,25 @@ internal sealed class LootLoop
     }
 
     /// <summary>A crop or plant the skip list leaves: one line per player, template and item, said again after the
-    /// player's settings change (Recompute), so a log shows whether the list still leaves it after an edit.</summary>
+    /// player's settings change (Recompute), so a log shows whether the list still leaves it after an edit.
+    /// Counter log only (<see cref="CounterLine"/>, nothing while counterLog is off), at most
+    /// <see cref="MaxSkipLeftLines"/> in a world, then one cap line.</summary>
     private void SkipLeftLine(PlayerLoot p, TemplateRule rule, uint item)
     {
-        if (p.SkipLeftTold.Count >= PlayerLoot.SkipLeftMemory || !p.SkipLeftTold.Add((rule.Guid, item))) return;
-        _keyLine($"loot: player {p.Entity} left {rule.Name}: it gives {ItemName(item)}, which is on your skip list");
+        if (!_server.CounterLog || CounterLine is not { } write || p.SkipLeftTold.Contains((rule.Guid, item))) return;
+        if (_skipLeftLines >= MaxSkipLeftLines)
+        {
+            if (!_skipLeftCapSaid)
+            {
+                _skipLeftCapSaid = true;
+                write($"loot: {MaxSkipLeftLines} \"left by the skip list\" lines in this world; the rest are left out");
+            }
+            return;
+        }
+        if (p.SkipLeftTold.Count >= PlayerLoot.SkipLeftMemory) return;
+        p.SkipLeftTold.Add((rule.Guid, item));
+        _skipLeftLines++;
+        write($"loot: player {p.Entity} left {rule.Name}: it gives {ItemName(item)}, which is on your skip list");
     }
 
     private static string CorpseRefusal(Verdict v, TemplateRule rule, PersonalSettings s) => v switch

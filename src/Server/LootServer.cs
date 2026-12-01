@@ -225,7 +225,7 @@ internal sealed class LootServer(Data data)
         _clock.Advance(0);
         if (_context is not null) _diag ??= new DiagLog(Path.Combine(_context.DataDirectory, "kiln-auto-loot.log"));
         var game = new KilnGame(KeyLine) { SightRays = SightRays };
-        _loop = new LootLoop(game, _clock, Data, SendNotice, KeyLine);
+        _loop = new LootLoop(game, _clock, Data, SendNotice, KeyLine) { CounterLine = text => _diag?.Write(text) };
         _loop.Configure(s);
         _nextCounterLine = _clock.NowMs + CounterLineMs;
         _lastCountedScans = -1;
@@ -525,10 +525,36 @@ internal sealed class LootServer(Data data)
                      $"only \"{Short(s.OnlyList)}\"");
     }
 
-    /// <summary>The whole skip list for the settings line (0.2.16: it was cut at 80 characters, so a log could not show
-    /// what else was on it), a quote written as \" so it cannot end the quoted list. Its size is bounded by the settings
-    /// message (SkipListBounds).</summary>
-    internal static string SkipText(string? text) => string.IsNullOrEmpty(text) ? "" : text.Replace("\"", "\\\"");
+    /// <summary>The skip list for the settings line, whole up to <see cref="MaxSkipText"/> characters (0.2.16: it was cut
+    /// at 80, so a log could not show what else was on it); a longer one ends after its last whole entry within that,
+    /// with how many more there are. A quote is written as \" so it cannot end the quoted list, a line break or other
+    /// control character as a space so it cannot start a log line of its own.</summary>
+    internal static string SkipText(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var cut = text.Length;
+        if (cut > MaxSkipText)
+        {
+            cut = text.LastIndexOf(',', MaxSkipText);   // after the last whole entry within the limit
+            if (cut <= 0) cut = MaxSkipText;
+        }
+        var b = new System.Text.StringBuilder(cut + 24);
+        foreach (var c in text.AsSpan(0, cut))
+        {
+            if (c == '"') b.Append("\\\"");
+            else b.Append(char.IsControl(c) ? ' ' : c);
+        }
+        if (cut < text.Length)
+        {
+            var more = 0;
+            foreach (var entry in text[cut..].Split(',')) if (!string.IsNullOrWhiteSpace(entry)) more++;
+            b.Append(" ... and ").Append(more).Append(" more");
+        }
+        return b.ToString();
+    }
+
+    /// <summary>The most of the skip list one settings line shows (a list at the message bounds is about 25 KB).</summary>
+    internal const int MaxSkipText = 4000;
 
     private static string Short(string? text) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= 80 ? text : text[..80] + "...";
