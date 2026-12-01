@@ -432,6 +432,15 @@ internal sealed class Smash
         _recentHits.Remove(player.Value);
     }
 
+    /// <summary>The player left the world (Players.Left; <see cref="PlayerLeft"/> also runs while one is dead or loading):
+    /// the notices told to this id go too, as the game hands it to the next player who joins (whose game shows each
+    /// notice once ever).</summary>
+    public void PlayerGone(EntityId player)
+    {
+        PlayerLeft(player);
+        _told.RemoveWhere(t => t.Player == player.Value);
+    }
+
     /// <summary>How many more hits the player may have in this second (SmashRules.MaxTargetsPerStep in any second).</summary>
     private int HitsLeft(EntityId player, long now)
     {

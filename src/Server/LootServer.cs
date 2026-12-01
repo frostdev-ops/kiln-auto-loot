@@ -332,7 +332,7 @@ internal sealed class LootServer(Data data)
         Salvage(s => s.Left(p.Entity));
         if (_loop is null) return;
         _loop.Leave(p.Entity);
-        if (_enabled) _smash.PlayerLeft(p.Entity);
+        if (_enabled) _smash.PlayerGone(p.Entity);
     }
 
     /// <summary>Only kept here: the tick applies the latest one per player (ApplySettings), so a flood of messages costs

@@ -354,6 +354,21 @@ public sealed class SmashOriginTests
     }
 
     [Fact]
+    public void A_player_who_takes_a_left_players_entity_id_is_told_too()
+    {
+        // the game hands a leaving player's id to the next one: the server's once-a-session must not skip them (the game
+        // itself shows each notice once ever)
+        _world.Add(TShared, 2, PropOrigin.Placed);
+        Run(S(buildables: true));
+        _smash.PlayerLeft(Player);   // dead or loading (LootServer calls this every step then): still told
+        Run(S(buildables: true));
+        Assert.Equal([SmashNotice.PlayerBuilt], _notices);
+        _smash.PlayerGone(Player);   // left the world
+        Run(S(buildables: true));
+        Assert.Equal([SmashNotice.PlayerBuilt, SmashNotice.PlayerBuilt], _notices);
+    }
+
+    [Fact]
     public void The_counter_log_names_why_a_players_piece_stayed()
     {
         var notes = new List<string>();
