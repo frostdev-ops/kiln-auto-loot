@@ -337,7 +337,7 @@ internal sealed class LootLoop
             return item != 0 ? item : CritterItem(rule) is var bait and not 0 ? bait : null;   // the bait it gives
         if (!has) return null;
         if (rule is not null && !Release.IsPickupPath(rule)) return null;
-        if (item == 0) item = TemplateItem(rule);
+        if (item == 0 && _game.PickupItemFromTemplate) item = TemplateItem(rule);
         return item != 0 ? item : null;
     }
 
@@ -346,8 +346,9 @@ internal sealed class LootLoop
 
     /// <summary>The item a pickup that carries none of its own gives: its template's (the first of its yield, the item
     /// its pickup names). Since Enshrouded's update of 2026-12-01 every pickup the world placed reads item id 0 and the
-    /// game gives it its template's item. 0 = none known, and always for a generic drop (the game sets its item at the
-    /// spawn; one without stays, GenericDrops).</summary>
+    /// game gives it its template's item; only there (IGame.PickupItemFromTemplate): before it, item id 0 is a drop the
+    /// game has not given its item yet, whose template may name a stand-in (the Shroud's orbs name Wood Logs). 0 = none
+    /// known, and always for a generic drop (the game sets its item at the spawn; one without stays, GenericDrops).</summary>
     internal static uint TemplateItem(TemplateRule? rule) =>
         rule is { Yield.Count: > 0 } && (rule.Flags & TemplateFlags.Generic) == 0 ? rule.Yield[0] : 0;
 
@@ -792,8 +793,8 @@ internal sealed class LootLoop
         var liveItem = item;
         // no item of its own (every pickup the world placed, since the game's update of 2026-12-01): the game gives its
         // template's, so the item rules (skip and only lists, focus, rarity, bag) look at that one. liveItem stays 0:
-        // the yield rules judge it by its template (JudgedBy)
-        if (hasPickup && item == 0 && rule.Group != Group.Critter) item = TemplateItem(rule);
+        // the yield rules judge it by its template (JudgedBy). Older builds: no item yet, judged as in 0.2.17
+        if (hasPickup && item == 0 && rule.Group != Group.Critter && _game.PickupItemFromTemplate) item = TemplateItem(rule);
         if (rule.Group == Group.Critter)
         {
             // a critter's pickup names no item (the bait is its default inventory): judged by the bait it gives

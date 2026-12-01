@@ -234,6 +234,7 @@ public sealed class Probe
         public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
         public string? TemplateName(Guid template) => inner.TemplateName(template);
         public string PickupComponent => inner.PickupComponent;
+        public bool PickupItemFromTemplate => inner.PickupItemFromTemplate;
         public bool TryPickupItem(EntityId entity, out uint itemId) => inner.TryPickupItem(entity, out itemId);
         public GroundItem? PickupDetails(EntityId entity) => inner.PickupDetails(entity);
         public bool HasInventory(EntityId entity) => inner.HasInventory(entity);

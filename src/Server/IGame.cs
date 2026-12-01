@@ -88,8 +88,14 @@ internal interface IGame
     /// since Enshrouded's update of 2026-12-01, PickupItem before it. The loop's candidate list.</summary>
     string PickupComponent { get; }
 
+    /// <summary>True on a build whose game gives a pickup with item id 0 its template's item (DynamicRuntimePickupItem,
+    /// since Enshrouded's update of 2026-12-01). False before it: there item id 0 is a pickup the game has not given its
+    /// item yet (a drop just spawned), judged as before (0.2.17), never as its template's item.</summary>
+    bool PickupItemFromTemplate { get; }
+
     /// <summary>The item id of a ground pickup: true when the entity has the build's pickup component. 0 = it carries
-    /// none of its own (since 2026-12-01 a pickup the world placed): the game gives its template's item.</summary>
+    /// none of its own: since 2026-12-01 a pickup the world placed, which the game gives its template's item
+    /// (<see cref="PickupItemFromTemplate"/>); before it, one with no item yet.</summary>
     bool TryPickupItem(EntityId entity, out uint itemId);
 
     /// <summary>A ground pickup's amount and rarity; null when the entity has no pickup, or (since 2026-12-01) its

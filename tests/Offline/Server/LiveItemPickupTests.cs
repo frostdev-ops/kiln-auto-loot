@@ -89,7 +89,7 @@ public sealed class LiveItemPickupTests
     {
         // no entity has PickupItem there; a walk-over drop has no offer either, so only the new list names it
         var rig = new LoopRig();
-        rig.Game.PickupComponent = "DynamicRuntimePickupItem";
+        rig.Game.UpdatedBuild();
         var twig = rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 1);
         Assert.DoesNotContain(LootLoop.PickupComponent, twig.Components);
         rig.ScanFor(3000);
@@ -103,7 +103,7 @@ public sealed class LiveItemPickupTests
     {
         // item id 0 (every pickup the world placed, since the update): the game gives the template's Twigs (1)
         var rig = new LoopRig(s => { s.ItemFilter = KilnAutoLoot.Core.FilterMode.Only; s.OnlyList = "=Twigs"; });
-        rig.Game.PickupComponent = "DynamicRuntimePickupItem";
+        rig.Game.UpdatedBuild();
         var twig = rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 0);
         rig.ScanFor(3000);
         Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
@@ -114,10 +114,28 @@ public sealed class LiveItemPickupTests
     public void A_hand_take_of_a_placed_pickup_names_its_template_s_item()
     {
         var rig = new LoopRig();
+        rig.Game.UpdatedBuild();
         var twig = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 0);
         Assert.Equal(1u, rig.Loop.HandPickupItem(twig.Id));
         // a generic drop without an item names none (the game sets its item at the spawn)
         var generic = rig.Game.Add(LoopRig.Generic, 2, [], pickupItem: 0);
         Assert.Null(rig.Loop.HandPickupItem(generic.Id));
+    }
+
+    [Fact]
+    public void Before_the_update_a_pickup_without_an_item_yet_is_never_taken_as_its_template_s_item()
+    {
+        // item id 0 on the older builds is a drop the game has not given its item yet (its template may name a stand-in,
+        // as the Shroud's orbs name Wood Logs): the only list, the focus and a hand take judge it as 0.2.17 did
+        var rig = new LoopRig(s => { s.ItemFilter = KilnAutoLoot.Core.FilterMode.Only; s.OnlyList = "=Twigs"; });
+        var twig = rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 0);
+        rig.ScanFor(3000);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.True(rig.Loop.Counters.NotListed > 0);
+        Assert.Null(rig.Loop.HandPickupItem(twig.Id));
+        // once the game gives it its item, it is taken
+        rig.Game.Entities[twig.Id].PickupItem = 1;
+        rig.ScanFor(3000);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
     }
 }

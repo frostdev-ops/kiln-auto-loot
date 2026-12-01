@@ -89,13 +89,15 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
 
     public string PickupComponent => Pickup()?.Component ?? LootLoop.PickupComponent;
 
+    public bool PickupItemFromTemplate => Pickup() is { ItemFromTemplate: true };
+
     public bool TryPickupItem(EntityId entity, out uint itemId) => ReadPickup(entity, out itemId, out _, out _);
 
     public GroundItem? PickupDetails(EntityId entity)
     {
         if (!ReadPickup(entity, out var item, out var amount, out var rarity)) return null;
         // a pickup the world placed (item id 0 on the newer builds): its amount and rarity are its template's, not known here
-        if (item == 0 && _pickup is { ItemFromTemplate: true }) return null;
+        if (item == 0 && PickupItemFromTemplate) return null;
         return new GroundItem(Math.Max(1, amount), rarity);
     }
 

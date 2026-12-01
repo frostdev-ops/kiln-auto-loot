@@ -116,7 +116,7 @@ internal sealed class NearReport
             if (rule is null or { Group: Group.Enemy or Group.Boss }) sb.Append(game.IsDead(e) ? "; dead" : "; alive");
             sb.Append("; ").Append(Inventory(game, data, e));
             if (game.TryPickupItem(e, out var item))
-                sb.Append(item != 0 ? $"; pickup {ItemName(data, item)}" : "; pickup (its template's item)");
+                sb.Append(item == 0 && game.PickupItemFromTemplate ? "; pickup (its template's item)" : $"; pickup {ItemName(data, item)}");
             var offer = game.OfferOf(e);
             sb.Append(offer.Present ? $"; offer {offer.OfferId}{(offer.Disabled ? " disabled" : "")}" : "; no offer");
             sb.Append($"; SpawnTime {stamp}");
