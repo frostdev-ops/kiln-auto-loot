@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The game calls of smashing, behind an interface so tests/Offline can drive Smash.Run with a fake.
 // KilnSmashWorld is the real one: World.Find + Nearby.Within + Spawn.Inspect, the player's states
-// (PlayerStates) and the hit (SmashHit). Every call is [ServerOnly] [TickThreadOnly].
+// (PlayerStates), who placed a prop (Build.Prop, 0.2.17) and the hit (SmashHit). Every call is [ServerOnly] [TickThreadOnly].
 using Kiln;
 
 namespace KilnAutoLoot.Server;
@@ -28,6 +28,9 @@ internal interface ISmashWorld
     /// <summary>Queries.VoxelLineOfSight from the player's eye to the point <paramref name="toHeight"/> metres above the
     /// target's origin.</summary>
     Sight LineOfSight(EntityId player, EntityId target, double toHeight);
+    /// <summary>Who placed the target (0.2.17): a player (the game's UsedItem component) or the world. Unknown when the
+    /// server cannot tell (no kiln.build): the template decides then, as in 0.2.16.</summary>
+    PropOrigin Origin(EntityId entity) => PropOrigin.Unknown;
 }
 
 internal sealed class KilnSmashWorld : ISmashWorld
@@ -71,6 +74,29 @@ internal sealed class KilnSmashWorld : ISmashWorld
     public void Hit(EntityId player, in SmashTarget target, SmashKind kind) => SmashHit.Hit(player, target, kind);
 
     public bool SightAvailable => Capabilities.Is("queries.line_of_sight");
+
+    /// <summary>The game's own component on what a player built (UsedItem, docs/re/build.md §6 in Kiln); the world's
+    /// props never carry it.</summary>
+    public const string PlacedComponent = "UsedItem";
+
+    /// <summary>kiln.build's Build.Prop (Kiln 0.2.0-dev.31.35): Flags has Placed when the prop carries UsedItem with an
+    /// item. A prop that also has the component by kiln.world's own read counts as placed too (a second look in the safe
+    /// direction). Unknown without kiln.build or kiln.world (the template decides then, as in 0.2.16); Unsure when
+    /// Build.Prop has no answer for the entity or throws (a buildable-looking template then stays).</summary>
+    public PropOrigin Origin(EntityId entity)
+    {
+        if (!Capabilities.Is("kiln.build") || !Capabilities.Is("kiln.world")) return PropOrigin.Unknown;
+        try
+        {
+            if (Build.Prop(entity) is not { } prop) return PropOrigin.Unsure;
+            if ((prop.Flags & PropFlags.Placed) != 0 || World.Has(entity, PlacedComponent)) return PropOrigin.Placed;
+            return PropOrigin.World;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or BuildException or InvalidOperationException)
+        {
+            return PropOrigin.Unsure;
+        }
+    }
 
 #pragma warning disable KILN121 // checked in SightAvailable, which Smash asks first
     private static readonly Dictionary<double, VoxelSightOptions> SightTo = new();

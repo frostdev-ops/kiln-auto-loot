@@ -136,8 +136,8 @@ public static class Texts
             "Breaks barrels, crates, baskets, pots, urns and wrecked furniture within the radius, up to four a second, nearest first. Never in a base. Off: the mod breaks nothing; the switches below need this one.",
             "Zertrümmert Fässer, Kisten, Körbe, Krüge, Urnen und kaputte Möbel im Radius, bis zu vier pro Sekunde, die nächsten zuerst. In einer Basis nie. Aus: Die Mod zertrümmert nichts; die Schalter darunter brauchen diesen hier."),
         new("smashBuildables", "smashing", "Also buildable furniture", "Auch baubare Möbel",
-            "Also breaks furniture players could build themselves, such as barrels, bales and tables, but only while you are well away from any base.",
-            "Zertrümmert auch Möbel, die Spieler selbst bauen können, etwa Fässer, Ballen und Tische, aber nur, wenn du weit genug von jeder Basis weg bist."),
+            "Furniture the world placed (barrels, bales and tables in ruins and villages) breaks like any barrel, away from any base; furniture a player built never breaks. This switch only counts on a server whose Kiln cannot tell the two apart: then it also breaks furniture players could build, well away from any base.",
+            "Möbel, die die Welt aufgestellt hat (Fässer, Ballen und Tische in Ruinen und Dörfern), zerbrechen wie jedes Fass, abseits jeder Basis; von Spielern gebaute Möbel nie. Dieser Schalter zählt nur auf einem Server, dessen Kiln beides nicht unterscheiden kann: Dann zertrümmert er auch Möbel, die Spieler bauen können, wenn du weit genug von jeder Basis weg bist."),
         new("fellTrees", "smashing", "Cut down trees (experimental)", "Bäume umlegen (experimentell)",
             "Experimental. Brings down trees, stumps, logs and dead wood within the radius and picks up the wood, resin and twigs. Warning: trees cut down this way might never regrow, so save a backup first or test it on a spare world. Never in or near a base, never fruit trees such as hazelnut or coffee. Any hive hanging on a tree comes down with it. You get a little less than by chopping. Needs Smash things around me.",
             "Experimentell. Legt Bäume, Stümpfe, Stämme und Totholz im Radius um und sammelt Holz, Harz und Zweige ein. Achtung: Umgelegte Bäume wachsen womöglich nicht nach, also sichere vorher deinen Spielstand oder probier es in einer Testwelt. Nie in oder bei einer Basis, nie Fruchtbäume wie Haselnuss oder Kaffee. Hängt ein Bienenstock am Baum, fällt er mit. Du bekommst etwas weniger als beim Hacken. Geht nur mit „Zertrümmern“."),
@@ -326,6 +326,12 @@ public static class Texts
         ["fullLine2"] = ("Corpses and chests keep their loot until you make room.", "Leichen und Truhen behalten ihre Beute, bis du Platz schaffst."),
         ["leftBehindLine1"] = ("Skipped: {0}", "Ausgelassen: {0}"),
         ["leftBehindLine2"] = ("On your skip list, {0} to change it", "Steht auf deiner Filterliste, {0} zum Ändern"),
+        // the one-time smash notices (0.2.17): {0} the menu key, {1} the Smashing page, {2} the switch's label
+        ["buildablesLeftLine1"] = ("Some furniture here was left alone.", "Einige Möbel hier bleiben stehen."),
+        ["buildablesLeftLine2"] = ("To smash it too: {0} > {1} > {2}", "Um sie auch zu zertrümmern: {0} > {1} > {2}"),
+        ["playerBuiltLine1"] = ("Furniture a player built stays.", "Von Spielern gebaute Möbel bleiben stehen."),
+        ["playerBuiltLine2"] = ("Auto loot never smashes what players place, in a base or out in the world.",
+            "Auto-Loot zertrümmert nie, was Spieler aufstellen, ob in einer Basis oder draußen."),
         // the only list (the same editor as the skip list)
         ["onlyAddGroup"] = ("Take this group", "Diese Gruppe nehmen"),
         ["onlyRemoveGroup"] = ("Remove this group", "Gruppe entfernen"),

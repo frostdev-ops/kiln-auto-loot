@@ -244,6 +244,7 @@ internal sealed class LootServer(Data data)
         }
         WorldData.Apply(s);
         _smash.Start();
+        _smash.Notice = (player, notice) => SendNotice(player, NoticeMsg.ForSmash(notice));   // 0.2.17, any counterLog
         _looting = MissingCapability() is null;
         if (!_looting)
         {

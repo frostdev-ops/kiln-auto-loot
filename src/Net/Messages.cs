@@ -75,9 +75,36 @@ public sealed record ClientStateMsg(bool WindowOpen) : INetMessage<ClientStateMs
     public static ClientStateMsg Decode(ref NetReader r) => new(r.Bool());
 }
 
-/// <summary>Server to player's game: show a notice. ItemId names the item for LeftBehind.</summary>
+/// <summary>The one-time smash notices (0.2.17, asked by HadToRegister): why furniture in reach was left.</summary>
+public enum SmashNotice : byte
+{
+    /// <summary>"Also buildable furniture" is off and the server cannot tell who placed it (no kiln.build): the way to the
+    /// switch.</summary>
+    BuildablesOff = 1,
+    /// <summary>A player built it (away from any base): never smashed.</summary>
+    PlayerBuilt = 2,
+}
+
+/// <summary>Server to player's game: show a notice. ItemId names the item for LeftBehind. A smash notice (0.2.17) is a
+/// LeftBehind whose ItemId is one of the marker ids below: 0.2.16 and older decode it like any LeftBehind, find no item
+/// by that id and show nothing (a new NoticeKind would make their Decode throw).</summary>
 public sealed record NoticeMsg(NoticeKind Kind, uint ItemId) : INetMessage<NoticeMsg>
 {
+    /// <summary>Marker ids above every item id of the game's data (4,274 items, the highest 0xFFFE5E6E, Kiln
+    /// 0.2.0-dev.31 game data).</summary>
+    public const uint SmashMarkerBase = 0xFFFF_FF00;
+
+    /// <summary>The notice that carries <paramref name="notice"/>.</summary>
+    public static NoticeMsg ForSmash(SmashNotice notice) => new(NoticeKind.LeftBehind, SmashMarkerBase + (uint)notice);
+
+    /// <summary>The smash notice <paramref name="m"/> carries, or null for any other notice.</summary>
+    public static SmashNotice? SmashNoticeOf(NoticeMsg m)
+    {
+        if (m.Kind != NoticeKind.LeftBehind || m.ItemId <= SmashMarkerBase) return null;
+        var n = (SmashNotice)(byte)(m.ItemId - SmashMarkerBase);   // the marker range is 0xFFFFFF01..0xFFFFFFFF
+        return Enum.IsDefined(n) ? n : null;
+    }
+
     public void Encode(NetWriter w) => w.Byte((byte)Kind).UInt32(ItemId);
     public static NoticeMsg Decode(ref NetReader r)
     {

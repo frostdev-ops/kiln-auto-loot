@@ -30,8 +30,13 @@
 //     one target to the height window for SightRetryMs, then it is asked again; before 0.2.12 one such answer turned
 //     line of sight off for every target for 5 s, and props behind walls and under floors were smashed meanwhile
 //     (lab: Pace_built_room, Pace_cellar_below).
+//   - who placed a target decides before its template (0.2.17, PropOrigin, read once per target with its template): a
+//     prop a player built is never smashed, and a buildable-looking one the world placed counts as plain (SmashRules).
+//     The first time furniture in reach is left for that reason (or, without kiln.build, because "Also buildable
+//     furniture" is off) the player's game is told once per world session (Notice; it shows each notice once ever).
 using Kiln;
 using KilnAutoLoot.Core;
+using KilnAutoLoot.Net;
 
 namespace KilnAutoLoot.Server;
 
@@ -84,8 +89,9 @@ internal sealed class Smash
     internal RunWork LastRun { get; private set; }
 
     private readonly Func<long> _micros;
-    // per target: its template and serial from its first Spawn.Inspect, and when a Run last saw it
-    private readonly Dictionary<uint, (Guid Template, ulong Serial, long Stamp, long SeenMs)> _known = new();
+    // per target: its template and serial from its first Spawn.Inspect, when a Run last saw it, and who placed it (read
+    // once, the first time its template is a smash target; null until then)
+    private readonly Dictionary<uint, (Guid Template, ulong Serial, long Stamp, long SeenMs, PropOrigin? Origin)> _known = new();
     // per player and target: what line of sight said, until when, and when and from where it was asked
     private readonly Dictionary<(uint Player, uint Target),
         (long Until, ulong Serial, long Stamp, Sight Answer, long AskedMs, WorldPosition From)> _sight = new();
@@ -138,9 +144,17 @@ internal sealed class Smash
     public const string InSaveZoneNote = "in a base (a Flame Altar's safe zone): nothing is smashed while you stand there";
     public const string BuildablesOffNote = "furniture players can build: left while 'Also buildable furniture' is off";
     public const string NearBaseNote = "furniture players can build: left while you are near a base (your build cursor is in a build zone)";
+    public const string PlacedNote = "a player built it: never smashed";
+    public const string UnsureNote = "furniture players can build: left because who placed it could not be read (kiln.build had no answer)";
     private const int MaxNotes = 4096;
     private readonly HashSet<uint> _inSaveZone = new();
-    private readonly HashSet<(uint Player, Guid Template, bool Near)> _noted = new();
+    private readonly HashSet<(uint Player, Guid Template, string Why)> _noted = new();
+
+    /// <summary>Told the first time in a world session that furniture in a player's reach is left for a reason the
+    /// player may wonder about (SmashNotice): LootServer sends it to the player's game, which shows each one once ever.
+    /// Not tied to the counter log.</summary>
+    public Action<EntityId, SmashNotice>? Notice { get; set; }
+    private readonly HashSet<(uint Player, SmashNotice Notice)> _told = new();
 
     /// <summary>At ServerStartedEvent (per hosted world).</summary>
     public void Start()
@@ -150,6 +164,9 @@ internal sealed class Smash
         KilnLog.Info($"kiln-auto-loot: smash: {t.Count} templates (smash {t.CountOf(SmashKind.Smash)}, shared {t.CountOf(SmashKind.Shared)}, " +
                      $"stones {t.CountOf(SmashKind.Stone) + t.CountOf(SmashKind.StoneShared)}, trees {t.CountOf(SmashKind.Tree)}, " +
                      $"hives {t.CountOf(SmashKind.Beehive) + t.CountOf(SmashKind.BeehiveShared)})");
+        KilnLog.Info(Capabilities.Is("kiln.build") && Capabilities.Is("kiln.world")
+            ? "kiln-auto-loot: smash: who placed a prop is read (kiln.build): what players built is never smashed, the world's buildable-looking props count as plain"
+            : "kiln-auto-loot: smash: who placed a prop cannot be read here (no kiln.build): 'Also buildable furniture' decides, as before 0.2.17");
     }
 
     /// <summary>At ServerStoppingEvent: drop every per-world state.</summary>
@@ -165,6 +182,7 @@ internal sealed class Smash
         _sight.Clear();
         _inSaveZone.Clear();
         _noted.Clear();
+        _told.Clear();
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
@@ -197,17 +215,47 @@ internal sealed class Smash
         if (!pass.Done) _passes[player.Value] = pass;
     }
 
-    /// <summary>A buildable prop the switch or a nearby base leaves (the kinds smashed only with buildable furniture on and
-    /// away from a base): told once per player, template and reason. <paramref name="near"/> is what the pass already asked
-    /// (null: not asked, the switch decided).</summary>
-    private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, bool? near)
+    /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
+    /// is told once per player, template and reason (Skipped), the player's game once per world session and notice
+    /// (Notice): a player's piece left away from any base (PlayerBuilt), furniture left because "Also buildable furniture"
+    /// is off where the server cannot tell who placed it (BuildablesOff). <paramref name="near"/> is what the pass already
+    /// asked (null: not asked); <paramref name="nearBuildZone"/> asks (once per pass).</summary>
+    private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, PropOrigin origin, bool? near,
+        Func<bool> nearBuildZone)
     {
-        if (Skipped is null || kind is not (SmashKind.Shared or SmashKind.StoneShared)) return;
+        if (origin == PropOrigin.Placed)
+        {
+            Note(player, template, PlacedNote);
+            // near a base a player's furniture staying is no news (0.2.16 left it there too)
+            if (Notice is not null && !_told.Contains((player.Value, SmashNotice.PlayerBuilt)) && !nearBuildZone())
+                Tell(player, SmashNotice.PlayerBuilt);
+            return;
+        }
+        if (kind is not (SmashKind.Shared or SmashKind.StoneShared)) return;
         if (kind == SmashKind.StoneShared && !sw.Stones) return;   // the stones switch leaves it: not about furniture
-        var isNear = sw.Buildables && near == true;
-        if (sw.Buildables && !isNear) return;
-        if (_noted.Count >= MaxNotes || !_noted.Add((player.Value, template, isNear))) return;
-        Skipped(player, template, isNear ? NearBaseNote : BuildablesOffNote);
+        if (origin == PropOrigin.Unsure)
+        {
+            Note(player, template, UnsureNote);
+            return;
+        }
+        if (origin == PropOrigin.World || sw.Buildables)
+        {
+            if (near == true) Note(player, template, NearBaseNote);   // the only reason left for these
+            return;
+        }
+        Note(player, template, BuildablesOffNote);
+        if (Notice is not null) Tell(player, SmashNotice.BuildablesOff);
+    }
+
+    private void Note(EntityId player, Guid template, string why)
+    {
+        if (Skipped is null || _noted.Count >= MaxNotes || !_noted.Add((player.Value, template, why))) return;
+        Skipped(player, template, why);
+    }
+
+    private void Tell(EntityId player, SmashNotice notice)
+    {
+        if (_told.Count < MaxNotes && _told.Add((player.Value, notice))) Notice?.Invoke(player, notice);
     }
 
     /// <summary>At the start of every server step, before any player's Run or Resume (LootServer.SmashStep): the step's
@@ -270,11 +318,13 @@ internal sealed class Smash
             }
             looked++;
             SmashTarget? found;
+            PropOrigin? origin = null;
             if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e))
             {
                 found = _world.PositionOf(e) is { } here ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
                 if (found is null) _known.Remove(e.Value);
-                else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now);
+                else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now, k.Origin);
+                origin = k.Origin;
             }
             else
             {
@@ -284,23 +334,32 @@ internal sealed class Smash
                 fresh++;
                 inspectMicros += took;
                 if (took > slowest) slowest = took;
-                if (found is { } f) _known[e.Value] = (f.Template, f.Serial, f.Stamp, now);
+                if (found is { } f) _known[e.Value] = (f.Template, f.Serial, f.Stamp, now, null);
             }
             if (found is not { } target || !table.TryGet(target.Template, out var kind))
             {
                 ProbeTrace.Note(e, "smash: not a smash target");
                 continue;
             }
+            if (origin is null)
+            {
+                // who placed it: read once, only for smash targets, and kept with the template while it stays in reach
+                var t0 = _micros();
+                origin = _world.Origin(e);
+                inspectMicros += _micros() - t0;
+                if (_known.TryGetValue(e.Value, out var kk)) _known[e.Value] = kk with { Origin = origin };
+            }
+            var from = origin.Value;
             if (!sightDecides && !HeightWindow.Allows(target.Position.Y - position.Y, s))
             {
                 ProbeTrace.Note(e, $"smash: {kind}, outside the height window");
                 continue;   // the player's height window
             }
-            ProbeTrace.Note(e, $"smash: {kind}, wanted {SmashRules.Wants(kind, sw, NearBuildZone)} (stones {sw.Stones}, " +
+            ProbeTrace.Note(e, $"smash: {kind} placed by {from}, wanted {SmashRules.Wants(kind, sw, NearBuildZone, from)} (stones {sw.Stones}, " +
                                $"buildables {sw.Buildables}, trees {sw.Trees}, hives {sw.Hives}), may hit {MayHit(target, now)}");
-            if (!SmashRules.Wants(kind, sw, NearBuildZone))
+            if (!SmashRules.Wants(kind, sw, NearBuildZone, from))
             {
-                NoteLeft(player, target.Template, kind, sw, near);
+                NoteLeft(player, target.Template, kind, sw, from, near, NearBuildZone);
                 continue;
             }
             if (!MayHit(target, now)) continue;

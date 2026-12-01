@@ -24,18 +24,65 @@ internal readonly record struct SmashSwitches(bool On, float Radius, bool Builda
     public bool Off => !On || Radius <= 0;
 }
 
+/// <summary>Who put a smash target where it is, as far as the server can tell (0.2.17). The game gives a prop a player
+/// builds the saved UsedItem component (what dismantling gives back); world props have none. Kiln's
+/// <c>Build.Prop(entity).Flags</c> reports it as <c>PropFlags.Placed</c> (kiln.build, Kiln 0.2.0-dev.31.35).</summary>
+internal enum PropOrigin : byte
+{
+    /// <summary>Not known (no kiln.build on this server, or it had no answer for this entity): the template decides, as
+    /// in 0.2.16.</summary>
+    Unknown = 0,
+    /// <summary>The world placed it (a ruin's barrel, a village's bale): a buildable-looking template counts as plain.</summary>
+    World,
+    /// <summary>A player built it (or a mod placed it with an item): never smashed.</summary>
+    Placed,
+    /// <summary>kiln.build runs but had no answer for this entity (it went away meanwhile, or the call failed): a
+    /// buildable-looking template stays, to be safe; the other kinds (templates no item places) as their template says.</summary>
+    Unsure,
+}
+
 internal static class SmashRules
 {
     /// <summary>At most this many hits per player per step (the engine applies at most 4 impacts per target per step);
     /// the nearest targets go first.</summary>
     public const int MaxTargetsPerStep = 4;
 
+    /// <summary>Whether "Also buildable furniture" on smashes furniture a player built (away from bases, as 0.2.16 did,
+    /// which could not tell). False by the owner's decision of 2026-11-30: Auto Loot never smashes a prop a player placed,
+    /// inside or outside bases, whatever the switches.</summary>
+    public const bool SmashPlacedWithBuildables = false;
+
     /// <summary>Whether a target of <paramref name="kind"/> is smashed. The caller has already
     /// checked the save zone (nothing at all there) and the radius. <paramref name="nearBuildZone"/> is asked only
-    /// for the kinds that need it.</summary>
-    public static bool Wants(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone)
+    /// for the kinds that need it. <paramref name="origin"/>: a prop a player placed is never smashed
+    /// (<see cref="SmashPlacedWithBuildables"/>); one the world placed counts as plain when its template is buildable
+    /// (Shared, StoneShared, BeehiveShared), still never near a build zone; Unsure leaves a buildable template; Unknown is
+    /// 0.2.16's rule.</summary>
+    public static bool Wants(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone, PropOrigin origin = PropOrigin.Unknown)
     {
         if (sw.Off) return false;
+        switch (origin)
+        {
+            case PropOrigin.Placed:
+                return SmashPlacedWithBuildables && kind is SmashKind.Shared or SmashKind.StoneShared && ByTemplate(kind, sw, nearBuildZone);
+            case PropOrigin.Unsure when kind is SmashKind.Shared or SmashKind.StoneShared or SmashKind.BeehiveShared:
+                return false;
+            case PropOrigin.World when kind is SmashKind.Shared or SmashKind.StoneShared or SmashKind.BeehiveShared:
+                // as its plain twin (Smash, Stone, Beehive), with the build-zone check on top
+                var plain = kind switch
+                {
+                    SmashKind.Shared => true,
+                    SmashKind.StoneShared => sw.Stones,
+                    _ => sw.Hives || sw.Trees,
+                };
+                return plain && !nearBuildZone();
+        }
+        return ByTemplate(kind, sw, nearBuildZone);
+    }
+
+    /// <summary>The template's kind alone (0.2.16's rule).</summary>
+    private static bool ByTemplate(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone)
+    {
         return kind switch
         {
             // SmashTag: smash

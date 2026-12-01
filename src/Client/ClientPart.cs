@@ -19,6 +19,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private readonly SettingsLink _link = new(server);
     private readonly WindowSignalSender _signal = new();
     private readonly ToastBook _toasts = new(new WallClock());
+    private SeenNotices? _seenNotices;   // the one-time smash notices shown so far (Start)
     private SettingsWindow? _window;
     private KeyBinding? _menuKey, _toggleKey, _nextProfileKey, _focusKey, _salvageKey;
     private const string SalvageKeyId = "kiln-auto-loot.salvage";
@@ -49,6 +50,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         _started = true;
         sightRays.Start();
         _link.Start(AutoLootMod.ModContext?.DataDirectory ?? ".", () => Texts.Get("profileMine", German));
+        _seenNotices = new SeenNotices(AutoLootMod.ModContext?.DataDirectory ?? ".");
         _salvage = new SalvagePanel(data, SendSalvage, ServerHasSalvage);
         _window = new SettingsWindow(data, _link, new WindowKeys(() => MenuKeyName, () => ToggleKeyName,
             () => NextProfileKeyName, () => FocusKeyName, () => FixedKeyNames), _focus, SendCommand, _salvage, sightRays);
@@ -311,6 +313,13 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private void OnNotice(NoticeMsg m)
     {
         var german = German;
+        if (NoticeMsg.SmashNoticeOf(m) is { } smash)
+        {
+            // once ever per notice (seen-notices.json); the server sends it once per world session
+            if (_seenNotices?.TakeFirst(smash) == true)
+                Hud.Toast(NoticeText.ForSmash(smash, MenuKeyName, german), ToastKind.Info, NoticeText.OnceToastMs / 1000.0);
+            return;
+        }
         string? name = m.Kind == NoticeKind.LeftBehind && data.Items.TryGet(m.ItemId, out var row) ? ItemTable.DisplayOf(row, german) : null;
         if (NoticeText.For(m.Kind, name, MenuKeyName, german, Texts.Get) is { } text)
             Toast(text, m.Kind == NoticeKind.InventoryFull ? ToastKind.Warning : ToastKind.Info);

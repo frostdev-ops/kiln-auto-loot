@@ -74,7 +74,7 @@ public sealed class PersonalSettings
 
     // Smashing
     [Comment("Break barrels, crates, pots and wrecked furniture around you, up to four a second, nearest first. Never in a base.")] public bool Smash { get; set; } = true;
-    [Comment("Also break furniture that players could build, but only well away from any base.")] public bool SmashBuildables { get; set; } = true;
+    [Comment("Only where the server's Kiln cannot tell who placed a prop: also break furniture that players could build, well away from any base. Elsewhere furniture the world placed breaks like any barrel and furniture a player built never does.")] public bool SmashBuildables { get; set; } = true;
     [Comment("Experimental: bring down trees, stumps and logs around you. They may not grow back.")] public bool FellTrees { get; set; }
     [Comment("Break wild bee hives around you (some let wasps out).")] public bool SmashHives { get; set; }
 
