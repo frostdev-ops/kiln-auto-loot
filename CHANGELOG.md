@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.16
+- **The counter log says when your skip list leaves a crop or plant.** With the counter log on, `kiln-auto-loot.log`
+  gets one line for each kind of crop or plant left because something it gives is on your skip list, naming the
+  item (a planted berry bush gives Purple Berries). After you change your settings the line comes again for anything
+  the list still leaves, so a log shows whether an edit worked.
+- **The settings line in the counter log shows your whole skip list.** It was cut after 80 characters.
+- Nothing else changes: a crop whose harvest is on your skip list still stays, as before.
+- Thanks to HadToRegister for the report.
+- Requires Kiln 0.2.0-dev.31.35 or later.
+
 ## 0.2.15
 - **Archaic Essence orbs in the Shroud are picked up with Wood Logs on your skip list.** The little glowing orbs
   some Shroud creatures leave name Wood Logs in the game's data; the game gives each its Archaic Essence only when it
