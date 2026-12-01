@@ -38,12 +38,21 @@ public sealed class SmashOriginTests
         public bool Knows = true;
         public int OriginCalls;
 
-        public EntityId Add(Guid template, double x, PropOrigin origin)
+        public EntityId Add(Guid template, double x, PropOrigin origin, double y = 0, long? stamp = null)
         {
             var e = new EntityId((uint)(100 + Entities.Count));
-            Entities.Add(new SmashTarget(e, template, 1, new WorldPosition(x, 0, 0), Entities.Count + 1));
+            Entities.Add(new SmashTarget(e, template, 1, new WorldPosition(x, y, 0), stamp ?? Entities.Count + 1));
             Origins[e] = origin;
             return e;
+        }
+
+        /// <summary>The entity went away and the game handed its id to another one (same SpawnTime: both came from the
+        /// save, which gives none).</summary>
+        public void Reuse(EntityId e, Guid template, double x, PropOrigin origin, long stamp)
+        {
+            var i = Entities.FindIndex(t => t.Entity == e);
+            Entities[i] = new SmashTarget(e, template, 1, new WorldPosition(x, 0, 0), stamp);
+            Origins[e] = origin;
         }
 
         public IReadOnlyList<EntityId> Candidates() => Entities.Select(t => t.Entity).ToList();
@@ -222,6 +231,47 @@ public sealed class SmashOriginTests
         _world.Add(TShared, 3, PropOrigin.Placed);
         for (var i = 0; i < 5; i++) Run(S(buildables: true));
         Assert.Equal(2, _world.OriginCalls);
+    }
+
+    [Fact]
+    public void A_world_props_id_handed_to_a_players_piece_is_read_again_before_the_hit()
+    {
+        // the ruin's barrel is seen (template and origin kept) but left by the height window; then it goes away and a
+        // player's piece loaded from the save takes its id (SpawnTime 0 for both): the kept answer belongs to the barrel
+        var s = S(buildables: true);
+        s.HeightAbove = 2;
+        var e = _world.Add(TShared, 2, PropOrigin.World, y: 5, stamp: 0);
+        Run(s);
+        Assert.Empty(_world.Hits);
+        _world.Reuse(e, TShared, 2, PropOrigin.Placed, stamp: 0);
+        Run(s);
+        Run(s);
+        Assert.Empty(_world.Hits);
+    }
+
+    [Fact]
+    public void A_plain_template_kept_for_an_id_now_on_a_players_chest_is_not_hit()
+    {
+        // the same with a plain barrel: the chest is no smash target at all, but the kept template says barrel
+        var s = S(buildables: false);
+        s.HeightAbove = 2;
+        var e = _world.Add(TSmash, 2, PropOrigin.World, y: 5, stamp: 0);
+        Run(s);
+        _world.Reuse(e, TSmash, 2, PropOrigin.Placed, stamp: 0);
+        Run(s);
+        Assert.Empty(_world.Hits);
+    }
+
+    [Fact]
+    public void A_kept_world_origin_that_still_holds_is_smashed()
+    {
+        var s = S(buildables: false);
+        s.HeightAbove = 2;
+        var e = _world.Add(TShared, 2, PropOrigin.World, y: 5, stamp: 0);
+        Run(s);
+        _world.Reuse(e, TShared, 2, PropOrigin.World, stamp: 0);   // the player stepped up to it: now in the window
+        Run(s);
+        Assert.Equal([e], _world.Hits);
     }
 
     [Fact]

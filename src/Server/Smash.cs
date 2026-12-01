@@ -32,6 +32,8 @@
 //     (lab: Pace_built_room, Pace_cellar_below).
 //   - who placed a target decides before its template (0.2.17, PropOrigin, read once per target with its template): a
 //     prop a player built is never smashed, and a buildable-looking one the world placed counts as plain (SmashRules).
+//     A kept answer is read again right before the hit (at most 4 a pass): two entities from the save under one reused
+//     id both have SpawnTime 0, so the kept answer may be the one before's (review of 0.2.17).
 //     The first time furniture in reach is left for that reason (or, without kiln.build, because "Also buildable
 //     furniture" is off) the player's game is told once per world session (Notice; it shows each notice once ever).
 using Kiln;
@@ -319,12 +321,14 @@ internal sealed class Smash
             looked++;
             SmashTarget? found;
             PropOrigin? origin = null;
+            var originKept = false;
             if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e))
             {
                 found = _world.PositionOf(e) is { } here ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
                 if (found is null) _known.Remove(e.Value);
                 else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now, k.Origin);
                 origin = k.Origin;
+                originKept = origin is not null;
             }
             else
             {
@@ -383,6 +387,22 @@ internal sealed class Smash
                 if (seen == Sight.Unknown && !HeightWindow.Allows(target.Position.Y - position.Y, s))
                 {
                     ProbeTrace.Note(e, "smash: sight did not answer, outside the height window fallback");
+                    continue;
+                }
+            }
+            if (originKept && from != PropOrigin.Unknown)
+            {
+                // who placed it, read again right before the hit (at most 4 a pass): a kept answer may be another
+                // entity's. The SpawnTime check tells a reused id apart only when one of the two was spawned in this
+                // session; two that both came from the save (SpawnTime 0) look alike, and a player's piece must never be
+                // hit on the answer kept for a world prop (owner 2026-11-30)
+                var t0 = _micros();
+                var again = _world.Origin(e);
+                inspectMicros += _micros() - t0;
+                if (again != from)
+                {
+                    _known.Remove(e.Value);   // another entity: its template and origin are read anew in the next pass
+                    ProbeTrace.Note(e, $"smash: placed by {again} now (kept: {from}), read anew in the next pass");
                     continue;
                 }
             }
