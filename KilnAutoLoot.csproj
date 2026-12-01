@@ -41,6 +41,9 @@
     <None Remove="dist/**" />
     <None Remove="docs/**" />
     <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <!-- the mod's icon in the Kiln Launcher and Kiln's in-game menu (Kiln 0.2.0-dev.32.2 or newer; older Kiln ignores
+         it): the 31.35 SDK does not copy a root mod-icon.png itself -->
+    <None Include="mod-icon.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="KilnAutoLoot.Offline" />

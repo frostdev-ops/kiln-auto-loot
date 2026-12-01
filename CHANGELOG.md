@@ -14,6 +14,7 @@
   Players with 0.2.16 or older see nothing new and get no errors.
 - With the counter log on, `kiln-auto-loot.log` says when a piece stays because a player built it, and the world's
   start line in `kiln.log` says whether who placed a prop can be read.
+- The mod now has its own icon in the Kiln Launcher and in Kiln's in-game menu (Kiln 0.2.0-dev.32.2 or newer).
 - Asked by HadToRegister; thanks for the report and the ideas.
 - Requires Kiln 0.2.0-dev.31.35 or later.
 
