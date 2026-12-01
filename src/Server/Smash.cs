@@ -219,9 +219,9 @@ internal sealed class Smash
 
     /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
     /// is told once per player, template and reason (Skipped), the player's game once per world session and notice
-    /// (Notice): a player's piece left away from any base (PlayerBuilt), furniture left because "Also buildable furniture"
-    /// is off where the server cannot tell who placed it (BuildablesOff). <paramref name="near"/> is what the pass already
-    /// asked (null: not asked); <paramref name="nearBuildZone"/> asks (once per pass).</summary>
+    /// (Notice): a player's piece left away from any base (PlayerBuilt), furniture left away from any base because "Also
+    /// buildable furniture" is off where the server cannot tell who placed it (BuildablesOff). <paramref name="near"/> is
+    /// what the pass already asked (null: not asked); <paramref name="nearBuildZone"/> asks (once per pass).</summary>
     private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, PropOrigin origin, bool? near,
         Func<bool> nearBuildZone)
     {
@@ -246,7 +246,9 @@ internal sealed class Smash
             return;
         }
         Note(player, template, BuildablesOffNote);
-        if (Notice is not null) Tell(player, SmashNotice.BuildablesOff);
+        // near a base the switch would not smash it either: the note's "to smash it too, turn it on" waits until it would
+        if (Notice is not null && !_told.Contains((player.Value, SmashNotice.BuildablesOff)) && !nearBuildZone())
+            Tell(player, SmashNotice.BuildablesOff);
     }
 
     private void Note(EntityId player, Guid template, string why)

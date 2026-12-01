@@ -321,6 +321,20 @@ public sealed class SmashOriginTests
     }
 
     [Fact]
+    public void Without_kiln_build_the_switch_notice_waits_until_the_switch_would_help()
+    {
+        // near a base the switch would not smash it either: "To smash it too: turn it on" would be wrong there
+        _world.Knows = false;
+        _world.BuildZone = true;
+        _world.Add(TShared, 2, PropOrigin.World);
+        Run(S(buildables: false));
+        Assert.Empty(_notices);
+        _world.BuildZone = false;
+        Run(S(buildables: false));
+        Assert.Equal([SmashNotice.BuildablesOff], _notices);
+    }
+
+    [Fact]
     public void World_furniture_smashed_as_plain_tells_nothing()
     {
         _world.Add(TShared, 2, PropOrigin.World);
