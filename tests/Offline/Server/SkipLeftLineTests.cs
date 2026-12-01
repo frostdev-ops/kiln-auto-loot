@@ -51,3 +51,17 @@ public sealed class SkipLeftLineTests
         Assert.Empty(Lines(rig));
     }
 }
+
+public sealed class SettingsLineTextTests
+{
+    [Fact]
+    public void The_settings_line_carries_the_whole_skip_list()
+    {
+        // HadToRegister's lists were cut at 80 characters, so a log could not show what else was on them
+        var list = string.Join(", ", Enumerable.Range(1, 30).Select(i => $"=Some_Long_Item_Name_{i:00}"));
+        Assert.Equal(list, LootServer.SkipText(list));
+        Assert.Equal("", LootServer.SkipText(null));
+        // a quote in an entry cannot end the quoted list early
+        Assert.Equal("=Odd\\\"Name", LootServer.SkipText("=Odd\"Name"));
+    }
+}

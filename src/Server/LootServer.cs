@@ -521,9 +521,14 @@ internal sealed class LootServer(Data data)
                      $"smash {B(s.Smash)}, buildables {B(s.SmashBuildables)}, fellTrees {B(s.FellTrees)}, hives {B(s.SmashHives)}, radius {s.Radius:0} " +
                      $"(ground {s.GroundRadius:0}, collectibles {s.CollectiblesRadius:0}, plants {s.PlantsRadius:0}, " +
                      $"crops {s.CropsRadius:0}, corpses {s.CorpsesRadius:0}, chests {s.ChestsRadius:0}), " +
-                     $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, skip \"{Short(s.SkipList)}\", " +
+                     $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, skip \"{SkipText(s.SkipList)}\", " +
                      $"only \"{Short(s.OnlyList)}\"");
     }
+
+    /// <summary>The whole skip list for the settings line (0.2.16: it was cut at 80 characters, so a log could not show
+    /// what else was on it), a quote written as \" so it cannot end the quoted list. Its size is bounded by the settings
+    /// message (SkipListBounds).</summary>
+    internal static string SkipText(string? text) => string.IsNullOrEmpty(text) ? "" : text.Replace("\"", "\\\"");
 
     private static string Short(string? text) =>
         string.IsNullOrEmpty(text) ? "" : text.Length <= 80 ? text : text[..80] + "...";
