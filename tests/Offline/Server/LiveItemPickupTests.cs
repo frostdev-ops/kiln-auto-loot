@@ -81,4 +81,43 @@ public sealed class LiveItemPickupTests
         Assert.Empty(rig.Game.Loots);
         Assert.True(rig.Loop.Counters.YieldSkipped > 0);
     }
+
+    // ---------------------------------------------------------------- Enshrouded's update of 2026-12-01 (0.2.18)
+
+    [Fact]
+    public void On_the_updated_game_the_pickups_come_from_DynamicRuntimePickupItem()
+    {
+        // no entity has PickupItem there; a walk-over drop has no offer either, so only the new list names it
+        var rig = new LoopRig();
+        rig.Game.PickupComponent = "DynamicRuntimePickupItem";
+        var twig = rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 1);
+        Assert.DoesNotContain(LootLoop.PickupComponent, twig.Components);
+        rig.ScanFor(3000);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.True(rig.Game.FindCalls.GetValueOrDefault("DynamicRuntimePickupItem") > 0);
+        Assert.False(rig.Game.FindCalls.ContainsKey(LootLoop.PickupComponent));
+    }
+
+    [Fact]
+    public void A_placed_pickup_without_its_own_item_counts_as_its_template_s_item_for_the_only_list()
+    {
+        // item id 0 (every pickup the world placed, since the update): the game gives the template's Twigs (1)
+        var rig = new LoopRig(s => { s.ItemFilter = KilnAutoLoot.Core.FilterMode.Only; s.OnlyList = "=Twigs"; });
+        rig.Game.PickupComponent = "DynamicRuntimePickupItem";
+        var twig = rig.Game.Add(LoopRig.Twig, 3, [], pickupItem: 0);
+        rig.ScanFor(3000);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(0, rig.Loop.Counters.NotListed);
+    }
+
+    [Fact]
+    public void A_hand_take_of_a_placed_pickup_names_its_template_s_item()
+    {
+        var rig = new LoopRig();
+        var twig = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 0);
+        Assert.Equal(1u, rig.Loop.HandPickupItem(twig.Id));
+        // a generic drop without an item names none (the game sets its item at the spawn)
+        var generic = rig.Game.Add(LoopRig.Generic, 2, [], pickupItem: 0);
+        Assert.Null(rig.Loop.HandPickupItem(generic.Id));
+    }
 }

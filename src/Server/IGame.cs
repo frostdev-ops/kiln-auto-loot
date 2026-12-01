@@ -32,7 +32,7 @@ internal readonly record struct Offer(bool Present, bool Disabled, uint OfferId)
 /// the slot's ItemRarity (0 common .. 4 legendary), -1 when the read gives none.</summary>
 internal readonly record struct ContainerSlot(ulong Id, uint Item, int Count, int Rarity = -1);
 
-/// <summary>A ground pickup's amount and rarity (Ecs.PickupItem pickupAmount, rarity; rarity -1 = not known).</summary>
+/// <summary>A ground pickup's amount and rarity (the pickup component's pickupAmount, rarity; rarity -1 = not known).</summary>
 internal readonly record struct GroundItem(int Amount, int Rarity);
 
 /// <summary>A player's inventories as one read: every non-empty slot, and the free backpack slots (-1 = not known).</summary>
@@ -84,10 +84,16 @@ internal interface IGame
     /// <summary>Spawn.Template(guid).Name: a template's name (diagnostics only), null when unknown.</summary>
     string? TemplateName(Guid template);
 
-    /// <summary>Ecs.PickupItem: the item id of a ground pickup.</summary>
+    /// <summary>The component a live ground pickup has on this game build (Core/PickupLayout): DynamicRuntimePickupItem
+    /// since Enshrouded's update of 2026-12-01, PickupItem before it. The loop's candidate list.</summary>
+    string PickupComponent { get; }
+
+    /// <summary>The item id of a ground pickup: true when the entity has the build's pickup component. 0 = it carries
+    /// none of its own (since 2026-12-01 a pickup the world placed): the game gives its template's item.</summary>
     bool TryPickupItem(EntityId entity, out uint itemId);
 
-    /// <summary>Ecs.PickupItem's amount and rarity; null when the entity has no pickup.</summary>
+    /// <summary>A ground pickup's amount and rarity; null when the entity has no pickup, or (since 2026-12-01) its
+    /// template holds them.</summary>
     GroundItem? PickupDetails(EntityId entity);
 
     /// <summary>The entity has an Inventory (mushrooms, stone piles: pickups taken with a loot-all).</summary>

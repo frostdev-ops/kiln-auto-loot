@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The real game layer: Kiln 0.2.0-dev.28 calls. Tick thread only; server world only.
 using Kiln;
+using KilnAutoLoot.Core;
 
 // KILN121: LootServer checks the capabilities the loop needs before it starts (LootServer.Needed); the optional ones
 // are checked here once per world.
@@ -46,24 +47,64 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
 
     public long SpawnStamp(EntityId entity) => World.TryRead<long>(entity, "SpawnTime", out var t) ? t : 0;
 
-    public bool TryPickupItem(EntityId entity, out uint itemId)
+    // 0.2.18: the pickup component by name, its fields where this build's reflection puts them (Core/PickupLayout).
+    // No typed Kiln.Game field: Enshrouded's update of 2026-12-01 removed Ecs.PickupItem.itemId, and Kiln refused 0.2.17.
+    private PickupLayout? _pickup;
+    private bool _pickupKnown;
+
+    /// <summary>The build's pickup component, worked out once kiln.types answers (null: it has none Kiln can read).</summary>
+    private PickupLayout? Pickup()
     {
-        if (Ecs.TryGet<Ecs.PickupItem>(entity, out var pi))
+        if (_pickupKnown) return _pickup;
+        if (!GameTypes.Available) return null;   // asked again later: kiln.types is not up yet
+        _pickupKnown = true;
+        try
         {
-            itemId = pi.itemId;
-            return true;
+            _pickup = PickupLayout.Resolve(Shape, out var why);
+            logOnce(_pickup is { } l ? $"ground pickups: {l}" :
+                $"ground pickups cannot be read on this game build ({why}): loose items are left to the game's own pickup");
         }
-        itemId = 0;
-        return false;
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            _pickup = null;
+            logOnce($"ground pickups cannot be read on this game build ({e.GetType().Name}: {e.Message})");
+        }
+        return _pickup;
     }
+
+    /// <summary>A struct of the game's reflection by qualified name, its fields with their sizes (null: none).</summary>
+    private static TypeShape? Shape(string name)
+    {
+        if (GameTypes.Find(name) is not { } t) return null;
+        t = t.Resolved;
+        if (t.Kind != GameTypeKind.Struct) return null;
+        var fields = new List<FieldShape>();
+        foreach (var f in t.AllFields)
+        {
+            var ft = f.Type.Resolved;
+            fields.Add(new FieldShape(f.Name, f.Offset, ft.Size, ft.QualifiedName));
+        }
+        return new TypeShape(t.QualifiedName, t.Size, fields);
+    }
+
+    public string PickupComponent => Pickup()?.Component ?? LootLoop.PickupComponent;
+
+    public bool TryPickupItem(EntityId entity, out uint itemId) => ReadPickup(entity, out itemId, out _, out _);
 
     public GroundItem? PickupDetails(EntityId entity)
     {
-        if (!Ecs.TryGet<Ecs.PickupItem>(entity, out var pi)) return null;
-        int rarity;
-        try { rarity = Convert.ToInt32(pi.rarity); }
-        catch (Exception e) when (e is InvalidCastException or OverflowException) { rarity = -1; }
-        return new GroundItem(Math.Max(1, (int)pi.pickupAmount), rarity);
+        if (!ReadPickup(entity, out var item, out var amount, out var rarity)) return null;
+        // a pickup the world placed (item id 0 on the newer builds): its amount and rarity are its template's, not known here
+        if (item == 0 && _pickup is { ItemFromTemplate: true }) return null;
+        return new GroundItem(Math.Max(1, amount), rarity);
+    }
+
+    private bool ReadPickup(EntityId entity, out uint item, out int amount, out int rarity)
+    {
+        item = 0;
+        amount = 0;
+        rarity = -1;
+        return Pickup() is { } l && World.ReadBytes(entity, l.Component) is { } bytes && l.TryRead(bytes, out item, out amount, out rarity);
     }
 
     public bool HasInventory(EntityId entity) => Ecs.Has<Ecs.Inventory>(entity);

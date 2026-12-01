@@ -233,6 +233,7 @@ public sealed class Probe
         public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
         public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
         public string? TemplateName(Guid template) => inner.TemplateName(template);
+        public string PickupComponent => inner.PickupComponent;
         public bool TryPickupItem(EntityId entity, out uint itemId) => inner.TryPickupItem(entity, out itemId);
         public GroundItem? PickupDetails(EntityId entity) => inner.PickupDetails(entity);
         public bool HasInventory(EntityId entity) => inner.HasInventory(entity);

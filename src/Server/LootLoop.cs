@@ -42,7 +42,8 @@ internal sealed class LootLoop
     public const long LivestockEveryMs = 5_000;    // a farm animal's inventory is read once per 5 s (it refills in minutes)
     public const int LivestockMemory = 512;        // farm animals remembered per player before the stale ones are dropped
 
-    // Candidate components, one World.Find each per scan, shared by all players.
+    // Candidate components, one World.Find each per scan, shared by all players. The pickup list is the build's own
+    // (IGame.PickupComponent): PickupItem up to the game's update of 2026-12-01, DynamicRuntimePickupItem since.
     public const string PickupComponent = "PickupItem";
     public const string OfferComponent = "InteractionOfferRuntime";
     public const string InventoryComponent = "Inventory";
@@ -336,11 +337,19 @@ internal sealed class LootLoop
             return item != 0 ? item : CritterItem(rule) is var bait and not 0 ? bait : null;   // the bait it gives
         if (!has) return null;
         if (rule is not null && !Release.IsPickupPath(rule)) return null;
-        return item;
+        if (item == 0) item = TemplateItem(rule);
+        return item != 0 ? item : null;
     }
 
     /// <summary>The bait a critter gives (the first item of its default inventory), 0 = none known.</summary>
     private static uint CritterItem(TemplateRule rule) => rule.Yield.Count > 0 ? rule.Yield[0] : 0;
+
+    /// <summary>The item a pickup that carries none of its own gives: its template's (the first of its yield, the item
+    /// its pickup names). Since Enshrouded's update of 2026-12-01 every pickup the world placed reads item id 0 and the
+    /// game gives it its template's item. 0 = none known, and always for a generic drop (the game sets its item at the
+    /// spawn; one without stays, GenericDrops).</summary>
+    internal static uint TemplateItem(TemplateRule? rule) =>
+        rule is { Yield.Count: > 0 } && (rule.Flags & TemplateFlags.Generic) == 0 ? rule.Yield[0] : 0;
 
     /// <summary>Sets the hand item directly (tests).</summary>
     internal void TookByHand(EntityId player, uint item)
@@ -724,7 +733,7 @@ internal sealed class LootLoop
         }
         var radius = LootRules.SearchRadius(s);
         var seen = new HashSet<EntityId>();
-        foreach (var component in new[] { PickupComponent, OfferComponent, InventoryComponent, LootMarkerComponent })
+        foreach (var component in new[] { _game.PickupComponent, OfferComponent, InventoryComponent, LootMarkerComponent })
         {
             foreach (var turn in _index.Prepare(component)) yield return turn;
             foreach (var (e, at) in _index.Near(component))
@@ -781,6 +790,10 @@ internal sealed class LootLoop
         }
         var hasPickup = _game.TryPickupItem(e, out var item);
         var liveItem = item;
+        // no item of its own (every pickup the world placed, since the game's update of 2026-12-01): the game gives its
+        // template's, so the item rules (skip and only lists, focus, rarity, bag) look at that one. liveItem stays 0:
+        // the yield rules judge it by its template (JudgedBy)
+        if (hasPickup && item == 0 && rule.Group != Group.Critter) item = TemplateItem(rule);
         if (rule.Group == Group.Critter)
         {
             // a critter's pickup names no item (the bait is its default inventory): judged by the bait it gives

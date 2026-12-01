@@ -17,10 +17,11 @@ internal sealed class NearReport
     public const int MaxEntities = 80;
     public const int MaxChatLines = 12;
 
-    /// <summary>The lists the scan takes its targets from, and the enemy list (letters in the report).</summary>
-    public static readonly (string Component, char Letter)[] Lists =
+    /// <summary>The lists the scan takes its targets from, and the enemy list (letters in the report); the pickup list is
+    /// the build's own (IGame.PickupComponent).</summary>
+    public static (string Component, char Letter)[] Lists(IGame game) =>
     [
-        (LootLoop.PickupComponent, 'P'), (LootLoop.OfferComponent, 'O'), (LootLoop.InventoryComponent, 'I'),
+        (game.PickupComponent, 'P'), (LootLoop.OfferComponent, 'O'), (LootLoop.InventoryComponent, 'I'),
         (LootLoop.LootMarkerComponent, 'M'), (LootLoop.EnemyComponent, 'E'),
     ];
 
@@ -52,7 +53,7 @@ internal sealed class NearReport
         Action<IReadOnlyList<string>, IReadOnlyList<string>> done)
     {
         var found = new Dictionary<EntityId, (double D, double Dy, string Lists)>();
-        foreach (var (component, letter) in Lists)
+        foreach (var (component, letter) in Lists(game))
             foreach (var e in game.Within(game.Find(component), at, reach))
             {
                 if (e == player) continue;
@@ -114,7 +115,8 @@ internal sealed class NearReport
             sb.Append(lists.Length == 0 ? "; in NO candidate list (World.Find did not name it)" : "; lists " + lists);
             if (rule is null or { Group: Group.Enemy or Group.Boss }) sb.Append(game.IsDead(e) ? "; dead" : "; alive");
             sb.Append("; ").Append(Inventory(game, data, e));
-            if (game.TryPickupItem(e, out var item)) sb.Append($"; pickup {ItemName(data, item)}");
+            if (game.TryPickupItem(e, out var item))
+                sb.Append(item != 0 ? $"; pickup {ItemName(data, item)}" : "; pickup (its template's item)");
             var offer = game.OfferOf(e);
             sb.Append(offer.Present ? $"; offer {offer.OfferId}{(offer.Disabled ? " disabled" : "")}" : "; no offer");
             sb.Append($"; SpawnTime {stamp}");

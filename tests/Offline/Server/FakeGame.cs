@@ -89,7 +89,7 @@ internal sealed class FakeGame : IGame
             Id = id, Position = new WorldPosition(x, y, 0), Template = template, PickupItem = pickupItem, SpawnStamp = ++_stamp * 16_666_667,
         };
         foreach (var c in components) e.Components.Add(c);
-        if (pickupItem is not null) e.Components.Add(LootLoop.PickupComponent);
+        if (pickupItem is not null) e.Components.Add(PickupComponent);
         Entities[e.Id] = e;
         return e;
     }
@@ -143,14 +143,21 @@ internal sealed class FakeGame : IGame
         return Entities.TryGetValue(entity, out var e) ? new Inspected(e.Template, e.Serial) : null;
     }
 
+    /// <summary>The build's pickup component (PickupItem as before the game's update of 2026-12-01 unless a test sets
+    /// DynamicRuntimePickupItem); Add gives every entity with a pickup item this component.</summary>
+    public string PickupComponent { get; set; } = LootLoop.PickupComponent;
+
+    /// <summary>As the game: true for an entity with a pickup (its item may be 0, a pickup the world placed since
+    /// 2026-12-01, whose template's item the game gives).</summary>
     public bool TryPickupItem(EntityId entity, out uint itemId)
     {
-        itemId = Entities.TryGetValue(entity, out var e) && e.PickupItem is { } i ? i : 0;
-        return itemId != 0;
+        var has = Entities.TryGetValue(entity, out var e) && e.PickupItem is not null;
+        itemId = has ? e!.PickupItem!.Value : 0;
+        return has;
     }
 
     public GroundItem? PickupDetails(EntityId entity) =>
-        Entities.TryGetValue(entity, out var e) && e.PickupItem is not null ? new GroundItem(e.PickupAmount, e.Rarity) : null;
+        Entities.TryGetValue(entity, out var e) && e.PickupItem is { } item && item != 0 ? new GroundItem(e.PickupAmount, e.Rarity) : null;
 
     public BagRead? Bag(EntityId player)
     {
