@@ -104,6 +104,8 @@ notes run in each player's game.
 
 ## Requirements
 Kiln 0.2.0-dev.31.35 or later, on the server and (for the window, the keys and the notes) in each player's game.
+Enshrouded's update of 2026-12-01 (client 27063612, dedicated server 27054986) needs Auto Loot 0.2.18 or later and a
+Kiln that knows that game build (0.2.0-dev.32.8 or later in the game, 0.2.0-dev.32.4 or later on a dedicated server).
 
 ## Building
 ```sh

@@ -41,6 +41,12 @@ rules and what a dedicated server can show without a player. Everything below ne
       next to you.
 - [ ] Inventory full: the "inventory full" note appears (at most once a minute) and nothing stutters while loot lies
       around.
+- [ ] 0.2.18, the updated game (client 27063612 or server 27054986, Kiln 0.2.0-dev.32.8): the Kiln Launcher shows the
+      mod as loaded, not failed. kiln.log has `ground pickups: DynamicRuntimePickupItem (8 bytes: itemId +0, pickupAmount
+      +6, rarity +5; item id 0 = its template's item)` once a world starts (`PickupItem (28 bytes ...)` on an older
+      game). Rocks and sticks the world placed, things a broken barrel or a felled tree drops, and items you drop are
+      picked up; with an only list (`=Twigs`) or the F11 gather focus on sticks, sticks the world placed are taken and
+      nothing else. `/autoloot near` lists them with `lists P...`.
 
 ## 3. Containers
 - [ ] A fresh corpse waits about a second, then empties; elites and bosses bring their bonus loot (jewels, runes).

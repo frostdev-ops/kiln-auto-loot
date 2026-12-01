@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.18
+- **Loads again on the updated game.** Enshrouded's update of 2026-12-01 (client 27063612, dedicated server
+  27054986) changed how the game stores an item lying on the ground, and Kiln refused to load 0.2.17 there:
+  `it was built against game types this game build changed (KilnAutoLoot.dll: Kiln.Ecs+PickupItem.itemId
+  (Ecs.HashKey32) is gone ...)`. The mod now reads a ground item by name, from the game's own type table, on whichever
+  game build runs, so no field of one game build is compiled into it. On the game before the update it works as
+  before.
+- **Ground items are found on the updated game.** There the game keeps a loose item in a new place
+  (DynamicRuntimePickupItem) and no longer in PickupItem; the mod looks for loose items where the running game keeps
+  them, so things lying around, drops from barrels and trees, and items you drop are picked up as before.
+- **Items the world placed count as their own item.** On the updated game a rock or stick the world placed no longer
+  says which item it is (the game gives its template's item when you take it). The mod now does the same, so your
+  skip list, only list, F11 gather focus, carry limits and bag rules judge it by the item you will get.
+- `kiln.log` says once per world where the mod reads ground items (`ground pickups: ...`), or why it cannot.
+- Requires Kiln 0.2.0-dev.31.35 or later (unchanged); the updated game needs a Kiln that knows it: 0.2.0-dev.32.8 or
+  later in the game (it brought Kiln's game data for client 27063612), 0.2.0-dev.32.4 or later on a dedicated server.
+
 ## 0.2.17
 - **Furniture a player built is never smashed, anywhere.** The game marks every piece a player builds; the mod now
   reads that mark (Kiln's `Build.Prop`, already in Kiln 0.2.0-dev.31.35) and never smashes such a piece, inside or
