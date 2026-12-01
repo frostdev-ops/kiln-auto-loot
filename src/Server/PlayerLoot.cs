@@ -8,6 +8,12 @@ namespace KilnAutoLoot.Server;
 
 internal sealed class PlayerLoot
 {
+    /// <summary>At most this many crop and plant templates are remembered as told "left by the skip list".</summary>
+    public const int SkipLeftMemory = 1024;
+
+    /// <summary>The (template, item) pairs whose skip-list line was written under the current settings.</summary>
+    public HashSet<(Guid Template, uint Item)> SkipLeftTold { get; } = new();
+
     public PlayerLoot(EntityId entity, IClock clock)
     {
         Entity = entity;

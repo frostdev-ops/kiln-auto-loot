@@ -264,7 +264,9 @@ public sealed class LeftInCorpseTests
         var rig = new LoopRig(s => { s.OpenDelay = 0; s.SkipList = "=Material_PlantFibre"; });
         rig.Game.Add(LoopRig.Bush, 3, LoopRig.OfferInv);
         rig.ScanFor(1000);
-        Assert.Empty(LootLines(rig));
+        // 0.2.16: a plant gets its own skip-list line (SkipLeftLineTests), never the corpse one
+        Assert.DoesNotContain(LootLines(rig), l => l.Contains("not looked into"));
+        Assert.Single(LootLines(rig), l => l.Contains("which is on your skip list"));
     }
 
     [Fact]

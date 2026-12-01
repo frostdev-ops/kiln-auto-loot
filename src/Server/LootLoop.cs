@@ -381,6 +381,7 @@ internal sealed class LootLoop
         var only = IgnoreOf(p.Settings.OnlyList, report: false);
         p.Only = onlyFromGame is { Length: > 0 } oids ? only.WithIds(oids) : only;
         p.Limits = string.IsNullOrWhiteSpace(p.Settings.CarryLimits) ? CarryLimits.None : LimitsOf(p.Settings.CarryLimits);
+        p.SkipLeftTold.Clear();   // the skip-list lines are said again under the new settings
         RebuildFilter(p);
     }
 
@@ -894,6 +895,7 @@ internal sealed class LootLoop
             ProbeTrace.Note(e, $"container: refused ({verdict})");
             CountRefusal(p, verdict, noticeItem);
             UnreadLine(p, e, key, rule, d2, () => CorpseRefusal(verdict, rule, s));
+            if (verdict == Verdict.YieldIgnored && noticeItem != 0 && Release.IsHarvest(rule)) SkipLeftLine(p, rule, noticeItem);
             return;
         }
         if (Release.IsHarvest(rule) && !HarvestFits(p, gp, e, rule, out _))
@@ -1317,6 +1319,14 @@ internal sealed class LootLoop
         var line = _unread.Left(key, () =>
             $"loot: player {p.Entity} {rule.Name} {Math.Sqrt(d2):0.0} m away: not looked into while {why()}");
         if (line is not null) _keyLine(line);
+    }
+
+    /// <summary>A crop or plant the skip list leaves: one line per player, template and item, said again after the
+    /// player's settings change (Recompute), so a log shows whether the list still leaves it after an edit.</summary>
+    private void SkipLeftLine(PlayerLoot p, TemplateRule rule, uint item)
+    {
+        if (p.SkipLeftTold.Count >= PlayerLoot.SkipLeftMemory || !p.SkipLeftTold.Add((rule.Guid, item))) return;
+        _keyLine($"loot: player {p.Entity} left {rule.Name}: it gives {ItemName(item)}, which is on your skip list");
     }
 
     private static string CorpseRefusal(Verdict v, TemplateRule rule, PersonalSettings s) => v switch
