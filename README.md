@@ -32,8 +32,11 @@ notes run in each player's game.
   and even then not in or near a base, where they may be part of the décor.
 - **Smashes** barrels, crates, pots and wrecked furniture around you, up to four a second, nearest first, never in a
   base. With "Only what I can see" on, only what you can see: a barrel on a stack or a shelf in the room counts, the
-  room next door or the cellar below doesn't. Optional: furniture players could build (only well away from a base),
-  bee hives, and, experimental, trees.
+  room next door or the cellar below doesn't. Furniture the world placed (barrels, bales and tables of ruins and
+  villages, also those players could build too) breaks like any barrel, away from a base; **furniture a player built
+  is never smashed**, in a base or out in the world (Kiln tells them apart: the game marks what players build). The
+  first time a player's furniture in reach stays, a note says so, once ever. Optional: bee hives, and, experimental,
+  trees. ("Also buildable furniture" only counts on a server whose Kiln cannot tell who placed a prop.)
 - **Bigger stacks**: every stackable item up to 9999 by default (at most 65535, 0 = the game's own sizes).
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.

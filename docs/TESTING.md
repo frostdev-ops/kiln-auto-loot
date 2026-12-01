@@ -83,6 +83,16 @@ rules and what a dedicated server can show without a player. Everything below ne
       within a few seconds; so do barrels on a stack or a shelf; nothing behind a wall or under the floor breaks. With
       two players each in a ruin like that, both get smashing.
 - [ ] Inside your base nothing breaks; near your base buildable furniture stays whole.
+- [ ] 0.2.17, who placed it: kiln.log says `smash: who placed a prop is read (kiln.build)` when the world starts. In a
+      ruin or village with "Also buildable furniture" OFF, a stack mixing barrels and bales breaks whole (HadToRegister's
+      stack: before, one or two broke and the rest stayed). Also with an older save.
+- [ ] 0.2.17: build a barrel or a table with the hammer, remove that Flame Altar (or walk well away from your base with
+      the piece still in reach, outside its build zone): the piece stays, with "Also buildable furniture" on and off. With
+      the counter log on, `kiln-auto-loot.log` has `left <template>: a player built it: never smashed`.
+- [ ] 0.2.17 notice: the first time that happens, a note "Furniture a player built stays." shows for about 8 s; it does
+      not come again, also not after restarting the game (`seen-notices.json` in `kiln/data/kiln-auto-loot/`; delete it
+      to see the note again). Joining a server with 0.2.16 shows nothing; a 0.2.16 game on a 0.2.17 server shows nothing
+      and logs no error.
 - [ ] "Fell trees" on (test world!): trees, stumps and logs come down and drop wood; harvest trees (hazelnut, coffee)
       stay. "Smash bee hives": hives break, honey is picked up.
 - [ ] "Stones" off: rock boulders stay whole.

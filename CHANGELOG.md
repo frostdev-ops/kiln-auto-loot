@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.17
+- **Furniture a player built is never smashed, anywhere.** The game marks every piece a player builds; the mod now
+  reads that mark (Kiln's `Build.Prop`, already in Kiln 0.2.0-dev.31.35) and never smashes such a piece, inside or
+  outside a base, whatever the switches. Before, "Also buildable furniture" on smashed buildable furniture well away
+  from bases without knowing who placed it.
+- **Barrels, bales and tables the world placed break like any barrel.** A stack in a ruin often mixes plain barrels
+  with ones players could build too; with "Also buildable furniture" off only the plain ones broke and the rest stayed.
+  What the world placed now counts as plain, with the switch on or off; near a base it still stays, as before.
+- **A note, once ever, when furniture stays.** The first time a player's furniture in your reach stays, a short note
+  says so (it never comes again, also not after a restart). On a server whose Kiln cannot tell who placed a prop the
+  switch still decides, as before; there the note names the way to it (F8 > Smashing > Also buildable furniture).
+  Players with 0.2.16 or older see nothing new and get no errors.
+- With the counter log on, `kiln-auto-loot.log` says when a piece stays because a player built it, and the world's
+  start line in `kiln.log` says whether who placed a prop can be read.
+- Asked by HadToRegister; thanks for the report and the ideas.
+- Requires Kiln 0.2.0-dev.31.35 or later.
+
 ## 0.2.16
 - **The counter log says when your skip list leaves a crop or plant.** With the counter log on, `kiln-auto-loot.log`
   gets one line for each kind of crop or plant left because something it gives is on your skip list, naming the
