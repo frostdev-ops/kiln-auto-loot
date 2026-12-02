@@ -24,6 +24,12 @@ notes run in each player's game.
 - **Empties containers**: corpses of defeated enemies (bosses and elites too, or leave those to you), chests, coffins,
   cupboards and heaps out in the world. A fresh container waits a moment before it is opened (1 s by default), so the
   game has time to fill in its special loot.
+- **Loot corpses only** (new in 0.2.20, **Looting** page): one switch for enemy loot and nothing else. The mod empties
+  the corpses of defeated enemies and takes what they drop on the ground (the loot big Shroud enemies throw around
+  where they fall, fog nest drones' Archaic Essence orbs), and leaves everything else: nothing else from the ground, no
+  plants, crops, critters, fish, farm animals or chests, no smashing. Bosses and elites still follow their own switch.
+  Your other switches are kept (greyed out while it is on) and count again when you turn it off. Thanks to p0nx77 for
+  the idea.
 - **Leaves things behind on purpose**: quest items stay in containers for you to take, and a skip list keeps any item
   you name (by name, part of a name, or a whole group) on the ground and in containers. A plant whose harvest would
   bring a skipped item is left alone. A corpse that keeps a skipped item stays where it fell (the game removes a corpse

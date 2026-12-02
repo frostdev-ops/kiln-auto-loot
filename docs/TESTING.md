@@ -64,6 +64,13 @@ rules and what a dedicated server can show without a player. Everything below ne
 - [ ] While a chest, crafting station, dialogue, the inventory, the map or the pause menu is open, nothing is taken
       and the open window never closes or switches by itself; with a controller too.
 - [ ] "Pause near enemies": nothing is taken while an enemy is close, it carries on about 2 s after the last one.
+- [ ] 0.2.20, "Loot corpses only" (Looting page, under Auto loot): on, corpses empty (also with "Enemy corpses" off)
+      and nothing else is taken: sticks, stones, mushrooms, berries, critters, crops, chests and barrels stay, nothing
+      is smashed. The switches it decides are greyed out under a note and keep their ticks; a click on one changes
+      nothing. A big Shroud enemy (a heavy, berserker, heavy mage or monstrosity, or a critter queen) throws loot on
+      the ground: it is taken with "Bosses and elites" on and stays with it off; fog nest drones' Archaic Essence orbs
+      are taken. A log you
+      chop by hand away from any fight stays. Off again: everything is taken as before, every switch as it was.
 
 ## 4. Plants and crops
 - [ ] Berry bushes, herbs, fibre and reeds are harvested, each once per visit.

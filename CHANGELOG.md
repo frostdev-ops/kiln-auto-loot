@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.2.20
+- **New switch: Loot corpses only** (F8 > Looting, right under Auto loot). One switch for players who only want enemy
+  loot: Auto Loot empties the corpses of defeated enemies and takes what they drop, and leaves everything else. Nothing
+  else is picked up from the ground, no plants, crops, critters, fish, farm animals or chests are touched, and nothing
+  is smashed or cut down. Before, that took about twelve switches. Thanks to p0nx77 for the idea.
+- Bosses, mini bosses and elites still follow **Bosses and elites**, their drops too. The corpse radius, "Wait before
+  opening", "Leave quest items", your skip or only list, the rarity rule and the bag rules all still count.
+- **What enemies drop on the ground counts as theirs.** Some big Shroud enemies (heavies, berserkers, heavy mages,
+  monstrosities, the Shroud cyclops, critter queens) throw part of their loot on the ground where they fall, and fog
+  nest drones drop Archaic Essence orbs. With Loot corpses only on, those drops are taken with the corpses (the orbs
+  always; the other drops when they lie within a few meters of where an enemy fell, since trees and barrels drop the
+  same kind of pickup). Without the new switch nothing changes: they stay ground loot, as before.
+- Your other switches keep their settings while it is on: the window shows them greyed out with a short note, and
+  turning Loot corpses only off brings your setup back exactly as it was. It is saved in your profiles like any other
+  setting.
+- On a server the server's Auto Loot needs 0.2.20 as well; with an older one the window says "the server uses off"
+  under the switch.
+- Requires Kiln 0.2.0-dev.31.35 or later (unchanged); the updated game needs 0.2.0-dev.32.8 or later in the game and
+  0.2.0-dev.32.4 or later on a dedicated server (unchanged).
+
 ## 0.2.19
 - **Logs, stones and everything else lying loose are picked up again on the updated game.** Enshrouded's update of
   2026-12-01 renamed the part of the game data that says "this is an item to pick up" (PickupItem became
