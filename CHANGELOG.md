@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.19
+- **Logs, stones and everything else lying loose are picked up again on the updated game.** Enshrouded's update of
+  2026-12-01 renamed the part of the game data that says "this is an item to pick up" (PickupItem became
+  RuntimePickupItem), and 0.2.18 still looked for the old name. On the updated game it therefore did not know about a
+  third of the game's lootable things: the loose logs a tree drops, the loose stones a boulder drops, hardwood, resin,
+  twigs and mushroom drops, rocks and sticks the world placed, free-swimming fish and collectibles. It only took the drops
+  that carry their own item, so chopped wood and boulder stones were picked up only some of the time and the rest stayed
+  until you walked over them (thanks to Nyssara for the report). The mod now reads either name, so on the game before
+  the update everything works as before.
+- The first start after the update reads the game data again (a few seconds on a worker, as after any game update);
+  the old cache file of 0.2.18 is removed.
+- Logs that hang in the air after a tree falls are the game's own (they float in the game without mods too). Auto Loot
+  takes them when they are within your radius and, with "Only what I can see", in your line of sight.
+- Requires Kiln 0.2.0-dev.31.35 or later (unchanged); the updated game needs 0.2.0-dev.32.8 or later in the game and
+  0.2.0-dev.32.4 or later on a dedicated server (unchanged).
+
 ## 0.2.18
 - **Loads again on the updated game.** Enshrouded's update of 2026-12-01 (client 27063612, dedicated server
   27054986) changed how the game stores an item lying on the ground, and Kiln refused to load 0.2.17 there:

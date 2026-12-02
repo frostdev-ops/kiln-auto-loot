@@ -47,6 +47,11 @@ rules and what a dedicated server can show without a player. Everything below ne
       game). Rocks and sticks the world placed, things a broken barrel or a felled tree drops, and items you drop are
       picked up; with an only list (`=Twigs`) or the F11 gather focus on sticks, sticks the world placed are taken and
       nothing else. `/autoloot near` lists them with `lists P...`.
+- [ ] 0.2.19, the updated game: kiln.log's `game data:` line at the first start says `read from the game` (not
+      `cache`) and far more `templates taken` than 0.2.18's 950 (1273 on the game before the update). Chop a tree and
+      smash a boulder by hand: every log and stone that lands within the radius is taken, none waits until you walk
+      over it (`/autoloot near` names no `LootPickup_Gravity_...` as `not in the template table`). A free-swimming fish
+      and a collection piece (a Cyclops skeleton bone) are taken. On an older game build the count is as before.
 
 ## 3. Containers
 - [ ] A fresh corpse waits about a second, then empties; elites and bosses bring their bonus loot (jewels, runes).
