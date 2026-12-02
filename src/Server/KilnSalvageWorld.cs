@@ -9,7 +9,8 @@ using KilnAutoLoot.Server.GameData;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, Action<string> log) : ISalvageWorld, ISalvageReads
+internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, InstanceKey<CarriedMark>? carried,
+    Action<string> log) : ISalvageWorld, ISalvageReads
 {
     private const string LedgerKey = "salvage-ledger";
     private const ushort GemSlotBit = 1 << 8;   // ItemStateFlag.HasWeaponGemSlot
@@ -172,6 +173,42 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         if (item.Entity.IsNone) return false;
         try { return new EntityRef(item.Entity, item.Stamp).IsAlive; }
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { return null; }
+    }
+
+    /// <summary>The item data of this very item (entity and stamp): Kiln's instance data compares both, and a stale one
+    /// reads as without data.</summary>
+    private static ItemInstanceRef RefOf(ItemKey item) => new(new EntityRef(item.Entity, item.Stamp), default);
+
+    private bool _markLogged;
+
+    /// <summary>Whether this very item has the saved "carried by a player" marker; null when it cannot be read (no item
+    /// data here, no stamp, not on the tick thread).</summary>
+    public bool? CarriedMark(ItemKey item)
+    {
+        if (carried is null || Stopped || item.Entity.IsNone || item.Stamp == 0) return null;
+        try { return RefOf(item).Has(carried); }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException) { return null; }
+    }
+
+    /// <summary>Gives this very item the saved marker, once (Kiln saves it with the world: on the character's record while
+    /// a player carries it, with a chest when it lies in one).</summary>
+    public void MarkCarried(ItemKey item)
+    {
+        if (carried is null || Stopped || item.Entity.IsNone || item.Stamp == 0) return;
+        try
+        {
+            var r = RefOf(item);
+            if (!r.Has(carried)) r.Set(carried, new CarriedMark());
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
+        {
+            // gone already (a stale ref), or no item data: the sighting of this session still counts
+            if (!_markLogged && e is not ArgumentException)
+            {
+                _markLogged = true;
+                log($"salvage: the carried marker could not be saved ({e.Message}); this session's sightings still count");
+            }
+        }
     }
 
     /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item

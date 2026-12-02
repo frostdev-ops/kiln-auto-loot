@@ -277,6 +277,7 @@ internal sealed class LootServer(Data data)
         KeyLine(ReceivedEvents.Line(ReceivedEvents.Installed, received, _receivedError));   // 0.2.21: ground pickups
         Salvage(s => s.ReceivedEventsOn = received);
         loop.Moved = move => Salvage(s => s.MovedIn(move));
+        loop.SalvageMark = () => _salvage?.HistoryMark;
         foreach (var p in _loop.Players.Keys) SendInfo(p);
         try { StatusLines.Add(Status, StatusId); }
         catch (Exception e) { Log?.Warn($"Kiln Auto Loot: no status line ({e.Message})"); }
@@ -425,9 +426,8 @@ internal sealed class LootServer(Data data)
         if (!_enabled) return;
         try
         {
-            var step = tick.Step;
-            _loop.SimStep = step;
             if (_looting) _loop.Step();
+            var step = tick.Step;
             Salvage(s => s.Tick(step));
             SmashStep();
             CounterLine();

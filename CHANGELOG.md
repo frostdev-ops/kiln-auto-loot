@@ -34,7 +34,12 @@
   again when it comes back through world loot later, nor is one that was still settling when you left the server.
 - **Your own gear never meets the rules when it comes back out of world loot**: a sword you carried (or just crafted
   or received) that you put into a world chest or corpse stays yours when Auto Loot moves it out again or you take it
-  out by hand. With Kiln 0.2.0-dev.32.11 or newer the server also counts gear you received a moment ago.
+  out by hand, also after the server restarts, and so does a piece another player took out of a world chest and put
+  back. With Kiln 0.2.0-dev.32.11 or newer the server also counts gear you received a moment ago.
+- For this the server saves a small "carried by a player" marker on each piece of gear a player carries, with the
+  world (Kiln's item data, kept apart from the game's own item data). Without Auto Loot your items stay exactly as they
+  are: Kiln keeps the marker unread and drops it with the item. The marker belongs to the world: gear brought in from
+  another world gets it there.
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
   longer marked or salvaged a moment later; a salvage you asked for that is still running stops before its next item
   when the server switches salvage off, and takes nothing more (runes already owed are still paid; a 0.2.20 game shows

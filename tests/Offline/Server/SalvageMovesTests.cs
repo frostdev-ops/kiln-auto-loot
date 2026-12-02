@@ -70,6 +70,26 @@ public sealed class SalvageMovesTests
         Assert.Equal([gear], m.Gear);
     }
 
+    [Fact]
+    public void The_move_carries_the_salvage_history_mark_from_when_it_was_sent()
+    {
+        // Kiln may run the move in the step it was sent; its items-received event (a sighting: the mark moves on) comes
+        // before its answer
+        var rig = GearRig();
+        var taken = new List<GearMove>();
+        rig.Loop.Moved = taken.Add;
+        ulong mark = 41;
+        rig.Loop.SalvageMark = () => mark;
+        var chest = rig.Game.Add(LoopRig.Chest, 3, [LootLoop.InventoryComponent]);
+        chest.Slots = [new ContainerSlot(11, Flint, 5), new ContainerSlot(12, Sword, 1, 2)];
+        rig.ScanAfter(100);
+        var sword = rig.Game.Moves[1];
+        mark = 42;                                                  // the move's own event, before its answer
+        sword.Moved!([new MovedGear(new EntityId(777), Sword, 0x2_0000_0500, 5)]);
+        sword.Done(MoveOutcome.Done);
+        Assert.Equal(41ul, Assert.Single(taken).Before);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

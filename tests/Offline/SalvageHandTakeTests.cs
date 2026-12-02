@@ -72,4 +72,34 @@ public sealed class SalvageHandTakeTests
         Assert.True(h.Watching(Player));
         Assert.Equal([(E(20, 1), "looted")], h.Backpack(Player, [E(20, stamp: 1)]));
     }
+
+    // ---------------------------------------------------------------- 0.2.21 review: a watch outlives a change of hands
+
+    private static readonly EntityId Second = new(2);
+
+    [Fact]
+    public void A_piece_seen_in_another_player_s_hands_leaves_their_watch()
+    {
+        var clock = new FakeClock();
+        var h = new SalvageHandTakes(clock);
+        h.Opened(Player, Chest, [E(20), E(21)]);
+        h.Opened(Second, Chest, [E(20), E(21)]);
+        Assert.Empty(h.Backpack(Second, [E(30)]));                 // nothing of the chest: both watches stay
+        Assert.Equal([(E(20), "by hand")], h.Backpack(Second, [E(20)]));   // B took one: it arrived for B
+        Assert.Empty(h.Backpack(Player, [E(20)]));                 // it changed hands: A's watch let it go
+        Assert.Equal([(E(21), "by hand")], h.Backpack(Player, [E(21)]));
+    }
+
+    [Fact]
+    public void Dropped_pieces_leave_every_watch()
+    {
+        var clock = new FakeClock();
+        var h = new SalvageHandTakes(clock);
+        h.Opened(Player, Chest, [E(20), E(21)]);
+        h.Opened(Second, Other, [E(20)]);
+        h.Drop([E(20)]);
+        Assert.Empty(h.Backpack(Player, [E(20)]));
+        Assert.Empty(h.Backpack(Second, [E(20)]));
+        Assert.Equal([(E(21), "by hand")], h.Backpack(Player, [E(21)]));
+    }
 }

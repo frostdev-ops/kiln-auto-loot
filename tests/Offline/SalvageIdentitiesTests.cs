@@ -96,4 +96,32 @@ public sealed class SalvageIdentitiesTests
             Assert.True(s.Count <= 8, $"{s.Count} remembered at {i}");
         }
     }
+
+    [Fact]
+    public void The_mark_parts_sightings_before_a_send_from_those_the_move_brought()
+    {
+        var s = new SalvageIdentities();
+        s.Saw([K(900, 1)], 10);                                    // the player's own sword
+        var sent = s.Mark;                                         // a move goes out, in step 10
+        s.Entered(K(500, 1), 10);                                  // its own event: the same step, after the send
+        s.Saw([K(500, 1), K(900, 1)], 10);
+        Assert.True(s.SeenBy(K(900, 1), sent));
+        Assert.False(s.SeenBy(K(500, 1), sent));
+        Assert.True(s.SeenBy(K(500, 1), s.Mark));
+        Assert.False(s.SeenBy(K(600, 1), ulong.MaxValue));         // never seen
+        s.Rule(K(700, 1));                                         // ruled is no sighting
+        Assert.False(s.SeenCarried(K(700, 1)));
+    }
+
+    [Fact]
+    public void An_item_carried_in_an_earlier_session_counts_before_every_step_and_mark()
+    {
+        var s = new SalvageIdentities();
+        s.Earlier(K(900, 1));
+        Assert.True(s.SeenCarried(K(900, 1)));
+        Assert.True(s.SeenBy(K(900, 1), 0));
+        Assert.True(s.HeldBefore(K(900, 1), 0));
+        Assert.Empty(s.Saw([K(900, 1)], 5));                       // no first sighting: it is known already
+        Assert.Equal([K(500, 1)], s.Saw([K(500, 1), K(900, 1)], 6));
+    }
 }

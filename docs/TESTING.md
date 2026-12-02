@@ -200,6 +200,13 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       out by hand from the chest's screen: the sword is never marked (`was carried before; the rules leave it`, or
       `following it except 1 carried before`), while the chest's own loot is. Loot a weapon and, before it is marked
       (within a second), put it into a world chest and leave the server; join again and take it out: not marked.
+- [ ] 0.2.21, the saved "carried" marker: put a sword you carried into a world chest, then restart the dedicated server
+      (hosted: quit to the menu and load the world again) and let Auto Loot empty the chest, or take it out by hand:
+      not marked (`was carried before`), while a weapon that was in a world chest all along is. Then remove Auto Loot,
+      load the world (the sword in the chest is as it was), put Auto Loot back, and take the sword out: still not
+      marked.
+- [ ] 0.2.21, two players: A opens a world chest's screen, B takes a weapon out of it and puts it back, A takes it:
+      not marked. A takes a weapon out, puts it back at once and takes it again: marked at most once.
 - [ ] 0.2.21, items received (Kiln 0.2.0-dev.32.11 or newer; kiln.log at the world's start: `items received: on
       (items.received)`): with a rule on, pick up a loose weapon from the ground: one `rule marks ... (pickup)` line.
       An item you drop and pick up again counts as a new pickup (the game makes it anew at the pickup, as in 0.2.20),

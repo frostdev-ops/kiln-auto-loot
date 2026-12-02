@@ -20,6 +20,14 @@ public sealed class SalvageMark
     public string? Ticket { get; set; }
 }
 
+/// <summary>The saved "carried by a player" marker on one item (InstanceData key "carried", saved with the world): the item
+/// was in a player's hands, so it is never new world loot for the salvage rules, also after a restart. Nothing else is
+/// in it. Kiln keeps it apart from the game's own item data; without Auto Loot Kiln keeps it unread and drops it with
+/// the item.</summary>
+public sealed class CarriedMark
+{
+}
+
 internal sealed class SalvageServer
 {
     private const string LedgerKey = "salvage-ledger";
@@ -37,6 +45,7 @@ internal sealed class SalvageServer
     private readonly Dictionary<EntityId, SalvageOutcome> _last = new();
     private readonly List<(EntityId Player, EntityId Item, int Predicted, int Before, long DueMs, string Name)> _checks = [];
     private InstanceKey<SalvageMark>? _key;
+    private InstanceKey<CarriedMark>? _carried;
     private KilnSalvageWorld? _world;
     private SalvageJobs? _jobs;
     private bool _ledgerLoaded, _resolved, _mismatch, _ledgerBad;
@@ -60,14 +69,18 @@ internal sealed class SalvageServer
     /// <summary>At the world's start. The key is declared once per process.</summary>
     public void StartWorld()
     {
-        try { _key ??= InstanceData.Key<SalvageMark>("salvage", new InstanceKeyOptions { Persist = Persist.World }); }
+        try
+        {
+            _key ??= InstanceData.Key<SalvageMark>("salvage", new InstanceKeyOptions { Persist = Persist.World });
+            _carried ??= InstanceData.Key<CarriedMark>("carried", new InstanceKeyOptions { Persist = Persist.World });
+        }
         catch (Exception e) { _log($"salvage: no item data ({e.Message}): salvage is off in this world"); }
-        _world = new KilnSalvageWorld(_data, _clock, _key, _log);
+        _world = new KilnSalvageWorld(_data, _clock, _key, _carried, _log);
         _jobs = Jobs(new SalvageLedger());
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
-        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
+        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _clock, _log);
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
             (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome), _log);
@@ -94,7 +107,7 @@ internal sealed class SalvageServer
     private SalvageReady Ready()
     {
         if (_limits() is { AllowSalvage: false }) return SalvageReady.Off;
-        if (_key is null || _world is null || !Saves.WorldDataReady || !Capabilities.Is("kiln.items") ||
+        if (_key is null || _carried is null || _world is null || !Saves.WorldDataReady || !Capabilities.Is("kiln.items") ||
             !Capabilities.Is("saves.instance_data")) return SalvageReady.NoItemData;   // instance data implies items.instances
         if (_ledgerBad) return SalvageReady.NoItemData;
         if (!_resolved) return SalvageReady.Starting;   // the saved ledger is loaded and settled first
@@ -104,6 +117,10 @@ internal sealed class SalvageServer
     }
 
     // ---------------------------------------------------------------- tick
+
+    /// <summary>How far the salvage rules' history of carried items goes now (Auto Loot's loop asks as it sends a move);
+    /// null while there is no world.</summary>
+    public ulong? HistoryMark => _intake?.Mark;
 
     /// <summary>Each sim step (<paramref name="step"/>: TickInfo.Step).</summary>
     public void Tick(ulong step)
@@ -176,10 +193,10 @@ internal sealed class SalvageServer
         var note = _world is not null;
         foreach (var p in Kiln.Players.All)
         {
-            if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);
-            if (_intake.Watching(p.Entity)) _intake.Look(p.Entity);
+            if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);   // followed gear included
+            else if (_intake.Watching(p.Entity)) _intake.Look(p.Entity);
         }
-        _intake.Sweep();   // what the intake remembers of items that are gone since (trashed, salvaged, unloaded)
+        _intake.Sweep();   // the saved markers due; what the intake remembers of items gone since (trashed, salvaged, unloaded)
     }
 
     private bool TicketExists(string ticket)
@@ -243,9 +260,10 @@ internal sealed class SalvageServer
         _send(player, new SalvageStateMsg(ready, _world.RuneItem, _jobs.OwedRunes(player), rows, last, _jobs.Busy(player)));
     }
 
-    /// <summary>The items of a mark or Keep command that may change now: not one whose take is out (Kiln's take, run in
-    /// the next step, does not read Keep, so a Keep then would show as done and the item would still go). Each refused
-    /// one is said in kiln.log, and the player's window shows it as being salvaged until the take answers.</summary>
+    /// <summary>The items of a mark or Keep command that may change now: not one whose take is out (the in-flight window,
+    /// until Kiln answers the take: Kiln's take does not read Keep, so a Keep then would show as done and the item would
+    /// still go). Each refused one is said in kiln.log, and the player's window shows it as being salvaged until the take
+    /// answers.</summary>
     internal static IReadOnlyList<EntityId> Changeable(SalvageJobs jobs, EntityId player, IReadOnlyList<EntityId> items,
         Action<string> log)
     {
@@ -303,7 +321,7 @@ internal sealed class SalvageServer
         if (ReceivedEvents.How(r) is { } how && Ready() == SalvageReady.Ready &&
             SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count > 0)
             _intake.Received(r.Player, r.Item, r.Step, how);
-        _intake.Carried(r.Item, r.Step);   // after its own check: this arrival is no sighting from before it
+        _intake.Carried(r.Player, r.Item, r.Step);   // after its own check: this arrival is no sighting from before it
     }
 
     public void Left(EntityId player)

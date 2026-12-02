@@ -4,8 +4,10 @@
 // starts and right before its take (the fit check answers later): when it stopped, the request ends and nothing is taken.
 // Each item is followed as one particular item (entity and stamp) from its first read to its take: after the fit check
 // it is read again, and a different item on that id, a new protection (kept, a gem, worn, quest) or another place or
-// yield refuses the take. From then until the take answers the item is being taken (Taking): Kiln runs the take in the
-// next step and checks its slot and entity, not Keep, so SalvageServer refuses marks and Keep on it in that window.
+// yield refuses the take. From then until the take answers the item is being taken (Taking, the in-flight window: Kiln
+// runs the take when it gets to it, later behind a backlog, and checks the slot and entity, not Keep), so SalvageServer
+// refuses marks and Keep on it in that window. A gem the game sockets into it in the in-flight window cannot be refused:
+// socketing is the game's own action, and Kiln's gem event only reports it afterwards.
 // Runes that do not fit after the take stay owed in the ledger and are paid later (PayOwed). Every Kiln call goes
 // through ISalvageWorld, so tests/Offline drives the whole flow with a fake. Tick thread.
 using Kiln;
