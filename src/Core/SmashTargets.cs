@@ -49,7 +49,7 @@ internal static class SmashTargets
         if (IsWoodNode(t, name)) return SmashKind.Tree;
         if (IsBoulder(t, name)) return shared ? SmashKind.StoneShared : SmashKind.Stone;
         if (name.StartsWith("base_", StringComparison.Ordinal) || name.StartsWith("lootcontainer", StringComparison.Ordinal)) return null;
-        if (t.Has("PickupItem") || t.Has("DefaultInventory")) return null;   // the loot loop takes it whole
+        if (t.HasPickup() || t.Has("DefaultInventory")) return null;   // the loot loop takes it whole
         if (Any(KeepWordsOf(name), Keep) && !IsWallFurniture(name)) return null;
         // the game's own word for a prop made to be broken, loot that drops when it breaks, broken furniture, clutter
         var clutter = name.StartsWith("prop_destructible_", StringComparison.Ordinal) || t.Has("RandomLootOnDestroy") ||

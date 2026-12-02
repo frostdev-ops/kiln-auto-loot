@@ -21,7 +21,8 @@
 //      harvestable too, but harvesting them early would waste the crop. The world's plants a crop's stage list names
 //      (planted algae, wheat and pumpkins grow into them) are taken as what they are (rules 4 and 5), flagged grown:
 //      a crop while the player is in or near a base.
-//   4. Pickups (PickupItem): never quest things; collectibles by their item's category; critters (the fishing bait
+//   4. Pickups (PickupItem, RuntimePickupItem since the game's update of 2026-12-01: TemplateFacts.PickupComponents):
+//      never quest things; collectibles by their item's category; critters (the fishing bait
 //      swarms: fireflies, moths, frogs, maggots ..., an effect with no model) are their own group; the rest is ground
 //      loot, stones flagged, and so is furniture the world places that players can also build (the books of villages
 //      and ruins: decor, the oldBooks switch). A bait swarm read without its PickupItem is a critter all the same (its
@@ -105,7 +106,7 @@ public static class TemplateRules
     public static bool IsWorldLootOnly(TemplateFacts t, Context c)
     {
         var name = t.Name.ToLowerInvariant();
-        if (!t.Has("InteractionOfferRuntime") || !t.Has("InventorySetup") || t.Has("Actor") || t.Has("PickupItem")) return false;
+        if (!t.Has("InteractionOfferRuntime") || !t.Has("InventorySetup") || t.Has("Actor") || t.HasPickup()) return false;
         if (IsBase(name) || IsBuiltPiece(t.Name) || c.Buildable.Contains(t.Guid) || AnyWord(name, StoryWords)) return false;
         if (AnyWord(name.Replace("donotplace", "", StringComparison.Ordinal), DevelopmentWords)) return false;
         // locked world chests: random loot, or a set of loot slots
@@ -144,7 +145,7 @@ public static class TemplateRules
         }
         if (t.Has("Actor") && t.Has("Health")) return Creature(t, name);
         if (CropRules.IsGrowthStage(t)) return c.RipeCrops.Contains(t.Guid) ? Rule(t, Group.Farm, TemplateFlags.None) : null;
-        if (t.Has("PickupItem")) return Pickup(t, name, c);
+        if (t.HasPickup()) return Pickup(t, name, c);
         if (IsBareSwarm(t, name, c)) return Rule(t, Group.Critter, TemplateFlags.Swarm);
         if (c.Dropped.Contains(t.Guid) && IsGenericDrop(t)) return Rule(t, Group.Ground, TemplateFlags.Generic);
         if (t.Has("InteractionOfferRuntime") && (t.Has("DefaultInventory") || t.Has("RandomLoot"))) return Container(t, name, c);
@@ -165,15 +166,16 @@ public static class TemplateRules
 
     /// <summary>A fish swimming free, as the game lets a swimming player grab it with E: a wildlife creature built as
     /// a pickup, with the components the game's own interaction pickup (loot_pickup_item) works on
-    /// (InteractionOfferRuntime, PickupItem, DestroyOnLoot) and the item it gives in its PickupItem. In the game data
-    /// of 0.2.0-dev.30.6: Shimmerfin and Lakehopper (Animal_wildlife_Fish_T1_common_01/02) and the Fish Cutlet fish
-    /// (Animal_Wildlife_Fish_Big/Medium/Small), whose spawners are nearly all in the Veilwater Basin's lakes. Not a
+    /// (InteractionOfferRuntime, its pickup, DestroyOnLoot) and the item it gives in its pickup (PickupItem, or
+    /// RuntimePickupItem since the game's update of 2026-12-01). In the game data of 0.2.0-dev.30.6: Shimmerfin and
+    /// Lakehopper (Animal_wildlife_Fish_T1_common_01/02) and the Fish Cutlet fish (Animal_Wildlife_Fish_Big/Medium/Small),
+    /// whose spawners are nearly all in the Veilwater Basin's lakes. Not a
     /// tame one: a raw fish's Release (UseItem_Drop_Fish_Into_World) lets that fish go into a pond as "..._tame", and
     /// it stays there as a pet does. The fish a fishing spot shows and the one on the hook are no such creature: the
     /// spot's effect draws them, the rod's minigame makes the fish (Fishable, no pickup) from the spot's fish table
     /// when one bites, and its item exists only once caught.</summary>
     public static bool IsFreeFish(TemplateFacts t, string lowerName) =>
-        t.Has("PickupItem") && t.Has("InteractionOfferRuntime") && t.Has("DestroyOnLoot") &&
+        t.HasPickup() && t.Has("InteractionOfferRuntime") && t.Has("DestroyOnLoot") &&
         !t.Has("IsTame") && !lowerName.Contains("_tame");
 
     private static TemplateRule? Creature(TemplateFacts t, string name)
@@ -266,7 +268,8 @@ public static class TemplateRules
         string Has(string component) => t.Has(component) ? "yes" : "no";
         var model = t.Has("ModelResource") || t.Has("ModelComponent") ? "yes" : "no";
         var taken = rule is null ? "not taken" : $"taken as {TemplateTable.WordOf(rule.Group)}";
-        return $"{yield}; PickupItem {Has("PickupItem")}, DefaultInventory {Has("DefaultInventory")}, model {model}, " +
+        var pickup = t.PickupComponent() is { } pc ? $"{pc} yes" : "PickupItem no";
+        return $"{yield}; {pickup}, DefaultInventory {Has("DefaultInventory")}, model {model}, " +
                $"DestroyOnLoot {Has("DestroyOnLoot")}, Health {Has("Health")}; {taken}";
     }
 

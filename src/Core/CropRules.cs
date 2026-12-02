@@ -21,7 +21,7 @@ public static class CropRules
     /// <summary>A stage that can be harvested: its name says so and it has a stock to give.</summary>
     public static bool IsHarvestStage(TemplateFacts t) =>
         IsGrowthStage(t) && t.Name.Contains("harvest", StringComparison.OrdinalIgnoreCase) &&
-        (t.Has("DefaultInventory") || t.Has("PickupItem")) && t.Has("InteractionOfferRuntime");
+        (t.Has("DefaultInventory") || t.HasPickup()) && t.Has("InteractionOfferRuntime");
 
     /// <summary>The crop a stage belongs to (lower case), and the stage number (-1 when the name has none).</summary>
     public static (string Crop, int Stage) StageOf(string name)

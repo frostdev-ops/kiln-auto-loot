@@ -293,10 +293,12 @@ internal sealed class LoopRig
     /// <param name="items">the server's item table (default: the fixture with every name, as in a player's game).</param>
     /// <param name="hasMod">false: the player never sends settings, so the server's Defaults apply.</param>
     /// <param name="skipIds">the skip ids the player's game sends with its settings.</param>
+    /// <param name="templates">the template table (default: <see cref="TemplatesText"/>; a test may classify game data
+    /// with GameRules instead).</param>
     public LoopRig(Action<PersonalSettings>? settings = null, uint[]? quest = null, ServerSettings? server = null,
-        ItemTable? items = null, bool hasMod = true, uint[]? skipIds = null, uint[]? onlyIds = null)
+        ItemTable? items = null, bool hasMod = true, uint[]? skipIds = null, uint[]? onlyIds = null, TemplateTable? templates = null)
     {
-        Data = new Data(TemplateTable.Parse(new StringReader(TemplatesText)), items ?? Fixtures.Items(), Fixtures.Quest(quest ?? []));
+        Data = new Data(templates ?? TemplateTable.Parse(new StringReader(TemplatesText)), items ?? Fixtures.Items(), Fixtures.Quest(quest ?? []));
         Loop = new LootLoop(Game, Clock, Data, (p, m) => Notices.Add((p, m)), KeyLines.Add, () => Game.Micros)
         {
             CounterLine = CounterLines.Add,

@@ -25,6 +25,9 @@ internal static class GameDataReader
         ["AreaLootOverride"] = [""],
         ["MiningNode"] = [""],
         ["PickupItem"] = [""],
+        // the pickup's item by id since Enshrouded's update of 2026-12-01 (RuntimePickupItem.data.itemId.value), in
+        // PickupItem's place (TemplateFacts.PickupComponents)
+        ["RuntimePickupItem"] = [""],
         ["DefaultInventory"] = [""],
         ["Faction"] = [""],
         ["PlantGrowth"] = [""],

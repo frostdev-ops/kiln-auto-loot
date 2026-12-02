@@ -122,6 +122,62 @@ public sealed class LiveItemPickupTests
         Assert.Null(rig.Loop.HandPickupItem(generic.Id));
     }
 
+    // ---------------------------------------------------------------- the updated game's templates (0.2.19)
+
+    /// <summary>A loop on the template table the rules make of the updated game's own templates (RuntimePickupItem in
+    /// PickupItem's place: UpdatedGamePickupTests.World).</summary>
+    private static (LoopRig Rig, KilnAutoLoot.Core.TemplateFacts Logs, KilnAutoLoot.Core.TemplateFacts Stones,
+        KilnAutoLoot.Core.TemplateFacts Generic) UpdatedWorld(Action<KilnAutoLoot.Core.PersonalSettings>? settings = null)
+    {
+        var (logs, stones, generic, all) = UpdatedGamePickupTests.World();
+        var rules = KilnAutoLoot.Core.GameRules.Classify(new KilnAutoLoot.Core.GameFacts(all, UpdatedGamePickupTests.Items));
+        var rig = new LoopRig(settings, templates: KilnAutoLoot.Core.TemplateTable.FromRules(rules.Templates));
+        rig.Game.UpdatedBuild();
+        return (rig, logs, stones, generic);
+    }
+
+    [Fact]
+    public void On_the_updated_game_the_logs_a_tree_drops_are_taken()
+    {
+        // Nyssara (0.2.18): chopped wood sometimes stayed until she walked over it. A tree drops loose logs as their own
+        // template (item id 0: the game gives the template's Wood Logs) and as the generic drop carrying Wood Logs; 0.2.18
+        // took only the second kind. A walk-over drop is found by its pickup alone.
+        var (rig, logs, _, generic) = UpdatedWorld();
+        var own = rig.Game.Add(logs.Guid, 3, [], pickupItem: 0);
+        var carried = rig.Game.Add(generic.Guid, 4, [], pickupItem: UpdatedGamePickupTests.Logs);
+        rig.ScanFor(3000);
+        Assert.Contains(rig.Game.Loots, l => l.Host == own.Id);
+        Assert.Contains(rig.Game.Loots, l => l.Host == carried.Id);
+        Assert.Equal(0, rig.Loop.Counters.UnknownTemplates);
+    }
+
+    [Fact]
+    public void On_the_updated_game_a_boulder_s_stones_are_taken_and_follow_the_stones_switch()
+    {
+        // the loose stones a stone node drops by reference: 0.2.18 judged them a generic drop with no item and left them
+        var (rig, _, stones, _) = UpdatedWorld();
+        var stone = rig.Game.Add(stones.Guid, 3, [LootLoop.OfferComponent], pickupItem: 0);
+        rig.ScanFor(3000);
+        Assert.Contains(rig.Game.Loots, l => l.Host == stone.Id);
+        Assert.Equal(0, rig.Loop.Counters.GenericLeft);
+        // Stones off: they stay
+        var (off, _, offStones, _) = UpdatedWorld(s => s.Stones = false);
+        var left = off.Game.Add(offStones.Guid, 3, [LootLoop.OfferComponent], pickupItem: 0);
+        off.ScanFor(3000);
+        Assert.DoesNotContain(off.Game.Loots, l => l.Host == left.Id);
+    }
+
+    [Fact]
+    public void On_the_updated_game_a_generic_drop_without_an_item_still_stays()
+    {
+        // the generic drop's template names no item (RuntimePickupItem id 0): one that carries none stays, as before
+        var (rig, _, _, generic) = UpdatedWorld();
+        var empty = rig.Game.Add(generic.Guid, 3, [], pickupItem: 0);
+        rig.ScanFor(3000);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == empty.Id);
+        Assert.True(rig.Loop.Counters.GenericLeft > 0);
+    }
+
     [Fact]
     public void Before_the_update_a_pickup_without_an_item_yet_is_never_taken_as_its_template_s_item()
     {

@@ -444,7 +444,7 @@ internal sealed class ProbeConsole
 
     private static readonly string[] Components =
     [
-        "PickupItem", "Inventory", "DefaultInventory", "InventorySetup", "RandomLoot", "InteractionOfferRuntime",
+        "PickupItem", "DynamicRuntimePickupItem", "Inventory", "DefaultInventory", "InventorySetup", "RandomLoot", "InteractionOfferRuntime",
         "InteractionToggle", "ServerToggleState", "CheckPlayerInRange", "DestroyOnLoot", "DestroyOnState", "Destructible",
         "Health", "MiningNode", "RandomLootOnDestroy", "SpawnEntityOnDestroy", "Gravity", "DoNotSave", "Actor",
     ];

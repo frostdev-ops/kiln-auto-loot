@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// What each template gives, as item ids: the item of its pickup, and the items of its default inventory (the game's
+// What each template gives, as item ids: the item of its pickup (PickupItem, or RuntimePickupItem since the game's update
+// of 2026-12-01), and the items of its default inventory (the game's
 // stock resource a bush, crop, heap or swarm is filled with), with the most of each such item the stock can give: the
 // countMax of every stack (ItemStackInfoResource) naming it, added up, before the world's Loot Amount scales the counts
 // (docs/re/content.md: applyDefaultInventory rolls each stack's count in [countMin, countMax], times Loot Amount). A
@@ -26,9 +27,9 @@ internal static class Yields
         {
             var yield = new List<uint>();
             Dictionary<uint, int>? most = null;
-            // a pickup names its item by reference (the id field is often 0 in the data)
-            if (t.Value("PickupItem.item") is { } r && Guid.TryParse(r, out var g) && byGuid.TryGetValue(g, out var pid)) yield.Add(pid);
-            else if (t.Value("PickupItem.itemId.value") is { } v && uint.TryParse(v, out var vid) && ids.Contains(vid)) yield.Add(vid);
+            // a pickup's item: PickupItem's reference (the id field is often 0 in the data) up to the game's update of
+            // 2026-12-01, RuntimePickupItem's id since (TemplateFacts.PickupItemId)
+            if (t.PickupItemId(byGuid, ids) is var pid and not 0) yield.Add(pid);
             if (t.Value("DefaultInventory.defaultInventory") is { } s && Guid.TryParse(s, out var stock) && stock != Guid.Empty &&
                 t.Value("DefaultInventory.type") is { } type)
             {

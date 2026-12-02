@@ -9,7 +9,9 @@ namespace KilnAutoLoot.Core;
 public static class GameFactsJson
 {
     /// <summary>Bump when the reader collects other facts: older cache files are then read again from the game.</summary>
-    public const int Format = 2;   // 2 (0.2.13): templates carry YieldMax, the most of each item a default inventory gives
+    // 2 (0.2.13): templates carry YieldMax, the most of each item a default inventory gives; 3 (0.2.19): RuntimePickupItem's
+    // values and the item it names (the game's update of 2026-12-01), which a format 2 cache of the updated game lacks
+    public const int Format = 3;
 
     private sealed record CacheFile(int Format, string Key, GameFacts Facts);
 

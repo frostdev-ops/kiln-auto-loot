@@ -135,10 +135,10 @@ internal static class GameDataLoader
         {
             var sw = Stopwatch.StartNew();
             Directory.CreateDirectory(dir);
-            // one cache per side: older files of this side are for another game version
+            // one cache per side: older files of this side are for another game version or an older format
             var side = key.Split('-');
-            foreach (var old in Directory.EnumerateFiles(dir, $"game-data-{side[0]}-{side[1]}-*.json"))
-                if (old != path) File.Delete(old);
+            foreach (var old in Directory.EnumerateFiles(dir, $"game-data-v*-{side[1]}-*.json"))
+                if (old != path && Path.GetFileName(old).Split('-') is { Length: > 3 } parts && parts[3] == side[1]) File.Delete(old);
             var text = GameFactsJson.Write(key, facts);
             File.WriteAllText(path + ".tmp", text);
             File.Move(path + ".tmp", path, overwrite: true);

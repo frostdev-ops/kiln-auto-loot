@@ -630,6 +630,17 @@ public class GameDataFormatTests
     }
 
     [Fact]
+    public void A_cache_without_RuntimePickupItem_s_values_is_read_from_the_game_again()
+    {
+        // 0.2.18 wrote format 2 on the updated game without RuntimePickupItem's values, so without the item a pickup names
+        var facts = new GameFacts([Facts.T("LootPickup_Gravity_Wood_Loose", ["RuntimePickupItem"])], [Facts.I(3, "I", "Materials")]);
+        Assert.True(GameFactsJson.Format >= 3);
+        var format2 = GameFactsJson.Write("k1", facts).Replace($"\"Format\":{GameFactsJson.Format}", "\"Format\":2");
+        Assert.Null(GameFactsJson.Read(format2, "k1"));
+        Assert.NotNull(GameFactsJson.Read(GameFactsJson.Write("k1", facts), "k1"));
+    }
+
+    [Fact]
     public void Text_blob_records_by_tag_id()
     {
         var b = new byte[8 + 2 * 24];
@@ -684,6 +695,166 @@ public class GameDataFormatTests
         Assert.Contains("quest\t9\tInstrument_Lute", text);
         Assert.Contains($"smash\t{vase.Guid}\tsmash\tProp_Destructible_Vase", text);
         Assert.Contains("item\t9\tInstrument_Lute\tInstrument\t1", text);
+    }
+}
+
+/// <summary>Enshrouded's update of 2026-12-01 compiled every template's PickupItem (item by reference) into
+/// RuntimePickupItem (item by id): on client 27063612 no template has a PickupItem left. 0.2.18 looked for PickupItem only,
+/// so the loose logs and stones a tree or a boulder drops as their own templates fell out of the table (Nyssara, 0.2.18:
+/// "950 templates taken", about 1300 before; boulder stones and chopped wood stayed until she walked over them), and only
+/// the generic drops that carry their item were taken. The component lists below are the game's own (client 27063612, read
+/// offline with Kiln's tools/kfc find-templates --components).</summary>
+public class UpdatedGamePickupTests
+{
+    internal const uint Logs = 722268629, Stone = 631520303, Fish = 50;
+
+    internal static readonly ItemFacts[] Items =
+    [
+        Facts.I(Logs, "Material_T1_Wood_Logs", "Materials"),
+        Facts.I(Stone, "Build_TerrainMaterial_T1_Stone", "Materials"),
+        Facts.I(Fish, "_Food_raw_bad_T1_fish_common_01", "Consumables"),
+        Facts.I(9, "Collection_Cyclops_Skeleton_03", "Collectibles"),
+    ];
+
+    // LootPickup_Gravity_Wood_Loose, LootPickup_Gravity_Stone (ScaleComponent too) and Base_LootPickup_Generic_Gravity
+    private static readonly string[] Gravity =
+    [
+        "AttachToSurface", "CheckPlayerInRange", "ClientCollider", "ClientInteractionOffer", "Collider", "ColliderResourceComponent",
+        "CurrentTransform", "DestroyOnLoot", "DismantleOverride", "DoNotSave", "Friction", "Gravity", "InertialFrame",
+        "InteractionOfferRuntime", "LastTransform", "ModelComponent", "ModelRenderHint", "ModelResource", "MovementCollider",
+        "MovementColliderConfig", "OnCreate", "RenderTransform", "RuntimePickupItem", "SlopeConfig", "SpawnTime", "UiOffsets",
+        "Velocity", "VfxComponent", "VfxComponentResource", "VfxParametersTemplateComponent",
+    ];
+
+    private static readonly string[] GenericGravity =
+    [
+        "AttachToSurface", "CheckPlayerInRange", "ClientCollider", "ClientInteractionOffer", "Collider", "ColliderResourceComponent",
+        "CurrentTransform", "DestroyOnLoot", "DismantleOverride", "DoNotSave", "Friction", "Gravity", "InertialFrame",
+        "InteractionOfferRuntime", "InventoryEmptyState", "LastTransform", "ModelComponent", "ModelRenderHint", "MovementCollider",
+        "MovementColliderConfig", "PickupItemModelSetup", "RenderTransform", "RuntimePickupItem", "SlopeConfig", "SpawnTime",
+        "Velocity", "VfxComponent", "VfxComponentResource", "VfxParametersTemplateComponent",
+    ];
+
+    private static Dictionary<string, string> Id(uint id) => new() { ["RuntimePickupItem.data.itemId.value"] = id.ToString() };
+
+    /// <summary>The updated game's templates: a tree that drops the generic drop (pickupItemReference) and its loose logs
+    /// (a drop list entry, so not "dropped"), a stone node that drops its loose stones by reference, the generic drop.</summary>
+    internal static (TemplateFacts Logs, TemplateFacts Stones, TemplateFacts Generic, TemplateFacts[] All) World(bool updated = true)
+    {
+        string[] Shape(string[] comps) => updated ? comps : [.. comps.Select(c => c == "RuntimePickupItem" ? "PickupItem" : c)];
+        Dictionary<string, string> Item(uint id) => updated ? Id(id) : new() { ["PickupItem.itemId.value"] = id.ToString() };
+        var logs = Facts.T("LootPickup_Gravity_Wood_Loose", Shape(Gravity), Item(Logs), yield: [Logs]);
+        var stones = Facts.T("LootPickup_Gravity_Stone", Shape([.. Gravity, "ScaleComponent"]), Item(Stone), yield: [Stone]);
+        var generic = Facts.T("Base_LootPickup_Generic_Gravity", Shape(GenericGravity), Item(0));
+        var tree = Facts.T("Scatter_Loot_DeepForest_Above_Tree_01_a", ["Destructible", "MiningNode", "ResourceNodePickupDrops"],
+            new() { ["MiningNode.resourceType"] = "Wood" }, drops: [generic.Guid]);
+        var node = Facts.T("Loot_Node_Material_Stone_Mines_b", ["Destructible", "MiningNode", "ResourceNodePickupDrops"],
+            new() { ["MiningNode.resourceType"] = "Stone" }, drops: [stones.Guid]);
+        return (logs, stones, generic, [logs, stones, generic, tree, node]);
+    }
+
+    [Fact]
+    public void A_template_with_RuntimePickupItem_is_a_pickup()
+    {
+        var t = Facts.T("LootPickup_Gravity_Wood_Loose", Gravity);
+        Assert.True(t.HasPickup());
+        Assert.Equal("RuntimePickupItem", t.PickupComponent());
+        Assert.Equal("PickupItem", Facts.T("Old", ["PickupItem", "RuntimePickupItem"]).PickupComponent());
+        Assert.False(Facts.T("Barrel", ["Destructible"]).HasPickup());
+    }
+
+    [Fact]
+    public void The_item_a_pickup_names_comes_from_either_component()
+    {
+        var byGuid = new Dictionary<Guid, uint> { [new Guid("3f4093ae-75ed-4e5d-bd0b-784ba83b88f5")] = Logs };
+        var ids = new HashSet<uint> { Logs, Stone };
+        // the updated game: RuntimePickupItem's id
+        Assert.Equal(Stone, Facts.T("S", ["RuntimePickupItem"], Id(Stone)).PickupItemId(byGuid, ids));
+        // before it: PickupItem's reference, else its id
+        Assert.Equal(Logs, Facts.T("L", ["PickupItem"], new() { ["PickupItem.item"] = "3f4093ae-75ed-4e5d-bd0b-784ba83b88f5",
+            ["PickupItem.itemId.value"] = "0" }).PickupItemId(byGuid, ids));
+        Assert.Equal(Stone, Facts.T("S", ["PickupItem"], new() { ["PickupItem.itemId.value"] = Stone.ToString() }).PickupItemId(byGuid, ids));
+        // none, 0 (a generic drop: the game sets its item at the spawn) or an id the item data lacks
+        Assert.Equal(0u, Facts.T("G", ["RuntimePickupItem"], Id(0)).PickupItemId(byGuid, ids));
+        Assert.Equal(0u, Facts.T("U", ["RuntimePickupItem"], Id(12345)).PickupItemId(byGuid, ids));
+        Assert.Equal(0u, Facts.T("N", ["RuntimePickupItem"]).PickupItemId(byGuid, ids));
+    }
+
+    [Fact]
+    public void Loose_logs_and_stones_of_the_updated_game_are_ground_loot_again()
+    {
+        var (logs, stones, generic, all) = World();
+        var c = Facts.Run(all, Items);
+        // the logs a tree drops as their own template (0.2.18: not in the table, never taken)
+        var l = Facts.Rule(c, logs);
+        Assert.True(l is { Group: Group.Ground, Flags: TemplateFlags.None }, $"{l?.Group} {l?.Flags}");
+        Assert.Equal([Logs], l!.Yield);
+        // the stones a node drops by reference: stone, judged by the item its template names (0.2.18: a generic drop with
+        // no item, left whenever it carried item id 0)
+        var s = Facts.Rule(c, stones);
+        Assert.True(s is { Group: Group.Ground, Flags: TemplateFlags.Stone }, $"{s?.Group} {s?.Flags}");
+        Assert.Equal([Stone], s!.Yield);
+        // the generic drop names no item (RuntimePickupItem's id 0): still judged by the item the game gives it
+        var g = Facts.Rule(c, generic);
+        Assert.True(g is { Group: Group.Ground, Flags: TemplateFlags.Generic }, $"{g?.Group} {g?.Flags}");
+        Assert.Empty(g!.Yield);
+    }
+
+    [Fact]
+    public void The_same_templates_before_the_update_are_judged_as_before()
+    {
+        var updated = World();
+        var before = World(updated: false);
+        var c1 = Facts.Run(updated.All, Items);
+        var c0 = Facts.Run(before.All, Items);
+        foreach (var (a, b) in new[] { (updated.Logs, before.Logs), (updated.Stones, before.Stones), (updated.Generic, before.Generic) })
+        {
+            var ra = Facts.Rule(c1, a)!;
+            var rb = Facts.Rule(c0, b)!;
+            Assert.Equal(rb.Group, ra.Group);
+            Assert.Equal(rb.Flags, ra.Flags);
+            Assert.Equal(rb.Yield, ra.Yield);
+        }
+        Assert.Equal(c0.Templates.Count, c1.Templates.Count);
+    }
+
+    [Fact]
+    public void Fish_collectibles_and_ripe_mushrooms_of_the_updated_game_are_taken()
+    {
+        // Animal_Wildlife_Fish_Big01_GreenYellow, as the game has it (the parts the rules read)
+        var fish = Facts.T("Animal_Wildlife_Fish_Big01_GreenYellow",
+            ["Actor", "Health", "Wildlife", "Faction", "HealthBar", "DestroyOnLoot", "Destructible", "InteractionOfferRuntime",
+             "RandomLoot", "RandomLootContainer", "RuntimePickupItem", "ModelResource"], Id(Fish), yield: [Fish]);
+        Assert.Equal(Group.Fish, Facts.Rule(Facts.Run([fish], Items), fish)?.Group);
+        var bone = Facts.T("LootPickup_Collections_Cyclops_skeleton_03",
+            ["AreaLootOverride", "DefaultInventory", "DestroyOnLoot", "InteractionOfferRuntime", "ModelResource", "RandomLoot",
+             "RuntimePickupItem"], Id(9), yield: [9]);
+        Assert.Equal(Group.Collectible, Facts.Rule(Facts.Run([bone], Items), bone)?.Group);
+        // a crop's last stage whose stock is its pickup's (T1_Plant_Growth_Mushroom_2_harvest)
+        Assert.True(CropRules.IsHarvestStage(Facts.T("T1_Plant_Growth_Mushroom_2_harvest",
+            ["DestroyOnLoot", "InteractionOfferRuntime", "RuntimePickupItem", "UpgradeAnimation"])));
+    }
+
+    [Fact]
+    public void A_breakable_pickup_of_the_updated_game_is_never_smashed()
+    {
+        // the loot loop takes a pickup whole, whichever component it has (0.2.18 would have smashed this one)
+        var buildable = new HashSet<Guid>();
+        Assert.Null(SmashTargets.KindOf(Facts.T("Prop_Destructible_Barrel_Lootpickup", ["Destructible", "RuntimePickupItem"]), buildable));
+        Assert.Null(SmashTargets.KindOf(Facts.T("Prop_Destructible_Barrel_Lootpickup", ["Destructible", "PickupItem"]), buildable));
+        Assert.Equal(SmashKind.Smash, SmashTargets.KindOf(Facts.T("Prop_Destructible_Barrel_01", ["Destructible"]), buildable));
+    }
+
+    [Fact]
+    public void A_bait_swarm_s_note_names_its_pickup_component()
+    {
+        var swarm = Facts.T("Lootpickup_Scatter_VFX_Bait_T1_Fire_Fly_Above", ["DefaultInventory", "RuntimePickupItem"]);
+        var note = TemplateRules.BaitNote(swarm, new TemplateRules.Context
+        {
+            Items = new Dictionary<uint, ItemFacts>(), Buildable = new HashSet<Guid>(), RipeCrops = new HashSet<Guid>(),
+            Dropped = new HashSet<Guid>(), IsQuestItem = _ => false,
+        }, null);
+        Assert.Contains("RuntimePickupItem yes", note);
     }
 }
 
