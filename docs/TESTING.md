@@ -75,10 +75,13 @@ rules and what a dedicated server can show without a player. Everything below ne
       says `slot moves: like a pickup (items.move.pickup)`. Put an item on the skip list that a world chest or corpse
       holds next to some gear, so it stays and the rest moves stack by stack: the skipped item stays; the gear and
       every other stack that moves show the game's "+N" popup; Loot Leveler raises the gear to your level as it does
-      after the game's own loot-all. With a Salvage rule that takes that gear: a piece Loot Leveler replaced is left
-      (`salvage: ... left before it settled`), never marked; with Loot Leveler off, one `salvage: rule ...` line per
-      piece. Gather focus still works: take one item by hand, F11, only that item is collected. On Kiln
-      0.2.0-dev.32.10: `slot moves: plain (...)`, no popup for those stacks, everything else as in 0.2.20.
+      after the game's own loot-all. With a Salvage rule that takes that gear (kiln.log at the world's start:
+      `items received: on (items.received)`): the piece Loot Leveler replaced logs `left before it settled`, and its
+      levelled copy gets one `salvage: rule ...` line ending `(auto loot, levelled)`, also when its rarity changed; with
+      Loot Leveler off, one `salvage: rule ...` line per piece (`(auto loot)`). Gather focus still works: take one item
+      by hand, F11, only that item is collected. On Kiln 0.2.0-dev.32.10: `slot moves: plain (...)` and
+      `items received: off (...)`, no popup for those stacks, Loot Leveler's copies are never marked, everything else as
+      in 0.2.20.
 
 ## 4. Plants and crops
 - [ ] Berry bushes, herbs, fibre and reeds are harvested, each once per visit.
@@ -192,8 +195,16 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
 - [ ] 0.2.21, exact identity: with a rule on, empty a corpse with E, let Auto Loot empty one, and take a weapon out of
       a world chest's screen: each new piece gets one `rule marks` line (`(looted)`, `(auto loot)`, `(opened)`). Not
       marked: a sword of your own you drop into the slot a looted one just left, one you take out of your own chest
-      right after looting, loose gear picked up from the ground, Loot Leveler's copy of looted gear (also when its
-      rarity changed), and gear that settles after the World tab switched "Salvage allowed" off.
+      right after looting, and gear that settles after the World tab switched "Salvage allowed" off.
+- [ ] 0.2.21, items received (Kiln 0.2.0-dev.32.11 or newer; kiln.log at the world's start: `items received: on
+      (items.received)`): with a rule on, pick up a loose weapon from the ground: one `rule marks ... (pickup)` line.
+      A weapon of your own that you drop and pick up again counts as a pickup too (the game's own definition of a
+      pickup, and 0.2.20's behaviour): it gets a `(pickup)` line as well; if kiln.log says `was theirs before` instead,
+      the game kept that very item through the drop and the rules left it, which is fine but worth a note. With Loot
+      Leveler: its copy of looted gear gets one `(auto loot, levelled)` line, also when its rarity changed, never two.
+      Gear another mod gives you (its give command) and gear out of your own chest stay unmarked. On Kiln
+      0.2.0-dev.32.10: `items received: off (Kiln 0.2.0-dev.32.11 or newer has the event)`, and ground pickups and
+      Loot Leveler's copies stay unmarked.
 - [ ] Key: give "Salvage marked gear" a key in Kiln's Keys page (no default): it opens the confirm.
 - [ ] Save and quit right after a salvage, load again: no item back, no runes twice; kiln.log shows no "open salvage"
       or says how they were settled.

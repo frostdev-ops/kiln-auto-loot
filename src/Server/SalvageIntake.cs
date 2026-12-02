@@ -4,8 +4,11 @@
 // out of world loot (SalvageServer.MovedIn), which names each item entity and stamp, and from world loot a player opened
 // or looted (their own E, Auto Loot's loot-all, a chest's screen), whose gear is noted item by item before it moves
 // (SalvageHandTakes) and found again among what the player carries. The game's pickup notice names no item entity: it
-// only makes the intake look now. A piece that is gone before it settles (another mod swapped it for a copy: Loot
-// Leveler; the player moved it away) is left to the player. SalvageServer's glue reads the events; this decides.
+// only makes the intake look now. With Kiln 0.2.0-dev.32.11 or newer a third way names the item too: Kiln's
+// items-received event (ReceivedEvents), for gear picked up loose from the ground and for Loot Leveler's levelled copy of
+// looted gear; an item the player was seen carrying in an earlier step is never one (SalvageSightings). A piece that is
+// gone before it settles (another mod swapped it for a copy; the player moved it away) is left to the player; the copy
+// meets the rules only through its own event. SalvageServer's glue reads the events; this decides.
 using Kiln;
 using KilnAutoLoot.Core;
 
@@ -27,6 +30,7 @@ internal interface ISalvageReads
 internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, SalvageHandTakes watch, Action<string> log)
 {
     private readonly HashSet<ItemKey> _ruled = [];   // the items the rules already handled this world (entity and stamp)
+    private readonly SalvageSightings _seen = new();   // what each player carried, by step (the items-received check)
 
     /// <summary>The rules take the item now; false when they had it already (once per item).</summary>
     public bool Rule(ItemKey item) => _ruled.Add(item);
@@ -63,6 +67,25 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
         if (Exact(move.Player, gear.Key) is { } item) Fresh(move.Player, item, how);
     }
 
+    /// <summary>What the player carries in this sim step, noted for <see cref="Received"/> (SalvageServer's tick, every
+    /// 500 ms while the items-received event runs).</summary>
+    public void Note(EntityId player, ulong step) => _seen.Saw(player, reads.CarriedKeys(player), step);
+
+    /// <summary>Kiln's items-received event named this piece arriving in the player's inventories in sim step
+    /// <paramref name="step"/>: picked up loose from the ground, or a levelled copy Loot Leveler handed over. Taken only
+    /// while the player carries that very item, and never one they were seen carrying in an earlier step (their own: it
+    /// left and came back). A piece the rules had, or one that waits already (its move result named it too), is not added
+    /// again.</summary>
+    public void Received(EntityId player, ItemKey item, ulong step, string how)
+    {
+        if (_seen.HeldBefore(player, item, step))
+        {
+            log($"salvage: player {player}'s gear {item.Entity} ({how}) was theirs before; the rules leave it");
+            return;
+        }
+        if (Exact(player, item) is { } x) Fresh(player, x, how);
+    }
+
     /// <summary>World gear for the rules once it settled (another mod may still change it). A piece the rules had, or
     /// one that waits already, is not added again.</summary>
     public void Fresh(EntityId player, SalvageItem item, string how)
@@ -94,5 +117,6 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     {
         settle.Forget(player);
         watch.Forget(player);
+        _seen.Forget(player);
     }
 }

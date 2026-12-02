@@ -2,8 +2,9 @@
 // 0.2.21: salvage destroys items, so the automatic rules take only gear the server can name exactly as world loot: a
 // piece in the result of Auto Loot's own slot move, or a piece of world loot the player opened or looted, followed by
 // entity and stamp into their inventories. Nothing is guessed from the slot a pickup landed in, and a piece another mod
-// replaced as it landed (Loot Leveler's copy) is left to the player. The rules see each piece once, after it settled,
-// and only while salvage still runs.
+// replaced as it landed (Loot Leveler's copy) is left to the player, unless Kiln 0.2.0-dev.32.11's items-received event
+// names the copy (Loot Leveler's give) or a piece picked up loose from the ground. The rules see each piece once, after
+// it settled, and only while salvage still runs.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -81,6 +82,20 @@ public sealed class SalvageIntakeTests
             Reads.Containers[host] = [.. gear];
             Intake.Source(Player, host, "looted");
         }
+
+        /// <summary>The sim step now (TickInfo.Step): one per 16 ms of <see cref="Clock"/>.</summary>
+        public ulong StepNow => (ulong)(Clock.NowMs / 16);
+
+        /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11) names this piece, committed in the step before
+        /// this one (it is posted in the next step's Pre), as SalvageServer.Received passes it on.</summary>
+        public void Received(uint entity, ulong stamp = 1, ReceivedFrom kind = ReceivedFrom.World, string? mod = null, ulong? step = null)
+        {
+            var r = new ReceivedItem(Player, K(entity, stamp), kind, new EntityId(4242), true, mod, step ?? StepNow - 1);
+            if (ReceivedEvents.How(r) is { } how) Intake.Received(r.Player, r.Item, r.Step, how);
+        }
+
+        /// <summary>SalvageServer's tick notes what the player carries (every 500 ms while the event runs).</summary>
+        public void Note() => Intake.Note(Player, StepNow);
 
         /// <summary>The game's pickup notice: it names no item entity; the followed loot is looked for at once.</summary>
         public void Notice()
@@ -318,5 +333,169 @@ public sealed class SalvageIntakeTests
         Assert.Equal(RuleStep.Blocked, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Kept), rules, SalvageKind.Weapons, SalvageAction.Salvage));
         Assert.Equal(RuleStep.NoRule, SalvageRuling.Decide(SalvageReady.Ready, Item(3, SalvageBlock.None), rules, SalvageKind.Weapons, SalvageAction.Salvage));
         Assert.Equal(RuleStep.MarkOnBar, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Elsewhere), rules, SalvageKind.Weapons, SalvageAction.Salvage));
+    }
+
+    // ---------------------------------------------------------------- Kiln 0.2.0-dev.32.11's items-received event
+
+    [Fact]
+    public void Without_the_event_a_ground_pickup_is_left_and_with_it_it_is_ruled()
+    {
+        // Kiln 0.2.0-dev.32.10 or older: a loose sword picked up from the ground comes with a pickup notice only, which
+        // names no item entity, so the rules leave it (as before)
+        var older = new Rig();
+        older.Reads.Put(Landed, Sword, Looted);
+        older.Notice();
+        older.SettleAll();
+        Assert.Empty(older.Marked);
+        // Kiln 0.2.0-dev.32.11: the event names that very sword
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Notice();
+        rig.Step();
+        rig.Received(Looted);
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("rule marks #9") && l.Contains("(pickup)"));
+    }
+
+    [Fact]
+    public void A_ground_pickup_is_ruled_once()
+    {
+        var rig = new Rig();
+        rig.Note();                                                // the bag before: nothing of it
+        rig.Step(500);
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted);
+        rig.Received(Looted);                                      // the same piece again while it settles
+        rig.Note();
+        rig.SettleAll();
+        rig.Received(Looted, step: rig.StepNow);                   // and once more after it was ruled
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Fact]
+    public void A_ground_pickup_meets_the_rule_s_salvage_action_too()
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted);
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Salvaged);
+    }
+
+    [Theory]
+    [InlineData(2)]   // the copy keeps the looted piece's rarity
+    [InlineData(3)]   // or the copy's rarity changed
+    public void A_copy_Loot_Leveler_hands_over_is_ruled_once(int copyRarity)
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();                                          // Auto Loot moves the sword out of a corpse
+        rig.Step(100);
+        rig.Reads.Take(Looted);                                    // Loot Leveler swaps it for its levelled copy
+        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4, rarity: copyRarity);
+        rig.Step();
+        rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler");
+        rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler");
+        rig.SettleAll();
+        rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler", step: rig.StepNow);
+        rig.SettleAll();
+        Assert.Equal([K(Copy, 4)], rig.Marked);                    // the copy, once; the swapped-out sword is gone
+        Assert.Contains(rig.Log, l => l.Contains("rule marks #19") && l.Contains("(auto loot, levelled)"));
+        Assert.Contains(rig.Log, l => l.Contains($"gear {Looted} (auto loot) left before it settled"));
+    }
+
+    [Theory]
+    [InlineData("some-other-mod", ReceivedFrom.Created)]
+    [InlineData("some-other-mod", ReceivedFrom.World)]
+    [InlineData("kiln", ReceivedFrom.Created)]
+    public void Gear_another_mod_gives_is_left_to_the_player(string mod, ReceivedFrom kind)
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted, kind: kind, mod: mod);
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_same_piece_through_its_move_result_and_through_the_event_is_ruled_once(bool eventFirst)
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        if (eventFirst) rig.Received(Looted);
+        rig.MoveResult();
+        if (!eventFirst) rig.Received(Looted);
+        rig.SettleAll();
+        rig.Received(Looted, step: rig.StepNow);                   // a late event for the ruled piece
+        rig.MoveResult();                                          // and a late result
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Fact]
+    public void Auto_Loot_s_own_move_seen_through_the_event_is_ruled_once_by_its_result()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted, kind: ReceivedFrom.Inventory, mod: "kiln-auto-loot");
+        rig.MoveResult();
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("(auto loot)"));
+    }
+
+    [Fact]
+    public void An_event_naming_an_item_the_player_carried_before_is_never_ruled()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);                          // the player's own sword
+        rig.Note();                                                // seen in their bag
+        rig.Step(500);
+        rig.Reads.Take(Own);                                       // it leaves (a chest, another player)
+        rig.Step(500);
+        rig.Reads.Put(Landed, Sword, Own);                         // and comes back as the same item
+        rig.Step();
+        rig.Received(Own);                                         // named as a pickup
+        rig.Received(Own, kind: ReceivedFrom.Created, mod: "loot-leveler");   // or as Loot Leveler's
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains($"gear {Own} (pickup) was theirs before"));
+    }
+
+    [Fact]
+    public void A_sighting_in_the_event_s_own_step_or_later_is_no_proof_of_ownership()
+    {
+        // the tick's note can come after the commit in the same step, or in the step the event is posted in: the new
+        // piece is in the bag by then, but it was not the player's before
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        var committed = rig.StepNow;
+        rig.Note();                                                // the commit's own step
+        rig.Step();
+        rig.Note();                                                // the next step, before the event's handler
+        rig.Received(Looted, step: committed);
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Fact]
+    public void An_event_for_a_piece_that_left_before_it_is_read_takes_nothing()
+    {
+        var rig = new Rig();
+        rig.Step();
+        rig.Received(Looted);                                      // the event names a sword no longer carried
+        rig.Reads.Put(Landed, Sword, Looted, stamp: 2);            // and a new item gets its id
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
     }
 }

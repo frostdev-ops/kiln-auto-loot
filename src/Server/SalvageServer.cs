@@ -32,6 +32,7 @@ internal sealed class SalvageServer
     private SalvageIntake? _intake;   // world gear for the rules, each piece once and only by its exact identity
     private SalvageAutoRules? _rules;
     private long _nextHandMs;
+    private ulong _step;   // the sim step of the last tick
     private readonly IClock _clock;
     private readonly Dictionary<EntityId, SalvageOutcome> _last = new();
     private readonly List<(EntityId Player, EntityId Item, int Predicted, int Before, long DueMs, string Name)> _checks = [];
@@ -51,6 +52,10 @@ internal sealed class SalvageServer
         _send = send;
         _log = log;
     }
+
+    /// <summary>Kiln's items-received event runs in this world (Kiln 0.2.0-dev.32.11 or newer, subscribed, available at
+    /// the world's start): the rules also take ground pickups and Loot Leveler's copies (<see cref="Received"/>).</summary>
+    public bool ReceivedEventsOn { get; set; }
 
     /// <summary>At the world's start. The key is declared once per process.</summary>
     public void StartWorld()
@@ -95,8 +100,10 @@ internal sealed class SalvageServer
 
     // ---------------------------------------------------------------- tick
 
-    public void Tick()
+    /// <summary>Each sim step (<paramref name="step"/>: TickInfo.Step).</summary>
+    public void Tick(ulong step)
     {
+        _step = step;
         if (_jobs is null || _world is null) return;
         if (!_ledgerLoaded && Saves.WorldDataReady)
         {
@@ -158,8 +165,14 @@ internal sealed class SalvageServer
     {
         if (_intake is null || _clock.NowMs < _nextHandMs) return;
         _nextHandMs = _clock.NowMs + 500;
+        // what each player carries now, for the items-received check (an item they carried in an earlier step is theirs):
+        // noted whether or not salvage runs right now, so an event right after it starts again has every sighting
+        var note = ReceivedEventsOn && _world is not null;
         foreach (var p in Kiln.Players.All)
+        {
+            if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);
             if (_intake.Watching(p.Entity)) _intake.Look(p.Entity);
+        }
     }
 
     private bool TicketExists(string ticket)
@@ -249,6 +262,19 @@ internal sealed class SalvageServer
         if (_world is null || _jobs is null || _intake is null || !move.Player.IsPlayer || !move.WorldLoot || Ready() != SalvageReady.Ready) return;
         if (SalvageRules.Parse(_settingsOf(move.Player).SalvageRules).Count == 0) return;
         foreach (var gear in move.Gear) _intake.Moved(move, gear, "auto loot");
+    }
+
+    /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
+    /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup"), or a copy Loot Leveler handed
+    /// over in place of looted gear ("auto loot, levelled") goes to the rules once it settled. Anything else is left: gear
+    /// out of another inventory (Auto Loot's move results and the followed world loot cover world chests and corpses),
+    /// crafting, and gear any other mod gives.</summary>
+    public void Received(ReceivedItem r)
+    {
+        if (!ReceivedEventsOn || _world is null || _intake is null || !r.Player.IsPlayer) return;
+        if (ReceivedEvents.How(r) is not { } how || Ready() != SalvageReady.Ready) return;
+        if (SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count == 0) return;
+        _intake.Received(r.Player, r.Item, r.Step, how);
     }
 
     public void Left(EntityId player)

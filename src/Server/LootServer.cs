@@ -71,6 +71,7 @@ internal sealed class LootServer(Data data)
     private (EntityId Player, bool Open)? _hostWindow;
 
     private CommandRegistration? _command;   // "/autoloot near"
+    private string? _receivedError;   // why the items-received subscription failed (null: subscribed, or no such event)
 
     private static bool IsServerWorld => Kiln.Client.IsDedicatedServer || Kiln.Client.IsHosting;
 
@@ -94,6 +95,14 @@ internal sealed class LootServer(Data data)
         }));
         try { _subscriptions.Add(Events.On<ItemPickingUpEvent>(e => Salvage(s => s.Looted(e.Receiver, e.GroundEntity)))); }
         catch (Exception e) { Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only"); }
+        // Kiln 0.2.0-dev.32.11's items received, bound by reflection (this build's SDK is older): ground pickups and Loot
+        // Leveler's copies for the salvage rules; kiln.log says at each world's start whether it runs
+        _receivedError = null;
+        if (ReceivedEvents.Installed)
+        {
+            try { _subscriptions.Add(ReceivedEvents.On(r => { if (_enabled) Salvage(s => s.Received(r)); })); }
+            catch (Exception e) { _receivedError = e.Message; }
+        }
         AutoLootMod.Hub.SalvageCmdReceived += OnSalvageCmd;
         AutoLootMod.Hub.PersonalReceived += OnPersonal;
         AutoLootMod.Hub.ClientStateReceived += OnClientState;
@@ -264,6 +273,9 @@ internal sealed class LootServer(Data data)
         var loop = _loop;
         _salvage = new SalvageServer(Data, _clock, p => loop.SettingsOf(p), () => _config?.Value.Limits, SendSalvage, KeyLine);
         Salvage(s => s.StartWorld());
+        var received = ReceivedEvents.Installed && _receivedError is null && ReceivedEvents.Available;
+        KeyLine(ReceivedEvents.Line(ReceivedEvents.Installed, received, _receivedError));   // 0.2.21: ground pickups, Loot Leveler
+        Salvage(s => s.ReceivedEventsOn = received);
         loop.Moved = move => Salvage(s => s.MovedIn(move));
         foreach (var p in _loop.Players.Keys) SendInfo(p);
         try { StatusLines.Add(Status, StatusId); }
@@ -414,7 +426,8 @@ internal sealed class LootServer(Data data)
         try
         {
             if (_looting) _loop.Step();
-            Salvage(s => s.Tick());
+            var step = tick.Step;
+            Salvage(s => s.Tick(step));
             SmashStep();
             CounterLine();
         }

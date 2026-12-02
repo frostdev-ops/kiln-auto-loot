@@ -386,3 +386,26 @@ public sealed class SalvageSettle(IClock clock)
 
     public void Clear() => _fresh.Clear();
 }
+
+/// <summary>The gear each player was seen carrying, each item with the first sim step it was seen in. Kiln's
+/// items-received event names an item as it enters a player's inventories; one the player already carried in an earlier
+/// step (it left and came back) is their own, never new world gear. A step's reads happen after the commits of earlier
+/// steps, so only a sighting from an earlier step than the event's says so.</summary>
+public sealed class SalvageSightings
+{
+    private readonly Dictionary<EntityId, Dictionary<ItemKey, ulong>> _seen = new();
+
+    /// <summary>The player carries these items in this step.</summary>
+    public void Saw(EntityId player, IEnumerable<ItemKey> carried, ulong step)
+    {
+        if (!_seen.TryGetValue(player, out var seen)) _seen[player] = seen = new Dictionary<ItemKey, ulong>();
+        foreach (var k in carried)
+            if (!k.Entity.IsNone) seen.TryAdd(k, step);
+    }
+
+    /// <summary>The player carried this very item in a step before <paramref name="step"/>.</summary>
+    public bool HeldBefore(EntityId player, ItemKey item, ulong step) =>
+        _seen.TryGetValue(player, out var seen) && seen.TryGetValue(item, out var first) && first < step;
+
+    public void Forget(EntityId player) => _seen.Remove(player);
+}
