@@ -42,4 +42,17 @@ public static class GameFactsJson
         if (safe.Length > 80) safe = safe[..80];
         return $"game-data-{safe}.json";
     }
+
+    /// <summary>Whether <paramref name="fileName"/> (a bare file name in the mod's data directory) is a cache file of the
+    /// same side as <paramref name="key"/> ("v3-game-..." or "v3-server-...") with another key: another game build, Kiln
+    /// version or format (0.2.18's format 2 included). Writing a new cache deletes those, so each side keeps one; the
+    /// other side's cache and every other file stay.</summary>
+    public static bool IsOtherCacheOfSide(string fileName, string key)
+    {
+        var side = key.Split('-');
+        if (side.Length < 2 || side[1].Length == 0 || fileName == FileName(key)) return false;
+        var parts = fileName.Split('-');
+        return parts.Length > 3 && parts[0] == "game" && parts[1] == "data" && parts[2].StartsWith('v') && parts[3] == side[1] &&
+               fileName.EndsWith(".json", StringComparison.Ordinal);
+    }
 }

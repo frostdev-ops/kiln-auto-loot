@@ -641,6 +641,29 @@ public class GameDataFormatTests
     }
 
     [Fact]
+    public void A_new_cache_replaces_only_older_caches_of_its_own_side()
+    {
+        // keys as GameDataLoader.CacheKey makes them: format, side, Kiln version (with its own '-'), exe, fingerprint
+        const string game = "v3-game-0.2.0-dev.32.8-35602312-8de31f2c1a0b4c0-16889-0123456789abcdef";
+        const string server = "v3-server-0.2.0-dev.32.4-29933056-8de31e9a5d3e1a0-16889-0123456789abcdef";
+        var own = GameFactsJson.FileName(game);
+        Assert.False(GameFactsJson.IsOtherCacheOfSide(own, game));   // the file being written
+        // 0.2.18's format 2 cache of the same game, an older game build's, an older Kiln's: replaced
+        Assert.True(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(game.Replace("v3-", "v2-")), game));
+        Assert.True(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(game.Replace("35602312", "35476040")), game));
+        Assert.True(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(game.Replace("dev.32.8", "dev.31.35")), game));
+        Assert.True(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName("v1-game-0.2.0-dev.31.2-1-2-3-4"), game));
+        // the other side's caches stay, whatever their format
+        Assert.False(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(server), game));
+        Assert.False(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(server.Replace("v3-", "v2-")), game));
+        Assert.False(GameFactsJson.IsOtherCacheOfSide(GameFactsJson.FileName(game), server));
+        // and every other file of the mod's folder
+        foreach (var other in new[] { "kiln-auto-loot.log", "kiln-auto-loot-classification.txt", "settings.json",
+                     own + ".tmp", "game-data-v3-game.json", "game-data-notes-game-x.json", "game-data-v3-gamex-1.json" })
+            Assert.False(GameFactsJson.IsOtherCacheOfSide(other, game), other);
+    }
+
+    [Fact]
     public void Text_blob_records_by_tag_id()
     {
         var b = new byte[8 + 2 * 24];
