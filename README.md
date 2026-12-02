@@ -69,14 +69,14 @@ notes run in each player's game.
 - **Salvage** (new in 0.2.0): turn gear into runes, as many as the game's own Trash gives. In F8's Salvage tab, mark
   what can go (marked rows are red) and salvage it in one go, with a confirm that lists the items and the runes. Keep
   protects an item for good. Rules for new gear (off until you add one): weapons, shields, armor, rings or all gear up to
-  a rarity and level, marked or salvaged a moment after it arrives, only for gear taken out of world chests and corpses
-  from then on (by Auto Loot or by you), and only the very items that came out of them, each once; gear of your own
-  you put into a world chest stays yours when it comes out again, also after a restart (the server saves a small
-  "carried" marker on gear players carry; Kiln keeps it unread if you remove Auto Loot). On Kiln
-  0.2.0-dev.32.11 or newer, loose gear picked up from the ground meets the rules too (an item you drop and pick up
-  again counts as a new pickup). Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot
-  release links them exactly. Gear any other mod gives you is left to you as well. Worn gear, the action bar, kept and
-  quest items, gear with a gem and everything in chests are never touched. Give "Salvage marked gear" a key in Kiln's
+  a rarity and level, a moment after it arrives, each piece once. Gear out of world chests and corpses (taken by Auto
+  Loot or by you) is only ever **marked**, never salvaged by a rule: you salvage it in the tab. Gear of your own you put
+  into a world chest and take out again isn't marked (the server remembers it until it restarts). On Kiln
+  0.2.0-dev.32.11 or newer, loose gear you pick up from the ground meets the rules too, and only that gear can be
+  salvaged at once ("Salvage ground loot at once"): Kiln says the game made it at the pickup, so it was nobody's before.
+  Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them exactly. Gear
+  any other mod gives you is left to you as well. Worn gear, the action bar, kept and quest items, gear with a gem and
+  everything in chests are never touched, and a forge refuses a gem for an item while it is being salvaged. Give "Salvage marked gear" a key in Kiln's
   Keys page if you like (no key by default).
 - **Bag-aware**: top up only the stacks you already carry, keep some bag slots free, or stop at a set amount of an item
   or a whole category ("500 wood logs"). Kept slots are backpack slots (the action bar does not count); plants, crops

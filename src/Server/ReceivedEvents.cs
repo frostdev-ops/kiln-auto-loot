@@ -3,8 +3,13 @@
 // whoever put it there, with a piece of gear's item entity and stamp (Ref), where it came from (Kind: Inventory, World,
 // Created) and the id of the mod whose Kiln call put it there (Mod; "kiln" for Kiln's own work, null for the game). The
 // salvage rules take one arrival from it that nothing else names exactly: gear picked up loose from the ground (World,
-// the game's own pickup). Gear any mod hands over is never ruled: the event says who gave it, not which looted piece it
-// replaced (Loot Leveler's levelled copy of looted gear is left to the player until Kiln links a copy to that piece).
+// the game's own pickup), the only gear a rule may salvage. Kiln sets World only for an item the commit created with a
+// source entity named (a loose item or a plant): the game makes the item at the pickup (a loose item holds an item id,
+// level and rarity, never an item of a player's), and Enshrouded has no drop to the ground: a player's death drop is a
+// grave, an inventory (Inventory, like a chest, a corpse or another player), so neither a player's own gear nor another
+// player's ever comes as World. Gear any mod hands over is never ruled: the event says who gave it, not which looted
+// piece it replaced (Loot Leveler's levelled copy of looted gear is left to the player until Kiln links a copy to that
+// piece).
 //
 // This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable,
 // so both are bound once by reflection (the event's shape checked property by property) and the handler is subscribed
@@ -131,15 +136,15 @@ internal static class ReceivedEvents
     private static EventSubscription OnType<T>(Action<object> handler) where T : KilnEvent => Events.On<T>(e => handler(e));
 
     /// <summary>How the rules take this arrival: a piece picked up loose from the ground (<see cref="Pickup"/>: Kind World
-    /// with the game's pickup notice, as the game defines a pickup; the game makes the item anew when it is picked up, so
-    /// an item dropped and picked up again is a new pickup, as in 0.2.20); null for anything else: another inventory,
-    /// crafting, a give by any mod (Loot Leveler's copies included) or Kiln's own work, a plain stack, an item with no
-    /// stamp.</summary>
+    /// from a named source with the game's pickup notice, as the game defines a pickup; the game made the item at that
+    /// pickup, so it was nobody's before); null for anything else: another inventory (a chest, a corpse, a grave, another
+    /// player), crafting, a give by any mod (Loot Leveler's copies included) or Kiln's own work, a plain stack, an item
+    /// with no stamp, an unknown kind.</summary>
     internal static string? How(ReceivedItem r)
     {
         if (!r.Player.IsPlayer || r.Item.Entity.IsNone || r.Item.Stamp == 0 || r.Mod is not null) return null;
         // the game's own pickup: it made the item from the loose one it names, and sent its pickup notice for it
-        return r.Kind == ReceivedFrom.World && r.Pickup ? Pickup : null;
+        return r.Kind == ReceivedFrom.World && r.Pickup && !r.Source.IsNone ? Pickup : null;
     }
 
     /// <summary>kiln.log's line at a world's start: whether the salvage rules see ground pickups.

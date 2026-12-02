@@ -189,8 +189,10 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
 - [ ] Full backpack with no room for runes: nothing is taken ("no room for the runes").
 - [ ] Rules: add "Weapons up to Uncommon" (action Mark): kill an enemy or open a world chest that drops a common
       weapon: it is marked (red) in the tab; kiln.log `salvage: rule marks ...`. Gear moved in from your own chest,
-      a crafted weapon and what you already carried stay unmarked. Action "Salvage it at once": the next such drop is
-      salvaged straight away (`rule salvages`).
+      a crafted weapon and what you already carried stay unmarked. Action "Salvage ground loot at once": a weapon out
+      of a corpse or world chest is still only marked (`rule marks ...; out of a chest or corpse: marked, never
+      salvaged by a rule`), by Auto Loot and by hand; a loose weapon picked up from the ground (Kiln 0.2.0-dev.32.11 or
+      newer) is salvaged straight away (`rule salvages ... (pickup)`).
 - [ ] 0.2.21, exact identity: with a rule on, empty a corpse with E, let Auto Loot empty one, and take a weapon out of
       a world chest's screen: each new piece gets one `rule marks` line (`(looted)`, `(auto loot)`, `(opened)`). Not
       marked: a sword of your own you drop into the slot a looted one just left, one you take out of your own chest
@@ -200,21 +202,26 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       out by hand from the chest's screen: the sword is never marked (`was carried before; the rules leave it`, or
       `following it except 1 carried before`), while the chest's own loot is. Loot a weapon and, before it is marked
       (within a second), put it into a world chest and leave the server; join again and take it out: not marked.
-- [ ] 0.2.21, the saved "carried" marker: put a sword you carried into a world chest, then restart the dedicated server
-      (hosted: quit to the menu and load the world again) and let Auto Loot empty the chest, or take it out by hand:
-      not marked (`was carried before`), while a weapon that was in a world chest all along is. Then remove Auto Loot,
-      load the world (the sword in the chest is as it was), put Auto Loot back, and take the sword out: still not
-      marked.
+- [ ] 0.2.21, chest gear over a restart: with action "Salvage ground loot at once", put a sword you carried into a
+      world chest, then restart the dedicated server (hosted: quit to the menu and load the world again) and let Auto
+      Loot empty the chest, or take it out by hand: it may be marked now (the server forgot it was yours), but it is
+      never salvaged. Then a second player joins carrying a weapon and puts it into a world chest at once; you take it
+      out: marked at most, never salvaged.
 - [ ] 0.2.21, two players: A opens a world chest's screen, B takes a weapon out of it and puts it back, A takes it:
       not marked. A takes a weapon out, puts it back at once and takes it again: marked at most once.
 - [ ] 0.2.21, items received (Kiln 0.2.0-dev.32.11 or newer; kiln.log at the world's start: `items received: on
       (items.received)`): with a rule on, pick up a loose weapon from the ground: one `rule marks ... (pickup)` line.
-      An item you drop and pick up again counts as a new pickup (the game makes it anew at the pickup, as in 0.2.20),
-      and so does a weapon another player dropped: each gets a `(pickup)` line. Loot Leveler's levelled copies don't
+      Gear out of your own grave after a death, or out of another player's grave, is never marked or salvaged, with
+      either action. Loot Leveler's levelled copies don't
       meet salvage rules yet (a future Kiln/Auto Loot release links them exactly): never marked. Gear another mod gives
       you (its give command) and gear out of your own chest stay unmarked. A marked weapon you put into a world chest and
       let Auto Loot take out again gets no second `rule` line. On Kiln 0.2.0-dev.32.10: `items received: off (Kiln
       0.2.0-dev.32.11 or newer has the event)`, and ground pickups stay unmarked.
+- [ ] 0.2.21, the forge: kiln.log at the world's start says `salvage forge guard: on (gems.craft)`. Mark ten weapons,
+      one of them with an empty gem slot, salvage them, and while it runs socket a gem into that one at a Shroud Forge
+      before its turn: nothing happens (nothing paid, the gem stays in your backpack), kiln.log `forge action (Socket)
+      on <id> refused: that item is being salvaged`, and the weapon is salvaged without it. Once the salvage ended,
+      socketing works again.
 - [ ] 0.2.21, salvage stops: mark ten pieces, salvage them, and switch "Salvage allowed" off in the World tab while
       it runs: the pieces not yet salvaged stay (`salvage stopped before its take: nothing was taken`), the tab says
       the server switched it off, and runes already owed still arrive. Then, with salvage on, confirm a salvage and hit

@@ -3,8 +3,8 @@
 // handler destroys the slot and adds the yield in one transaction. Its yield, as that handler computes it (server
 // 26430253, functions 0x93bab0 and the upgrade cost 0x93fa30), is SalvageFormula. The rest: the rules for new
 // pickups (SalvageRules), what is never salvaged (SalvageCheck), the ledger that keeps a salvage whole across a save
-// (SalvageLedger), and which pieces of new gear are world loot for the rules (SalvageHandTakes, SalvageSettle). No Kiln
-// calls.
+// (SalvageLedger), which pieces of new gear are world loot for the rules (SalvageHandTakes, SalvageSettle) and where
+// each came from (SalvageOrigin: only gear picked up loose from the ground may be salvaged by a rule). No Kiln calls.
 using System.Text.Json.Serialization;
 using Kiln;
 
@@ -275,6 +275,20 @@ public sealed class SalvageLedger
     }
 }
 
+/// <summary>Where a piece of new gear came from, as far as the server can prove it. Only <see cref="Ground"/> may be
+/// salvaged by a rule. Gear out of a chest or a corpse (<see cref="Container"/>, the default) is only ever marked: a
+/// player may have put it in there, and nothing that survives every case (a restart, a joining player's gear, another
+/// player's hands) proves otherwise, while salvage destroys items.</summary>
+public enum SalvageOrigin
+{
+    /// <summary>Out of world loot's inventory (a chest or corpse), by Auto Loot or by hand: a rule marks it at most.</summary>
+    Container,
+    /// <summary>Picked up loose from the ground: Kiln's items-received event says the game made this very item at the
+    /// pickup (Kind World, its own pickup). A loose item never carries an item of a player's (Enshrouded has no drop to
+    /// the ground; a player's death drop is a grave, an inventory), so a rule may salvage it.</summary>
+    Ground,
+}
+
 /// <summary>One particular item: its item entity and the stamp kiln.items gave it (ItemInstanceRef.Entity.Serial; 0 when
 /// item instances are off). The game hands a freed item entity id to the next new item; the stamp tells the two apart.
 /// Salvage destroys items, so the rules only ever take an item by both.</summary>
@@ -354,11 +368,17 @@ public sealed class SalvageSettle(IClock clock)
 {
     public const long SettleMs = 1500;
 
-    /// <summary>A settled arrival: the item and how it arrived. <see cref="Left"/>: it was no longer carried (the rules
-    /// leave it).</summary>
-    public readonly record struct Due(EntityId Player, ItemKey Item, string How, bool Left);
+    /// <summary>A settled arrival: the item, how it arrived and where it came from. <see cref="Left"/>: it was no longer
+    /// carried (the rules leave it).</summary>
+    public readonly record struct Due(EntityId Player, ItemKey Item, string How, bool Left, SalvageOrigin Origin);
 
-    private sealed record Fresh(ItemKey Item, string How, long DueMs);
+    private sealed class Fresh(ItemKey item, string how, long dueMs, SalvageOrigin origin)
+    {
+        public ItemKey Item { get; } = item;
+        public string How { get; } = how;
+        public long DueMs { get; } = dueMs;
+        public SalvageOrigin Origin { get; set; } = origin;
+    }
 
     private readonly Dictionary<EntityId, List<Fresh>> _fresh = new();
 
@@ -369,13 +389,18 @@ public sealed class SalvageSettle(IClock clock)
 
     public IEnumerable<EntityId> Players => _fresh.Where(p => p.Value.Count > 0).Select(p => p.Key).ToList();
 
-    /// <summary>World gear arrived: this very item. One that waits already is not added again.</summary>
-    public void Arrived(EntityId player, ItemKey item, string how)
+    /// <summary>World gear arrived: this very item, from <paramref name="origin"/>. One that waits already is not added
+    /// again; when one way says it came out of a chest or corpse, that is where it came from (salvage destroys items).</summary>
+    public void Arrived(EntityId player, ItemKey item, string how, SalvageOrigin origin)
     {
         if (!player.IsPlayer || item.Entity.IsNone) return;
         if (!_fresh.TryGetValue(player, out var list)) _fresh[player] = list = [];
-        if (list.Any(f => f.Item == item)) return;
-        list.Add(new Fresh(item, how, clock.NowMs + SettleMs));
+        if (list.FirstOrDefault(f => f.Item == item) is { } waiting)
+        {
+            if (origin == SalvageOrigin.Container) waiting.Origin = SalvageOrigin.Container;
+            return;
+        }
+        list.Add(new Fresh(item, how, clock.NowMs + SettleMs, origin));
     }
 
     /// <summary>The settled arrivals of one player. <paramref name="carriedNow"/>: every gear item the player carries now
@@ -388,7 +413,7 @@ public sealed class SalvageSettle(IClock clock)
         foreach (var f in list.ToList())
         {
             if (now < f.DueMs) continue;
-            due.Add(new Due(player, f.Item, f.How, !carriedNow.Contains(f.Item)));
+            due.Add(new Due(player, f.Item, f.How, !carriedNow.Contains(f.Item), f.Origin));
             list.Remove(f);
         }
         return due;
@@ -410,8 +435,8 @@ public sealed class SalvageSettle(IClock clock)
 /// Kiln may run the move in that very step, and its own items-received event then comes before its answer), a followed
 /// chest when its gear is noted, Kiln's items-received event with the step its commit was in. A step's sighting may come
 /// after the commit it names, so a sighting in the event's own step rejects it too: missing a new piece is acceptable,
-/// ruling an owned one is not. This history lives as long as this server session; SalvageIntake adds the saved "carried
-/// by a player" marker for what an earlier session saw.
+/// ruling an owned one is not. This history is kept in memory for this server session only: it keeps the marks of gear
+/// out of chests and corpses sensible, and those are never salvaged by a rule (SalvageOrigin).
 /// What is remembered lasts exactly as long as the item: it ends only when the item is known to be gone (salvaged here,
 /// its entity no longer exists or now names another item: <see cref="Sweep"/>, or its id seen carried with a newer
 /// stamp), never because it got old, so missing history never reads as new loot.</summary>
@@ -421,7 +446,6 @@ public sealed class SalvageIdentities
     {
         public ulong? Seen;     // the first sim step it was seen carried in
         public ulong Order;     // that first sighting's place among all sightings (1, 2, ...); 0: never seen carried
-        public bool Earlier;    // carried in an earlier server session (its saved marker): before every step and mark
         public bool Ruled, Done;
     }
 
@@ -452,27 +476,24 @@ public sealed class SalvageIdentities
 
     /// <summary>Someone carries these items in this step. Each is alive now, so another stamp remembered for its id names
     /// an item that is gone.</summary>
-    /// <returns>The items seen carried for the first time (each gets the saved marker).</returns>
-    public IReadOnlyList<ItemKey> Saw(IEnumerable<ItemKey> carried, ulong step)
+    public void Saw(IEnumerable<ItemKey> carried, ulong step)
     {
-        List<ItemKey>? first = null;
         foreach (var k in carried)
         {
             if (k.Entity.IsNone) continue;
             if (_stamps.TryGetValue(k.Entity, out var stamps))
                 foreach (var other in stamps.Where(s => s != k.Stamp).ToList()) Remove(k with { Stamp = other });
-            if (First(Get(k), step)) (first ??= []).Add(k);
+            First(Get(k), step);
         }
-        return first ?? [];
     }
 
-    /// <summary>The item's first sighting in this session; true when its saved marker is still to be looked at.</summary>
+    /// <summary>The item's first sighting; false when it was seen carried before.</summary>
     private bool First(Entry e, ulong step)
     {
         if (e.Order != 0) return false;
         e.Seen = step;
         e.Order = ++_sightings;
-        return !e.Earlier;
+        return true;
     }
 
     /// <summary>How far the history goes now: an item first seen carried later is past this mark. Auto Loot's loop takes
@@ -481,8 +502,7 @@ public sealed class SalvageIdentities
 
     /// <summary>This very item was seen carried before the history reached <paramref name="mark"/>: not by the move or
     /// pickup that brought it, which came after.</summary>
-    public bool SeenBy(ItemKey item, ulong mark) =>
-        _items.TryGetValue(item, out var e) && (e.Earlier || e.Order != 0 && e.Order <= mark);
+    public bool SeenBy(ItemKey item, ulong mark) => _items.TryGetValue(item, out var e) && e.Order != 0 && e.Order <= mark;
 
     /// <summary>This item entered someone's inventories in this step (Kiln's items-received event): seen carried then.
     /// It may be gone by now, so the other stamps remembered for its id stay. True: seen carried for the first time.</summary>
@@ -495,20 +515,12 @@ public sealed class SalvageIdentities
         return false;
     }
 
-    /// <summary>This item was carried in an earlier server session (its saved marker said so when this session first saw
-    /// it): it counts as seen before every step and mark.</summary>
-    public void Earlier(ItemKey item)
-    {
-        if (!item.Entity.IsNone) Get(item).Earlier = true;
-    }
-
     /// <summary>This very item was seen carried in <paramref name="step"/> or before.</summary>
-    public bool HeldBefore(ItemKey item, ulong step) =>
-        _items.TryGetValue(item, out var e) && (e.Earlier || e.Seen is { } s && s <= step);
+    public bool HeldBefore(ItemKey item, ulong step) => _items.TryGetValue(item, out var e) && e.Seen is { } s && s <= step;
 
     /// <summary>This very item was seen carried at any time so far (asked while it lies in world loot: any sighting
     /// comes from before it went in).</summary>
-    public bool SeenCarried(ItemKey item) => _items.TryGetValue(item, out var e) && (e.Earlier || e.Order != 0);
+    public bool SeenCarried(ItemKey item) => _items.TryGetValue(item, out var e) && e.Order != 0;
 
     /// <summary>The rules take the item now; false when they had it already (once per item).</summary>
     public bool Rule(ItemKey item)

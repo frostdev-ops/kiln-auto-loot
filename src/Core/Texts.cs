@@ -239,11 +239,11 @@ public static class Texts
             "Shows how many items, how many runes and which ones, before the marked gear is salvaged. Off: the button salvages at once.",
             "Zeigt vor dem Verwerten, wie viele Gegenstände, wie viele Runen und welche. Aus: der Knopf verwertet sofort."),
         new("salvageRuleAction", "salvage", "What a rule does", "Was eine Regel tut",
-            "Mark: new gear a rule matches is marked, and you salvage it here when you like. Salvage: it is turned into runes as soon as it is in your backpack, with no question.",
-            "Markieren: neue Ausrüstung, auf die eine Regel passt, wird markiert, und du verwertest sie hier, wann du willst. Verwerten: sie wird sofort zu Runen, sobald sie im Rucksack ist, ohne Nachfrage."),
+            "Mark: new gear a rule matches is marked, and you salvage it here when you like. Salvage: gear you pick up loose from the ground is turned into runes as soon as it is in your backpack, with no question. Gear out of a chest or corpse is only ever marked, never salvaged by a rule.",
+            "Markieren: neue Ausrüstung, auf die eine Regel passt, wird markiert, und du verwertest sie hier, wann du willst. Verwerten: Ausrüstung, die du lose vom Boden aufhebst, wird sofort zu Runen, sobald sie im Rucksack ist, ohne Nachfrage. Ausrüstung aus einer Truhe oder Leiche wird immer nur markiert, nie durch eine Regel verwertet."),
         new("salvageRules", "salvage", "Rules for new gear", "Regeln für neue Ausrüstung",
-            "Only gear you pick up from the world after a rule is on: loot from corpses, world chests and the ground. Never what you already carry, what you take from your own chests, a tombstone, crafted or worn gear, kept or quest items, or gear with a gem in it. No rules by default.",
-            "Nur Ausrüstung, die du aufhebst, nachdem eine Regel an ist: Beute von Leichen, Truhen in der Welt und vom Boden. Nie, was du schon trägst, was du aus deinen eigenen Truhen nimmst, ein Grabstein, Hergestelltes oder Angelegtes, behaltene oder Quest-Gegenstände oder Ausrüstung mit Edelstein. Standardmäßig gibt es keine Regeln."),
+            "Only gear you pick up from the world after a rule is on: loot from corpses, world chests and the ground. Gear out of a chest or corpse is only marked: you salvage it here. Never what you already carry, what you take from your own chests, a tombstone, crafted or worn gear, kept or quest items, or gear with a gem in it. No rules by default.",
+            "Nur Ausrüstung, die du aufhebst, nachdem eine Regel an ist: Beute von Leichen, Truhen in der Welt und vom Boden. Ausrüstung aus einer Truhe oder Leiche wird nur markiert: du verwertest sie hier. Nie, was du schon trägst, was du aus deinen eigenen Truhen nimmst, ein Grabstein, Hergestelltes oder Angelegtes, behaltene oder Quest-Gegenstände oder Ausrüstung mit Edelstein. Standardmäßig gibt es keine Regeln."),
 
         // Only in the files
         new("language", "file", "Language", "Sprache",
@@ -432,7 +432,7 @@ public static class Texts
         ["serverApplies"] = ("the server uses {0}", "der Server nimmt {0}"),
         // salvage
         ["salvageRuleAction.Mark"] = ("Mark it", "Markieren"),
-        ["salvageRuleAction.Salvage"] = ("Salvage it at once", "Sofort verwerten"),
+        ["salvageRuleAction.Salvage"] = ("Salvage ground loot at once", "Bodenbeute sofort verwerten"),
         ["salvageIntro"] = ("Turn gear into runes, with the game's own Trash yield. Mark what can go, then salvage it in one go. Worn gear, kept and quest items and gear with a gem are never salvaged.",
             "Mach aus Ausrüstung Runen, so viele wie beim Wegwerfen im Spiel. Markiere, was weg kann, und verwerte alles auf einmal. Angelegtes, Behaltenes, Quest-Gegenstände und Ausrüstung mit Edelstein werden nie verwertet."),
         ["salvageNoServer"] = ("The server does not run this version of Kiln Auto Loot, so there is no salvage here.", "Auf dem Server läuft diese Version von Kiln Auto Loot nicht, hier gibt es kein Verwerten."),

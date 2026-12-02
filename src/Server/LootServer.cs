@@ -72,6 +72,7 @@ internal sealed class LootServer(Data data)
 
     private CommandRegistration? _command;   // "/autoloot near"
     private string? _receivedError;   // why the items-received subscription failed (null: subscribed, or no such event)
+    private string? _forgeError;      // why the forge subscription failed (null: subscribed)
 
     private static bool IsServerWorld => Kiln.Client.IsDedicatedServer || Kiln.Client.IsHosting;
 
@@ -88,6 +89,10 @@ internal sealed class LootServer(Data data)
         _subscriptions.Add(Events.On<LootEvent>(OnLoot));
         _subscriptions.Add(Events.On<ItemPickupEvent>(OnItemPickup));
         _subscriptions.Add(Events.On<ItemTossEvent>(e => Salvage(s => s.Tossed(e))));
+        // a player's own forge action on gear salvage works on is refused: no gem goes into it before its take
+        _forgeError = null;
+        try { _subscriptions.Add(Events.On<GemCraftingEvent>(e => Salvage(s => s.Crafting(e)))); }
+        catch (Exception e) { _forgeError = e.Message; }
         // a player opening a chest's screen: gear taken out of world loot by hand comes with no pickup note
         _subscriptions.Add(Events.On<InteractEvent>(e =>
         {
@@ -276,6 +281,7 @@ internal sealed class LootServer(Data data)
         var received = ReceivedEvents.Installed && _receivedError is null && ReceivedEvents.Available;
         KeyLine(ReceivedEvents.Line(ReceivedEvents.Installed, received, _receivedError));   // 0.2.21: ground pickups
         Salvage(s => s.ReceivedEventsOn = received);
+        KeyLine(SalvageServer.ForgeLine(_forgeError));   // 0.2.21: no gem into gear being salvaged
         loop.Moved = move => Salvage(s => s.MovedIn(move));
         loop.SalvageMark = () => _salvage?.HistoryMark;
         foreach (var p in _loop.Players.Keys) SendInfo(p);

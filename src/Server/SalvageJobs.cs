@@ -6,8 +6,11 @@
 // it is read again, and a different item on that id, a new protection (kept, a gem, worn, quest) or another place or
 // yield refuses the take. From then until the take answers the item is being taken (Taking, the in-flight window: Kiln
 // runs the take when it gets to it, later behind a backlog, and checks the slot and entity, not Keep), so SalvageServer
-// refuses marks and Keep on it in that window. A gem the game sockets into it in the in-flight window cannot be refused:
-// socketing is the game's own action, and Kiln's gem event only reports it afterwards.
+// refuses marks and Keep on it in that window. Kiln's take does not look at gems either: an item the queue works on
+// (queued, being checked, its take out: Guarded) is refused players' forge actions (SalvageServer.Crafting), so no gem
+// goes into it in the in-flight window. A gem another mod sockets by code (Kiln holds only players' forge actions), or
+// one put in on a server without Kiln's forge event, in the in-flight window still goes with the item, until Kiln's
+// checked take (KilnSalvageWorld.TakeCall) looks at the socket inside the take.
 // Runes that do not fit after the take stay owed in the ledger and are paid later (PayOwed). Every Kiln call goes
 // through ISalvageWorld, so tests/Offline drives the whole flow with a fake. Tick thread.
 using Kiln;
@@ -68,6 +71,7 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
     private Batch? _current;
     private bool _inFlight;
     private ItemKey? _taking;   // the item whose take is out: from the last check until the take answers
+    private EntityId _working;  // the item started last: worked on while a step of it is out (_inFlight)
     private readonly HashSet<ulong> _paying = [];
     private readonly Dictionary<ulong, int> _payingSteam = new();
 
@@ -78,6 +82,14 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
 
     /// <summary>This item's take is out right now (checked a last time, not answered yet): its marks and Keep must wait.</summary>
     public bool Taking(EntityId itemEntity) => _taking is { } k && !itemEntity.IsNone && k.Entity == itemEntity;
+
+    /// <summary>The queue works on this item: it waits in a request, or it was read and a step of it is out (the fit check,
+    /// the take, its runes), until it is done or skipped. No gem may go into it meanwhile (SalvageServer.Crafting).</summary>
+    public bool Guarded(EntityId itemEntity) =>
+        !itemEntity.IsNone && (_inFlight && _working == itemEntity || Waits(_current, itemEntity) ||
+                               _batches.Any(b => Waits(b, itemEntity)));
+
+    private static bool Waits(Batch? b, EntityId itemEntity) => b is not null && b.Items.Any(w => w.Entity == itemEntity);
 
     /// <summary>The player's request (their Salvage tab): items by entity, each the item on that id when it starts.</summary>
     public void Enqueue(EntityId player, IEnumerable<EntityId> items, Action<SalvageOutcome>? done) =>
@@ -126,6 +138,7 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
 
     private void Start(Batch b, Wanted wanted)
     {
+        _working = wanted.Entity;
         if (Stopped(b)) return;
         if (world.Read(b.Player, wanted.Entity) is not { } item || (wanted.Stamp is { } stamp && item.Stamp != stamp))
         {

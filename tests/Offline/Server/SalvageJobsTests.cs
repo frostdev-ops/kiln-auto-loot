@@ -41,9 +41,14 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     }
     public bool HoldTakes;          // Kiln runs a take in the next step: the answer waits for TakeAnswers
     private Action? _heldTake;
+    public readonly List<EntityId> GemsLost = [];   // Kiln's take does not look at the gem socket: what it took with a gem
     public void Take(SalvageItem item, Action<bool> done)
     {
-        void Run() => done(TakeWorks && Bag.Remove(item.ItemEntity));
+        void Run()
+        {
+            if (TakeWorks && Bag.TryGetValue(item.ItemEntity, out var now) && now.Block == SalvageBlock.Gem) GemsLost.Add(item.ItemEntity);
+            done(TakeWorks && Bag.Remove(item.ItemEntity));
+        }
         if (HoldTakes) _heldTake = Run;
         else Run();
     }
@@ -62,6 +67,15 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     }
     public void SaveLedger(SalvageLedger ledger) => Saves++;
     public void Log(string line) => Lines.Add(line);
+
+    /// <summary>The player sockets a gem into the item at a forge: the game runs it unless Auto Loot refuses it
+    /// (SalvageServer.Crafting on Kiln's GemCraftingEvent). True: the gem went in.</summary>
+    public bool Forge(EntityId item, SalvageJobs jobs)
+    {
+        if (SalvageServer.Refuses(jobs, item) || !Bag.TryGetValue(item, out var i)) return false;
+        Bag[item] = i with { Block = SalvageBlock.Gem };
+        return true;
+    }
 
     public EntityId Add(uint entity, int runes, SalvageBlock block = SalvageBlock.None)
     {
@@ -373,5 +387,60 @@ public sealed class SalvageJobsTests
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal([a], SalvageServer.Changeable(j, Player, [a], _ => { }));
         Assert.Equal(SalvageBlock.None, SalvageServer.Showing([Row(a)], j)[0].Block);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review: no gem into gear being salvaged
+
+    [Fact]
+    public void A_gem_socketed_at_a_forge_while_the_take_is_out_is_refused_and_never_lost()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.HoldTakes = true;
+        j.Enqueue(Player, [a], outs.Add);                          // checked a last time; Kiln takes it in the next step
+        Assert.False(w.Forge(a, j));                               // the player's forge action comes in meanwhile
+        w.TakeAnswers();
+        Assert.Empty(w.GemsLost);
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.Equal(9, w.Runes);
+    }
+
+    [Fact]
+    public void A_gem_socketed_while_the_runes_are_checked_is_refused()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        var socketed = true;
+        w.DuringFits = () => socketed = w.Forge(a, j);
+        j.Enqueue(Player, [a], outs.Add);
+        Assert.False(socketed);
+        Assert.Empty(w.GemsLost);
+        Assert.Equal(1, outs[0].Salvaged);
+    }
+
+    [Fact]
+    public void Items_waiting_in_a_request_are_guarded_and_let_go_once_done_or_skipped()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 20);
+        var kept = w.Add(12, 5, SalvageBlock.Kept);
+        var other = w.Add(13, 5);
+        w.HoldTakes = true;
+        j.Enqueue(Player, [a, kept, b], outs.Add);
+        Assert.True(j.Guarded(a));                                 // its take is out
+        Assert.True(j.Guarded(b));                                 // waits for its turn
+        Assert.True(j.Guarded(kept));
+        Assert.False(j.Guarded(other));                            // not in any request
+        Assert.True(w.Forge(other, j));
+        w.TakeAnswers();                                           // a goes; kept is skipped; b's take is out
+        Assert.False(j.Guarded(kept));
+        Assert.True(j.Guarded(b));
+        Assert.False(w.Forge(b, j));
+        w.TakeAnswers();
+        Assert.False(j.Guarded(b));
+        Assert.True(w.Forge(kept, j));                             // skipped: the forge is the player's again
+        Assert.Empty(w.GemsLost);
+        Assert.Equal(new SalvageOutcome(2, 29, 1, SalvageBlock.Kept), Assert.Single(outs));
     }
 }

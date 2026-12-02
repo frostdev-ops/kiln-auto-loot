@@ -161,11 +161,17 @@ public sealed class ReceivedEventsTests
     [Fact]
     public void A_piece_picked_up_loose_from_the_ground_is_a_pickup()
     {
-        // the game made it from the loose item it names and sent its pickup notice: its own pickup (also of a piece the
-        // player dropped before, as in 0.2.20)
+        // the game made it from the loose item it names and sent its pickup notice: its own pickup
         Assert.Equal("pickup", ReceivedEvents.How(Item(ReceivedFrom.World)));
         // the game named a source but sent no pickup notice: not its pickup
         Assert.Null(ReceivedEvents.How(Item(ReceivedFrom.World) with { Pickup = false }));
+    }
+
+    [Fact]
+    public void A_pickup_that_names_no_loose_item_is_never_ruled()
+    {
+        // Kiln says World only with the entity the game made the item from; without one nothing proves a pickup
+        Assert.Null(ReceivedEvents.How(Item(ReceivedFrom.World) with { Source = EntityId.None }));
     }
 
     [Theory]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Salvage's Kiln calls: the player's backpack gear with its facts (Items.Read, PerkContainerNew and Level through
 // World, the gem through Gems, marks through InstanceData), the yield's game data (SalvageData), and the take / give
-// requests (Items.TakeSlot, Items.Give). Tick thread, server world only.
+// requests (the take through TakeCall, the one call that destroys gear; Items.Give). Tick thread, server world only.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -9,8 +9,8 @@ using KilnAutoLoot.Server.GameData;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, InstanceKey<CarriedMark>? carried,
-    Action<string> log) : ISalvageWorld, ISalvageReads
+internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, Action<string> log)
+    : ISalvageWorld, ISalvageReads
 {
     private const string LedgerKey = "salvage-ledger";
     private const ushort GemSlotBit = 1 << 8;   // ItemStateFlag.HasWeaponGemSlot
@@ -175,42 +175,6 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { return null; }
     }
 
-    /// <summary>The item data of this very item (entity and stamp): Kiln's instance data compares both, and a stale one
-    /// reads as without data.</summary>
-    private static ItemInstanceRef RefOf(ItemKey item) => new(new EntityRef(item.Entity, item.Stamp), default);
-
-    private bool _markLogged;
-
-    /// <summary>Whether this very item has the saved "carried by a player" marker; null when it cannot be read (no item
-    /// data here, no stamp, not on the tick thread).</summary>
-    public bool? CarriedMark(ItemKey item)
-    {
-        if (carried is null || Stopped || item.Entity.IsNone || item.Stamp == 0) return null;
-        try { return RefOf(item).Has(carried); }
-        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException) { return null; }
-    }
-
-    /// <summary>Gives this very item the saved marker, once (Kiln saves it with the world: on the character's record while
-    /// a player carries it, with a chest when it lies in one).</summary>
-    public void MarkCarried(ItemKey item)
-    {
-        if (carried is null || Stopped || item.Entity.IsNone || item.Stamp == 0) return;
-        try
-        {
-            var r = RefOf(item);
-            if (!r.Has(carried)) r.Set(carried, new CarriedMark());
-        }
-        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
-        {
-            // gone already (a stale ref), or no item data: the sighting of this session still counts
-            if (!_markLogged && e is not ArgumentException)
-            {
-                _markLogged = true;
-                log($"salvage: the carried marker could not be saved ({e.Message}); this session's sightings still count");
-            }
-        }
-    }
-
     /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item
     /// (entity and stamp: InventorySlot.Ref).</summary>
     public IReadOnlyCollection<ItemKey> CarriedKeys(EntityId player) =>
@@ -302,18 +266,38 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
 
     public void Take(SalvageItem item, Action<bool> done) => _ = TakeAsync(item, done);
 
+    /// <summary>The take: the item is checked a last time right before the one call that destroys it (TakeCall), in the
+    /// same tick: this very item (entity and stamp) in the same backpack slot, still free to go (no gem, not kept, worn or
+    /// moved) and worth the same runes. Anything else, a refusal included (a checked take that cannot read the gem
+    /// socket), is no take.</summary>
     private async Task TakeAsync(SalvageItem item, Action<bool> done)
     {
         bool ok = false;
         try
         {
             if (!Stopped && Inv(item.Holder) is { } inv && inv.Slots.FirstOrDefault(s => s.ItemEntity == item.ItemEntity && s.Item.Value == item.Item) is { } slot
-                && !slot.IsEmpty && InBackpack(slot, ActionBar(item.Holder)))
-                ok = (await Items.TakeSlot(item.Holder, slot)).Status == ItemsStatus.Done;
+                && !slot.IsEmpty)
+            {
+                var now = Facts(item.Holder, slot, ActionBar(item.Holder));
+                if (now.Key != item.Key || now.Block != SalvageBlock.None || now.Slot != item.Slot || now.Runes != item.Runes)
+                    log($"salvage: {item.Name} changed right before its take ({(now.Key != item.Key ? SalvageBlock.Changed : now.Block)}); it is not taken");
+                else
+                {
+                    var r = await TakeCall(item.Holder, slot);
+                    ok = r.Status == ItemsStatus.Done;
+                    if (!ok) log($"salvage: the take of {item.Name} was refused ({r.Status}); it is not taken");
+                }
+            }
         }
         catch (Exception e) { log($"salvage: the take of {item.Name} was refused ({e.Message})"); }
         done(ok);
     }
+
+    /// <summary>The one Kiln call that destroys gear for salvage: everything in the slot as read (the same item entity).
+    /// Kiln runs it in the next sim step; it does not look at the gem socket, so a gem the game puts in before then would
+    /// go with the item (SalvageServer.Crafting refuses players' forge actions on it meanwhile). Kiln's checked take, which
+    /// looks at the socket inside the take itself and refuses when it cannot read it, replaces this one call.</summary>
+    private static Task<ItemsResult> TakeCall(EntityId holder, InventorySlot slot) => Items.TakeSlot(holder, slot);
 
     public void Give(EntityId holder, uint item, int count, Action<bool> done) => _ = GiveAsync(holder, item, count, done);
 

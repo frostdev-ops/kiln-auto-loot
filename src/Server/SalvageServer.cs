@@ -20,14 +20,6 @@ public sealed class SalvageMark
     public string? Ticket { get; set; }
 }
 
-/// <summary>The saved "carried by a player" marker on one item (InstanceData key "carried", saved with the world): the item
-/// was in a player's hands, so it is never new world loot for the salvage rules, also after a restart. Nothing else is
-/// in it. Kiln keeps it apart from the game's own item data; without Auto Loot Kiln keeps it unread and drops it with
-/// the item.</summary>
-public sealed class CarriedMark
-{
-}
-
 internal sealed class SalvageServer
 {
     private const string LedgerKey = "salvage-ledger";
@@ -45,7 +37,6 @@ internal sealed class SalvageServer
     private readonly Dictionary<EntityId, SalvageOutcome> _last = new();
     private readonly List<(EntityId Player, EntityId Item, int Predicted, int Before, long DueMs, string Name)> _checks = [];
     private InstanceKey<SalvageMark>? _key;
-    private InstanceKey<CarriedMark>? _carried;
     private KilnSalvageWorld? _world;
     private SalvageJobs? _jobs;
     private bool _ledgerLoaded, _resolved, _mismatch, _ledgerBad;
@@ -72,15 +63,14 @@ internal sealed class SalvageServer
         try
         {
             _key ??= InstanceData.Key<SalvageMark>("salvage", new InstanceKeyOptions { Persist = Persist.World });
-            _carried ??= InstanceData.Key<CarriedMark>("carried", new InstanceKeyOptions { Persist = Persist.World });
         }
         catch (Exception e) { _log($"salvage: no item data ({e.Message}): salvage is off in this world"); }
-        _world = new KilnSalvageWorld(_data, _clock, _key, _carried, _log);
+        _world = new KilnSalvageWorld(_data, _clock, _key, _log);
         _jobs = Jobs(new SalvageLedger());
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
-        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _clock, _log);
+        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
             (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome), _log);
@@ -107,7 +97,7 @@ internal sealed class SalvageServer
     private SalvageReady Ready()
     {
         if (_limits() is { AllowSalvage: false }) return SalvageReady.Off;
-        if (_key is null || _carried is null || _world is null || !Saves.WorldDataReady || !Capabilities.Is("kiln.items") ||
+        if (_key is null || _world is null || !Saves.WorldDataReady || !Capabilities.Is("kiln.items") ||
             !Capabilities.Is("saves.instance_data")) return SalvageReady.NoItemData;   // instance data implies items.instances
         if (_ledgerBad) return SalvageReady.NoItemData;
         if (!_resolved) return SalvageReady.Starting;   // the saved ledger is loaded and settled first
@@ -196,7 +186,7 @@ internal sealed class SalvageServer
             if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);   // followed gear included
             else if (_intake.Watching(p.Entity)) _intake.Look(p.Entity);
         }
-        _intake.Sweep();   // the saved markers due; what the intake remembers of items gone since (trashed, salvaged, unloaded)
+        _intake.Sweep();   // what the intake remembers of items gone since (trashed, salvaged, unloaded)
     }
 
     private bool TicketExists(string ticket)
@@ -276,6 +266,37 @@ internal sealed class SalvageServer
     /// <summary>The window's rows: one whose take is out right now shows as being salvaged (no mark or Keep buttons).</summary>
     internal static SalvageRow[] Showing(SalvageRow[] rows, SalvageJobs jobs) =>
         rows.Select(r => jobs.Taking(new EntityId((uint)r.Token)) ? r with { Block = SalvageBlock.Salvaging } : r).ToArray();
+
+    // ---------------------------------------------------------------- the forge: no gem into an item being salvaged
+
+    /// <summary>A player's own forge action, before the game runs it (Kiln's GemCraftingEvent, capability gems.craft: the
+    /// game holds it for a step while someone listens). One on an item salvage works on (queued, being checked, its take
+    /// out: <see cref="SalvageJobs.Guarded"/>) is refused, so no gem goes into it before Kiln runs its take (which does not
+    /// look at gems). Nothing is paid and nothing moves; the forge screen shows the inventory again at its next update.</summary>
+    public void Crafting(GemCraftingEvent e)
+    {
+        if (_jobs is null || e.Canceled || !Refuses(_jobs, e.Carrier.Entity.Id)) return;
+        e.Cancel();
+        _log($"salvage: player {e.Player}'s forge action ({e.Action}) on {e.Carrier.Entity.Id} refused: that item is being salvaged");
+    }
+
+    /// <summary>Whether a forge action on <paramref name="carrier"/> (the item with the socket) is refused now.</summary>
+    internal static bool Refuses(SalvageJobs jobs, EntityId carrier) => jobs.Guarded(carrier);
+
+    /// <summary>kiln.log's line at a world's start: whether players' forge actions reach Auto Loot (capability
+    /// gems.craft). <paramref name="error"/>: why subscribing failed, if it did.</summary>
+    internal static string ForgeLine(string? error)
+    {
+        string? off = error is not null ? $"could not subscribe: {error}" : null;
+        if (off is null)
+        {
+            try { off = Capabilities.Is("gems.craft") ? null : Capabilities.Why("gems.craft"); }
+            catch (Exception e) when (e is InvalidOperationException or KilnUnavailableException) { off = e.Message; }
+        }
+        return off is null
+            ? "salvage forge guard: on (gems.craft): a forge action on gear being salvaged is refused until its take answers"
+            : $"salvage forge guard: off ({off}): a gem put in at a forge while an item's take is out goes with it";
+    }
 
     // ---------------------------------------------------------------- gear from the world, rules
 

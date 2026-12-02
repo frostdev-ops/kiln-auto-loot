@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// The automatic salvage rules on settled world gear (SalvageIntake.Settled): mark it, or queue its salvage. Salvage's
-// readiness is asked again for every piece right before anything happens to it: the server may have switched salvage
-// off, or the calibration found a mismatch, while the piece settled. The Kiln calls (marks, the salvage queue,
+// The automatic salvage rules on settled world gear (SalvageIntake.Settled): mark it, or queue its salvage. Only gear
+// picked up loose from the ground (SalvageOrigin.Ground) is ever salvaged by a rule; gear out of a chest or corpse is
+// marked at most, whatever the rule's action, and the player salvages it by hand. Salvage's readiness is asked again
+// for every piece right before anything happens to it: the server may have switched salvage off, or the calibration
+// found a mismatch, while the piece settled. The Kiln calls (marks, the salvage queue,
 // readiness) come in as delegates, so tests/Offline drives this with fakes. Tick thread.
 using Kiln;
 using KilnAutoLoot.Core;
@@ -26,8 +28,10 @@ internal enum RuleStep
 internal static class SalvageRuling
 {
     /// <summary>The rules' step for <paramref name="item"/> as it is now; salvage's readiness is asked first, as it may
-    /// have changed since the item arrived.</summary>
-    public static RuleStep Decide(SalvageReady ready, SalvageItem item, IReadOnlyList<SalvageRule> rules, SalvageKind kind, SalvageAction action)
+    /// have changed since the item arrived. Salvage only for gear from the ground (<paramref name="origin"/>): gear out
+    /// of a chest or corpse is marked, also when the rule's action is Salvage.</summary>
+    public static RuleStep Decide(SalvageReady ready, SalvageItem item, IReadOnlyList<SalvageRule> rules, SalvageKind kind,
+        SalvageAction action, SalvageOrigin origin)
     {
         if (ready != SalvageReady.Ready) return RuleStep.NotReady;
         // the action bar (Elsewhere): new weapons land there when a bar slot is free
@@ -35,7 +39,7 @@ internal static class SalvageRuling
         if (item.Block != SalvageBlock.None && !onBar) return RuleStep.Blocked;
         if (SalvageRules.FirstMatch(rules, kind, item.Rarity, item.Level) is null) return RuleStep.NoRule;
         if (onBar) return RuleStep.MarkOnBar;
-        return action == SalvageAction.Salvage ? RuleStep.Salvage : RuleStep.Mark;
+        return action == SalvageAction.Salvage && origin == SalvageOrigin.Ground ? RuleStep.Salvage : RuleStep.Mark;
     }
 }
 
@@ -49,15 +53,15 @@ internal sealed class SalvageAutoRules(SalvageIntake intake, Func<SalvageReady> 
     /// <summary>The settled world gear goes through the player's rules.</summary>
     public void Settle()
     {
-        foreach (var (player, item, how) in intake.Settled()) Apply(player, item, how);
+        foreach (var (player, item, how, origin) in intake.Settled()) Apply(player, item, how, origin);
     }
 
-    public void Apply(EntityId player, SalvageItem item, string how)
+    public void Apply(EntityId player, SalvageItem item, string how, SalvageOrigin origin)
     {
         var s = settingsOf(player);
         var kind = kindOf(item.Item);
         var now = ready();
-        var step = SalvageRuling.Decide(now, item, SalvageRules.Parse(s.SalvageRules), kind, s.SalvageRuleAction);
+        var step = SalvageRuling.Decide(now, item, SalvageRules.Parse(s.SalvageRules), kind, s.SalvageRuleAction, origin);
         if (step == RuleStep.NotReady)
         {
             log($"salvage: rules leave {item.Name} for player {player} ({how}): salvage is {now} now");
@@ -80,7 +84,9 @@ internal sealed class SalvageAutoRules(SalvageIntake intake, Func<SalvageReady> 
             default:
                 mark(player, item);
                 log($"salvage: rule marks {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})" +
-                    (step == RuleStep.MarkOnBar ? "; it is on the action bar, salvage it once it is in the backpack" : ""));
+                    (step == RuleStep.MarkOnBar ? "; it is on the action bar, salvage it once it is in the backpack"
+                        : s.SalvageRuleAction == SalvageAction.Salvage && origin == SalvageOrigin.Container
+                            ? "; out of a chest or corpse: marked, never salvaged by a rule" : ""));
                 break;
         }
     }

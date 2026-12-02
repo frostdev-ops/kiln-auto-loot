@@ -4,7 +4,8 @@
 // entity and stamp into their inventories. Nothing is guessed from the slot a pickup landed in, and a piece another mod
 // replaced as it landed (Loot Leveler's copy) is left to the player; Kiln 0.2.0-dev.32.11's items-received event adds
 // gear picked up loose from the ground, never gear a mod gives. The rules see each piece once, after it settled, and
-// only while salvage still runs; a piece that went through once never comes in again.
+// only while salvage still runs; a piece that went through once never comes in again. Gear out of a chest or corpse is
+// only ever marked; only gear the game made at a pickup from the ground may be salvaged by a rule.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -59,27 +60,13 @@ public sealed class SalvageIntakeTests
         public Func<ItemKey, bool?> AliveIs = _ => true;   // Kiln's answer: does this very item still exist?
         public bool? Alive(ItemKey item) => AliveIs(item);
 
-        // the saved "carried by a player" marker: Kiln's item data, kept with the world's save and moved with its item
-        public readonly HashSet<ItemKey> Marks = [];
-        public bool MarksReadable = true;                  // false: no item data on this server
-        public bool? CarriedMark(ItemKey item) => MarksReadable ? Marks.Contains(item) : null;
-        public void MarkCarried(ItemKey item)
-        {
-            if (MarksReadable) Marks.Add(item);
-        }
-
-        /// <summary>The server restarts: every item gets a new stamp (Kiln's stamps are per process), and Kiln's item data
-        /// finds its items again after the load.</summary>
+        /// <summary>The server restarts: every item gets a new stamp (Kiln's stamps are per process).</summary>
         public void Restart(ulong by = 100)
         {
-            ItemKey New(ItemKey k) => k with { Stamp = k.Stamp + by };
             foreach (var bag in _bags.Values)
                 foreach (var (slot, item) in bag.ToList()) bag[slot] = item with { Stamp = item.Stamp + by };
             foreach (var list in Containers.Values)
-                for (var i = 0; i < list.Count; i++) list[i] = New(list[i]);
-            var marks = Marks.Select(New).ToList();
-            Marks.Clear();
-            Marks.UnionWith(marks);
+                for (var i = 0; i < list.Count; i++) list[i] = list[i] with { Stamp = list[i].Stamp + by };
         }
     }
 
@@ -99,12 +86,12 @@ public sealed class SalvageIntakeTests
         public readonly PersonalSettings Settings = new() { SalvageRules = "all:legendary", SalvageRuleAction = SalvageAction.Mark };
         private long _nextLookMs;
 
-        /// <param name="world">The world of an earlier session (after FakeReads.Restart): its items and their saved data.</param>
+        /// <param name="world">The world of an earlier session (after FakeReads.Restart): its items as they lie.</param>
         public Rig(FakeReads? world = null)
         {
             Reads = world ?? new FakeReads();
             Settle = new SalvageSettle(Clock);
-            Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Clock, Log.Add);
+            Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Log.Add);
             Rules = new SalvageAutoRules(Intake, () => Ready, _ => Settings, i => i == Ring ? SalvageKind.Rings : SalvageKind.Weapons,
                 (_, item) => Marked.Add(item.Key), (_, item) => Salvaged.Add(item.Key), Log.Add);
         }
@@ -114,10 +101,11 @@ public sealed class SalvageIntakeTests
 
         /// <summary>The result of Auto Loot's slot move names this piece. <paramref name="sent"/>: what <see cref="Send"/>
         /// gave as the loop sent the move; by default it went out before anything the test did.</summary>
-        public void MoveResult(uint entity = Looted, ulong stamp = 1, uint item = Sword, ulong slot = Landed, ulong? sent = null)
+        public void MoveResult(uint entity = Looted, ulong stamp = 1, uint item = Sword, ulong slot = Landed, ulong? sent = null,
+            EntityId? who = null)
         {
             var gear = new MovedGear(new EntityId(entity), item, slot, stamp);
-            Intake.Moved(new GearMove(Player, Chest, true, [gear], sent ?? 0), gear, "auto loot");
+            Intake.Moved(new GearMove(who ?? Player, Chest, true, [gear], sent ?? 0), gear, "auto loot");
         }
 
         /// <summary>A loot interaction with world loot, before the game moves anything.</summary>
@@ -128,7 +116,7 @@ public sealed class SalvageIntakeTests
         }
 
         /// <summary>A chest's screen opened again on what it holds now.</summary>
-        public void Reopen(EntityId host) => Intake.Source(Player, host, "opened");
+        public void Reopen(EntityId host, EntityId? who = null) => Intake.Source(who ?? Player, host, "opened");
 
         /// <summary>The sim step now (TickInfo.Step): one per 16 ms of <see cref="Clock"/>.</summary>
         public ulong StepNow => (ulong)(Clock.NowMs / 16);
@@ -136,18 +124,11 @@ public sealed class SalvageIntakeTests
         /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11) names this piece, committed in the step before
         /// this one (it is posted in the next step's Pre), as SalvageServer.Received passes it on.</summary>
         public void Received(uint entity, ulong stamp = 1, ReceivedFrom kind = ReceivedFrom.World, string? mod = null, ulong? step = null,
-            EntityId? who = null)
+            EntityId? who = null, EntityId? source = null)
         {
-            var r = new ReceivedItem(who ?? Player, K(entity, stamp), kind, new EntityId(4242), true, mod, step ?? StepNow - 1);
+            var r = new ReceivedItem(who ?? Player, K(entity, stamp), kind, source ?? new EntityId(4242), true, mod, step ?? StepNow - 1);
             if (ReceivedEvents.How(r) is { } how) Intake.Received(r.Player, r.Item, r.Step, how);
             Intake.Carried(r.Player, r.Item, r.Step);              // every piece received is history from then on
-        }
-
-        /// <summary>The time for the saved markers of what was first seen carried now (SalvageServer's sweep).</summary>
-        public void MarkersDue()
-        {
-            Step(SalvageIntake.MarkAfterMs);
-            Intake.Sweep();
         }
 
         /// <summary>SalvageServer's tick notes what the player carries (every 500 ms).</summary>
@@ -360,7 +341,8 @@ public sealed class SalvageIntakeTests
         var rig = new Rig();
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveResult();
+        rig.Step();
+        rig.Received(Looted);                                      // picked up loose from the ground
         rig.SettleAll();
         Assert.Equal([K(Looted)], rig.Salvaged);
         Assert.Empty(rig.Marked);
@@ -376,10 +358,11 @@ public sealed class SalvageIntakeTests
     {
         var rules = SalvageRules.Parse("weapons:epic");
         var item = new SalvageItem(Player, Landed, new EntityId(Looted), Sword, 5, 2, SalvageBlock.None, 10, "#9", 1);
-        Assert.Equal(RuleStep.Salvage, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage));
-        Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Mark));
-        Assert.Equal(RuleStep.NotReady, SalvageRuling.Decide(ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage));
-        Assert.Equal(RuleStep.NotReady, SalvageRuling.Decide(ready, item, rules, SalvageKind.Weapons, SalvageAction.Mark));
+        const SalvageOrigin ground = SalvageOrigin.Ground;
+        Assert.Equal(RuleStep.Salvage, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, ground));
+        Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Mark, ground));
+        Assert.Equal(RuleStep.NotReady, SalvageRuling.Decide(ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, ground));
+        Assert.Equal(RuleStep.NotReady, SalvageRuling.Decide(ready, item, rules, SalvageKind.Weapons, SalvageAction.Mark, ground));
     }
 
     [Fact]
@@ -387,9 +370,20 @@ public sealed class SalvageIntakeTests
     {
         var rules = SalvageRules.Parse("weapons:rare");
         SalvageItem Item(int rarity, SalvageBlock block) => new(Player, Landed, new EntityId(Looted), Sword, 5, rarity, block, 10, "#9", 1);
-        Assert.Equal(RuleStep.Blocked, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Kept), rules, SalvageKind.Weapons, SalvageAction.Salvage));
-        Assert.Equal(RuleStep.NoRule, SalvageRuling.Decide(SalvageReady.Ready, Item(3, SalvageBlock.None), rules, SalvageKind.Weapons, SalvageAction.Salvage));
-        Assert.Equal(RuleStep.MarkOnBar, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Elsewhere), rules, SalvageKind.Weapons, SalvageAction.Salvage));
+        const SalvageOrigin ground = SalvageOrigin.Ground;
+        Assert.Equal(RuleStep.Blocked, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Kept), rules, SalvageKind.Weapons, SalvageAction.Salvage, ground));
+        Assert.Equal(RuleStep.NoRule, SalvageRuling.Decide(SalvageReady.Ready, Item(3, SalvageBlock.None), rules, SalvageKind.Weapons, SalvageAction.Salvage, ground));
+        Assert.Equal(RuleStep.MarkOnBar, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Elsewhere), rules, SalvageKind.Weapons, SalvageAction.Salvage, ground));
+    }
+
+    [Fact]
+    public void A_rule_that_salvages_only_marks_gear_out_of_a_chest_or_corpse()
+    {
+        var rules = SalvageRules.Parse("weapons:rare");
+        var item = new SalvageItem(Player, Landed, new EntityId(Looted), Sword, 5, 2, SalvageBlock.None, 10, "#9", 1);
+        Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, SalvageOrigin.Container));
+        Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, default));
+        Assert.Equal(RuleStep.Salvage, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, SalvageOrigin.Ground));
     }
 
     // ---------------------------------------------------------------- Kiln 0.2.0-dev.32.11's items-received event
@@ -773,22 +767,37 @@ public sealed class SalvageIntakeTests
         Assert.Empty(rig.Marked);
     }
 
-    [Fact]
-    public void Own_gear_dropped_and_picked_up_again_is_a_new_pickup()
+    [Theory]
+    [InlineData(ReceivedFrom.Inventory, 1u)]      // out of the player's own grave (their death drop)
+    [InlineData(ReceivedFrom.Inventory, 2u)]      // straight out of another player's inventories
+    [InlineData(ReceivedFrom.Inventory, 4243u)]   // out of another player's grave
+    [InlineData(ReceivedFrom.Unknown, 4243u)]     // moved in, nothing says from where
+    public void A_death_drop_or_another_player_s_gear_never_meets_the_rules(ReceivedFrom kind, uint from)
     {
-        // the game makes a dropped item anew when it is picked up: another item with no history, unlike the same item
-        // coming back out of a chest
+        // Enshrouded has no drop to the ground: a death drop is a grave (an inventory), and gear changes hands through
+        // inventories only; none of it is world loot
         var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.Step(500);
-        rig.Reads.Take(Own);                                       // dropped
-        rig.Step(500);
-        rig.Reads.Put(Landed, Sword, 901);                         // picked up: a new item
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Own);
         rig.Step();
-        rig.Received(901);
+        rig.Received(Own, kind: kind, source: new EntityId(from));
         rig.SettleAll();
-        Assert.Equal([K(901)], rig.Marked);
+        Assert.Empty(rig.Salvaged);
+        Assert.Empty(rig.Marked);
+    }
+
+    [Fact]
+    public void A_pickup_that_names_no_loose_item_is_no_ground_pickup()
+    {
+        // Kiln says World only with the entity the game made the item from: without one it is not taken for a pickup
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted, source: EntityId.None);
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+        Assert.Empty(rig.Marked);
     }
 
     // ---------------------------------------------------------------- 0.2.21 review: a player leaves while gear settles
@@ -921,182 +930,116 @@ public sealed class SalvageIntakeTests
         Assert.Empty(rig.Marked);
     }
 
-    // ---------------------------------------------------------------- 0.2.21 review: the saved "carried" marker
+    // ---------------------------------------------------------------- chest gear: marked, never salvaged by a rule
 
     [Fact]
-    public void Own_gear_left_in_world_loot_over_a_restart_is_still_never_ruled()
+    public void Gear_Auto_Loot_moves_out_of_a_chest_or_corpse_is_only_marked_when_the_rule_salvages()
     {
         var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("rule marks #9") && l.Contains("never salvaged by a rule"));
+    }
+
+    [Fact]
+    public void Gear_taken_out_of_world_loot_by_hand_is_only_marked_when_the_rule_salvages()
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Loot(Chest, K(Looted));                                // the player's E, Auto Loot's loot-all, a chest's screen
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted, kind: ReceivedFrom.Inventory, source: Chest);
+        rig.Notice();
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_piece_named_out_of_a_chest_and_as_a_ground_pickup_is_only_marked(bool eventFirst)
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        if (eventFirst) rig.Received(Looted);
+        rig.MoveResult();
+        if (!eventFirst) rig.Received(Looted);
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Fact]
+    public void Own_gear_in_world_loot_over_a_restart_is_never_salvaged()
+    {
+        // the sword was put into a world chest and the server restarted before anything could be saved: the new session
+        // knows nothing of it, so it may be marked as loot, never salvaged
+        var rig = new Rig();
         rig.Reads.Put(Other, Sword, Own);
-        rig.Note();                                                // seen carried
-        Assert.Empty(rig.Reads.Marks);                             // the marker waits for the join's saved data
-        rig.MarkersDue();
-        Assert.Contains(K(Own), rig.Reads.Marks);
+        rig.Note();
         rig.Reads.Take(Own);
-        rig.Reads.Containers[Chest] = [K(Own)];                    // into a world chest; the server restarts
+        rig.Reads.Containers[Chest] = [K(Own)];
         rig.Reads.Restart();
-        var after = new Rig(rig.Reads);                            // nothing of the last session's memory
+        var after = new Rig(rig.Reads);
+        after.Settings.SalvageRuleAction = SalvageAction.Salvage;
         var sent = after.Send();
         after.Step();
         after.Reads.Put(Landed, Sword, Own, stamp: 101);           // Auto Loot moves it out
-        after.Note();
         after.MoveResult(Own, stamp: 101, sent: sent);
-        after.Reopen(Chest);                                       // and a chest screen shows it
         after.SettleAll();
-        Assert.Empty(after.Marked);
-        Assert.Contains(after.Log, l => l.Contains($"gear {Own} (auto loot) was carried before"));
-        Assert.Contains(after.Log, l => l.Contains("except 1 carried before"));
+        Assert.Empty(after.Salvaged);
+        var again = new Rig(after.Reads);                          // and once more, by hand, after another restart
+        again.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        again.Reads.Take(Own);
+        again.Loot(Chest, K(Own, 101));
+        again.Reads.Put(Landed, Sword, Own, stamp: 101);
+        again.Notice();
+        again.SettleAll();
+        Assert.Empty(again.Salvaged);
     }
 
     [Fact]
-    public void Own_gear_left_in_world_loot_over_a_restart_is_never_ruled_when_taken_by_hand()
+    public void Gear_a_player_joins_with_never_reaches_salvage()
     {
+        // B joins carrying a sword (a character's inventory loads with no event) and puts it into world loot before the
+        // first note sees it; A takes it out by hand or Auto Loot moves it to A
         var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.Reads.Take(Own);                                       // into a world chest at once
-        rig.MarkersDue();                                          // the marker goes on it there
-        rig.Reads.Restart();
-        var after = new Rig(rig.Reads);
-        after.Loot(Chest, K(Own, 101), K(Looted, 101));            // the chest holds it and real loot
-        after.Reads.Put(Landed, Sword, Own, stamp: 101);
-        after.Reads.Put(Other, Sword, Looted, stamp: 101);
-        after.Notice();
-        after.SettleAll();
-        Assert.Equal([K(Looted, 101)], after.Marked);
-    }
-
-    [Fact]
-    public void Genuine_loot_meets_the_rules_and_its_marker_never_counts_against_it()
-    {
-        // the move's own event (the same step, before its answer) is the piece's first sighting; its marker follows
-        var rig = new Rig();
-        var step = rig.StepNow;
-        var sent = rig.Send();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.Step();
-        rig.Received(Looted, kind: ReceivedFrom.Inventory, mod: "kiln-auto-loot", step: step);
-        rig.Note();
-        rig.MoveResult(sent: sent);
-        rig.SettleAll();
-        Assert.Equal([K(Looted)], rig.Marked);
-        rig.MarkersDue();
-        Assert.Contains(K(Looted), rig.Reads.Marks);               // it was in a player's hands: marked from now on
-        rig.MoveResult(sent: rig.Send());                          // and never comes in again
-        rig.SettleAll();
-        Assert.Equal([K(Looted)], rig.Marked);
-    }
-
-    [Fact]
-    public void Genuine_loot_that_waited_in_world_loot_over_a_restart_still_meets_the_rules()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.Reads.Containers[Chest] = [K(Looted)];                 // never in anyone's hands
-        rig.Reads.Restart();
-        var after = new Rig(rig.Reads);
-        var sent = after.Send();
-        after.Step();
-        after.Reads.Put(Landed, Sword, Looted, stamp: 101);
-        after.MoveResult(Looted, stamp: 101, sent: sent);
-        after.SettleAll();
-        Assert.Equal([K(Looted, 101)], after.Marked);
-    }
-
-    [Fact]
-    public void The_marker_outlives_Auto_Loot_being_uninstalled_and_the_items_stay_as_they_were()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.MarkersDue();
-        // a session without Auto Loot: Kiln keeps the marker unread and moves it with its item; the player puts the
-        // sword into a world chest
-        rig.Reads.Restart();
-        rig.Reads.Take(Own);
-        rig.Reads.Containers[Chest] = [K(Own, 101)];
-        Assert.Contains(K(Own, 101), rig.Reads.Marks);
-        // Auto Loot again, after another restart
-        rig.Reads.Restart();
-        var after = new Rig(rig.Reads);
-        Assert.Equal([K(Own, 201)], after.Reads.GearKeysIn(Chest));   // the sword itself is as it was
-        var sent = after.Send();
-        after.Step();
-        after.Reads.Containers[Chest] = [];
-        after.Reads.Put(Landed, Sword, Own, stamp: 201);
-        after.MoveResult(Own, stamp: 201, sent: sent);
-        after.SettleAll();
-        Assert.Empty(after.Marked);
-    }
-
-    [Fact]
-    public void Without_saved_item_data_this_session_s_sightings_still_count()
-    {
-        var rig = new Rig();
-        rig.Reads.MarksReadable = false;
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.Reads.Take(Own);
-        var sent = rig.Send();
-        rig.Step();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Other, Sword, Own, who: Second);
+        rig.Reads.Take(Own, who: Second);
+        rig.Loot(Chest, K(Own));
         rig.Reads.Put(Landed, Sword, Own);
-        rig.MoveResult(Own, sent: sent);
-        rig.Reads.Put(0x3_0000_0700, Sword, Looted);
-        rig.MoveResult(Looted, slot: 0x3_0000_0700, sent: sent);
-        rig.SettleAll();
-        Assert.Equal([K(Looted)], rig.Marked);
-    }
-
-    [Fact]
-    public void The_marker_is_an_empty_value_a_later_version_still_reads()
-    {
-        Assert.Equal("{}", System.Text.Json.JsonSerializer.Serialize(new CarriedMark()));
-        Assert.NotNull(System.Text.Json.JsonSerializer.Deserialize<CarriedMark>("""{"since":5}"""));
-    }
-
-    [Fact]
-    public void A_pickup_of_an_item_an_earlier_session_saw_carried_is_left()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.MarkersDue();
-        rig.Reads.Take(Own);
-        rig.Reads.Restart();
-        var after = new Rig(rig.Reads);
-        after.Reads.Put(Landed, Sword, Own, stamp: 101);
-        after.Step();
-        after.Received(Own, stamp: 101);                           // named as a pickup, never seen in this session
-        after.SettleAll();
-        Assert.Empty(after.Marked);
-    }
-
-    [Fact]
-    public void A_piece_gone_before_its_marker_is_due_gets_none()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Other, Sword, Own);
-        rig.Note();
-        rig.Reads.AliveIs = _ => false;                            // trashed
-        rig.MarkersDue();
-        Assert.Empty(rig.Reads.Marks);
-    }
-
-    [Fact]
-    public void A_move_answered_after_its_piece_got_the_marker_still_meets_the_rules()
-    {
-        // a backlog: the move's answer comes after the piece's marker was saved; this session's sighting decides
-        var rig = new Rig();
-        var step = rig.StepNow;
-        var sent = rig.Send();
-        rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
-        rig.Received(Looted, kind: ReceivedFrom.Inventory, mod: "kiln-auto-loot", step: step);
-        rig.MarkersDue();
-        Assert.Contains(K(Looted), rig.Reads.Marks);
+        rig.Received(Own, kind: ReceivedFrom.Inventory, source: Chest);
+        rig.Notice();
+        rig.MoveResult(Own);
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+    }
+
+    [Fact]
+    public void Gear_another_player_took_and_returned_while_a_move_was_out_is_never_salvaged()
+    {
+        // A's move is sent and waits; B takes the sword (Kiln's event) and puts it back; then A's move commits
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        var sent = rig.Send();
+        rig.Step();
+        rig.Reads.Put(Other, Sword, Looted, who: Second);
+        rig.Received(Looted, kind: ReceivedFrom.Inventory, who: Second, source: Chest);
+        rig.Reads.Take(Looted, who: Second);
+        rig.Step();
+        rig.Reads.Put(Landed, Sword, Looted);
         rig.MoveResult(sent: sent);
         rig.SettleAll();
-        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Empty(rig.Salvaged);
     }
 }

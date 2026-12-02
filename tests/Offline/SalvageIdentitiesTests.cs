@@ -112,16 +112,4 @@ public sealed class SalvageIdentitiesTests
         s.Rule(K(700, 1));                                         // ruled is no sighting
         Assert.False(s.SeenCarried(K(700, 1)));
     }
-
-    [Fact]
-    public void An_item_carried_in_an_earlier_session_counts_before_every_step_and_mark()
-    {
-        var s = new SalvageIdentities();
-        s.Earlier(K(900, 1));
-        Assert.True(s.SeenCarried(K(900, 1)));
-        Assert.True(s.SeenBy(K(900, 1), 0));
-        Assert.True(s.HeldBefore(K(900, 1), 0));
-        Assert.Empty(s.Saw([K(900, 1)], 5));                       // no first sighting: it is known already
-        Assert.Equal([K(500, 1)], s.Saw([K(500, 1), K(900, 1)], 6));
-    }
 }
