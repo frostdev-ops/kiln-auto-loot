@@ -70,8 +70,10 @@ internal readonly record struct MovedGear(EntityId Entity, uint Item, ulong Slot
 
 /// <summary>One of the loop's slot moves into a player that brought gear, for the salvage rules: each piece exactly as
 /// the move's result names it. <see cref="WorldLoot"/>: the source is world loot (TemplateTable.IsWorldLoot of the
-/// template the loop approved when it sent the move; the source may be gone by the answer).</summary>
-internal sealed record GearMove(EntityId Player, EntityId Source, bool WorldLoot, IReadOnlyList<MovedGear> Gear);
+/// template the loop approved when it sent the move; the source may be gone by the answer). <see cref="Sent"/>: the sim
+/// step the loop sent the move in (TickInfo.Step; Kiln runs it in the next one); null when unknown, and then any
+/// sighting of a piece in a player's hands counts as before the move.</summary>
+internal sealed record GearMove(EntityId Player, EntityId Source, bool WorldLoot, IReadOnlyList<MovedGear> Gear, ulong? Sent = null);
 
 internal interface IGame
 {

@@ -425,8 +425,9 @@ internal sealed class LootServer(Data data)
         if (!_enabled) return;
         try
         {
-            if (_looting) _loop.Step();
             var step = tick.Step;
+            _loop.SimStep = step;
+            if (_looting) _loop.Step();
             Salvage(s => s.Tick(step));
             SmashStep();
             CounterLine();

@@ -24,6 +24,10 @@ internal sealed class LootLoop
     /// stopped or the player left and came back). Tick thread.</summary>
     public Action<GearMove>? Moved { get; set; }
 
+    /// <summary>The sim step this server step runs in (TickInfo.Step, set by LootServer before <see cref="Step"/>): each
+    /// move that brings gear says the step it was sent in (GearMove.Sent). Null: not known.</summary>
+    public ulong? SimStep { get; set; }
+
     public const long ScanEveryMs = 100;           // each player every 100 ms
     public const int MaxInjectsPerScan = 64;       // for the whole mod
     public const long BlinkMs = 2000;              // the 2 s re-evaluation (counted only)
@@ -1201,6 +1205,7 @@ internal sealed class LootLoop
         var asPickup = _game.PickupMovesAvailable;
         // for the salvage rules: what the source is, as approved now (it may be gone by the answers)
         var worldLoot = _data.Templates.IsWorldLoot(rule.Guid);
+        var sentIn = SimStep;   // the salvage rules ask whether a piece was in a player's hands before this step
         var sent = 0;
         foreach (var (slot, count) in take)
         {
@@ -1231,7 +1236,7 @@ internal sealed class LootLoop
                 {
                     // the player this move was sent for, as MoveAnswered checks: not a later world's or session's
                     if (gear.Count == 0 || !_players.TryGetValue(player, out var current) || !ReferenceEquals(current, p)) return;
-                    Moved?.Invoke(new GearMove(player, e, worldLoot, gear));
+                    Moved?.Invoke(new GearMove(player, e, worldLoot, gear, sentIn));
                 });
         }
         if (sent > 0)

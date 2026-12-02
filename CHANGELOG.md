@@ -31,12 +31,17 @@
   ground is left to you. `kiln.log` says at each world's start which way it goes (`items received: on` or
   `items received: off`, with the reason).
 - Each piece of gear meets the rules once: one that was ruled, or left your bag before it settled, is not taken in
-  again when it comes back through world loot later.
+  again when it comes back through world loot later, nor is one that was still settling when you left the server.
+- **Your own gear never meets the rules when it comes back out of world loot**: a sword you carried (or just crafted
+  or received) that you put into a world chest or corpse stays yours when Auto Loot moves it out again or you take it
+  out by hand. With Kiln 0.2.0-dev.32.11 or newer the server also counts gear you received a moment ago.
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
   longer marked or salvaged a moment later; a salvage you asked for that is still running stops before its next item
   when the server switches salvage off, and takes nothing more (runes already owed are still paid; a 0.2.20 game shows
   the reason as `salvageBlock.Stopped`); an item you keep, socket a gem into, wear or move while its runes are being
-  checked is no longer salvaged; an item the game gives the id of another one is never taken for it; and with an older
+  checked is no longer salvaged; Keep, Mark or Unmark on an item at the very moment it is being taken is refused (the
+  row says "being salvaged - try again in a moment") instead of showing as done while the item still went; an item
+  the game gives the id of another one is never taken for it; and with an older
   Kiln, gear Auto Loot moved out of a corpse that vanished right after still meets the rules.
 - Gather focus (F11) learns the item you took by hand only from what you took: the same item arriving from a chest
   Auto Loot empties at that moment no longer counts as your pick, and two quick hand takes of the same item no longer

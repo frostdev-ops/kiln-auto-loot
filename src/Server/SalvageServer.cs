@@ -170,9 +170,10 @@ internal sealed class SalvageServer
     {
         if (_intake is null || _clock.NowMs < _nextHandMs) return;
         _nextHandMs = _clock.NowMs + 500;
-        // what each player carries now, for the items-received check (an item they carried in an earlier step is theirs):
-        // noted whether or not salvage runs right now, so an event right after it starts again has every sighting
-        var note = ReceivedEventsOn && _world is not null;
+        // what each player carries now, the items' history (an item they carried in an earlier step is theirs, also when
+        // it comes back out of world loot): noted whether or not salvage runs right now, so gear right after it starts
+        // again meets every sighting
+        var note = _world is not null;
         foreach (var p in Kiln.Players.All)
         {
             if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);
@@ -208,13 +209,17 @@ internal sealed class SalvageServer
         if (ready == SalvageReady.Ready || kind == SalvageCmd.List)
         {
             var items = tokens.Select(t => new EntityId((uint)t)).ToList();
+            // an item whose take is out right now keeps its marks until the take answers (Kiln's take does not read Keep)
+            var free = kind is SalvageCmd.Mark or SalvageCmd.Unmark or SalvageCmd.Keep or SalvageCmd.Unkeep
+                ? Changeable(_jobs, player, items, _log)
+                : items;
             switch (kind)
             {
-                case SalvageCmd.Mark: _world.Change(player, items, m => { if (!m.Kept) m.Marked = true; }); break;
-                case SalvageCmd.Unmark: _world.Change(player, items, m => m.Marked = false); break;
-                case SalvageCmd.Keep: _world.Change(player, items, m => { m.Kept = true; m.Marked = false; }); break;
-                case SalvageCmd.Unkeep: _world.Change(player, items, m => m.Kept = false); break;
-                case SalvageCmd.ClearMarks: _world.ClearMarks(player); break;
+                case SalvageCmd.Mark: _world.Change(player, free, m => { if (!m.Kept) m.Marked = true; }); break;
+                case SalvageCmd.Unmark: _world.Change(player, free, m => m.Marked = false); break;
+                case SalvageCmd.Keep: _world.Change(player, free, m => { m.Kept = true; m.Marked = false; }); break;
+                case SalvageCmd.Unkeep: _world.Change(player, free, m => m.Kept = false); break;
+                case SalvageCmd.ClearMarks: _world.ClearMarks(player, _jobs.Taking); break;
                 case SalvageCmd.Salvage when ready == SalvageReady.Ready:
                     _jobs.Enqueue(player, items, outcome =>
                     {
@@ -233,10 +238,26 @@ internal sealed class SalvageServer
     {
         if (_world is null || _jobs is null) return;
         var ready = Ready();
-        var rows = ready is SalvageReady.NoItemData ? [] : _world.Rows(player);
+        var rows = ready is SalvageReady.NoItemData ? [] : Showing(_world.Rows(player), _jobs);
         _last.TryGetValue(player, out var last);
         _send(player, new SalvageStateMsg(ready, _world.RuneItem, _jobs.OwedRunes(player), rows, last, _jobs.Busy(player)));
     }
+
+    /// <summary>The items of a mark or Keep command that may change now: not one whose take is out (Kiln's take, run in
+    /// the next step, does not read Keep, so a Keep then would show as done and the item would still go). Each refused
+    /// one is said in kiln.log, and the player's window shows it as being salvaged until the take answers.</summary>
+    internal static IReadOnlyList<EntityId> Changeable(SalvageJobs jobs, EntityId player, IReadOnlyList<EntityId> items,
+        Action<string> log)
+    {
+        var busy = items.Where(jobs.Taking).ToList();
+        if (busy.Count == 0) return items;
+        log($"salvage: player {player} changed {string.Join(", ", busy)} while being salvaged; refused (try again in a moment)");
+        return items.Where(i => !busy.Contains(i)).ToList();
+    }
+
+    /// <summary>The window's rows: one whose take is out right now shows as being salvaged (no mark or Keep buttons).</summary>
+    internal static SalvageRow[] Showing(SalvageRow[] rows, SalvageJobs jobs) =>
+        rows.Select(r => jobs.Taking(new EntityId((uint)r.Token)) ? r with { Block = SalvageBlock.Salvaging } : r).ToArray();
 
     // ---------------------------------------------------------------- gear from the world, rules
 
@@ -273,13 +294,16 @@ internal sealed class SalvageServer
     /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
     /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup") goes to the rules once it
     /// settled. Anything else is left: gear out of another inventory (Auto Loot's move results and the followed world loot
-    /// cover world chests and corpses), crafting, and gear any mod gives (Loot Leveler's copies included).</summary>
+    /// cover world chests and corpses), crafting, and gear any mod gives (Loot Leveler's copies included). Every piece
+    /// any player receives, however, is in the items' history from then on: put into world loot and taken out again it
+    /// is still theirs, also before the next 500 ms note.</summary>
     public void Received(ReceivedItem r)
     {
         if (!ReceivedEventsOn || _world is null || _intake is null || !r.Player.IsPlayer) return;
-        if (ReceivedEvents.How(r) is not { } how || Ready() != SalvageReady.Ready) return;
-        if (SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count == 0) return;
-        _intake.Received(r.Player, r.Item, r.Step, how);
+        if (ReceivedEvents.How(r) is { } how && Ready() == SalvageReady.Ready &&
+            SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count > 0)
+            _intake.Received(r.Player, r.Item, r.Step, how);
+        _intake.Carried(r.Item, r.Step);   // after its own check: this arrival is no sighting from before it
     }
 
     public void Left(EntityId player)

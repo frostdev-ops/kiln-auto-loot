@@ -4,9 +4,10 @@
 // starts and right before its take (the fit check answers later): when it stopped, the request ends and nothing is taken.
 // Each item is followed as one particular item (entity and stamp) from its first read to its take: after the fit check
 // it is read again, and a different item on that id, a new protection (kept, a gem, worn, quest) or another place or
-// yield refuses the take. Runes that do not fit after the take stay owed in the
-// ledger and are paid later (PayOwed). Every Kiln call goes through ISalvageWorld, so tests/Offline drives the whole
-// flow with a fake. Tick thread.
+// yield refuses the take. From then until the take answers the item is being taken (Taking): Kiln runs the take in the
+// next step and checks its slot and entity, not Keep, so SalvageServer refuses marks and Keep on it in that window.
+// Runes that do not fit after the take stay owed in the ledger and are paid later (PayOwed). Every Kiln call goes
+// through ISalvageWorld, so tests/Offline drives the whole flow with a fake. Tick thread.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -64,6 +65,7 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
     private readonly Queue<Batch> _batches = new();
     private Batch? _current;
     private bool _inFlight;
+    private ItemKey? _taking;   // the item whose take is out: from the last check until the take answers
     private readonly HashSet<ulong> _paying = [];
     private readonly Dictionary<ulong, int> _payingSteam = new();
 
@@ -71,6 +73,9 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
 
     /// <summary>A request is running or waiting for this player.</summary>
     public bool Busy(EntityId player) => _current?.Player == player || _batches.Any(b => b.Player == player);
+
+    /// <summary>This item's take is out right now (checked a last time, not answered yet): its marks and Keep must wait.</summary>
+    public bool Taking(EntityId itemEntity) => _taking is { } k && !itemEntity.IsNone && k.Entity == itemEntity;
 
     /// <summary>The player's request (their Salvage tab): items by entity, each the item on that id when it starts.</summary>
     public void Enqueue(EntityId player, IEnumerable<EntityId> items, Action<SalvageOutcome>? done) =>
@@ -211,35 +216,40 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
             return;
         }
         world.SaveLedger(ledger);
-        world.Take(item, taken => Guard(b, () =>
+        _taking = item.Key;
+        world.Take(item, taken =>
         {
-            if (!taken)
+            _taking = null;   // answered: gone, or still there and free to change again
+            Guard(b, () =>
             {
-                ledger.TakeFailed(ticket);
-                world.SetTicket(item.ItemEntity, null);   // the item is still there: no ticket on it
-                world.SaveLedger(ledger);
-                b.Skip(SalvageBlock.Changed);
-                Next();
-                return;
-            }
-            ledger.Taken(ticket);
-            world.SaveLedger(ledger);
-            b.Salvaged++;
-            destroyed?.Invoke(item);
-            world.Give(b.Player, rune, item.Runes, given => Guard(b, () =>
-            {
-                if (given)
+                if (!taken)
                 {
-                    ledger.Paid(ticket);
+                    ledger.TakeFailed(ticket);
+                    world.SetTicket(item.ItemEntity, null);   // the item is still there: no ticket on it
                     world.SaveLedger(ledger);
-                    b.Runes += item.Runes;
-                    world.Log($"salvage: player {b.Player} salvaged {item.Name} (level {item.Level}, rarity {item.Rarity}) -> {item.Runes} runes");
+                    b.Skip(SalvageBlock.Changed);
+                    Next();
+                    return;
                 }
-                else world.Log($"salvage: player {b.Player} salvaged {item.Name} (level {item.Level}, rarity {item.Rarity}); " +
-                               $"{item.Runes} runes did not fit and are owed (ticket {ticket})");
-                Next();
-            }));
-        }));
+                ledger.Taken(ticket);
+                world.SaveLedger(ledger);
+                b.Salvaged++;
+                destroyed?.Invoke(item);
+                world.Give(b.Player, rune, item.Runes, given => Guard(b, () =>
+                {
+                    if (given)
+                    {
+                        ledger.Paid(ticket);
+                        world.SaveLedger(ledger);
+                        b.Runes += item.Runes;
+                        world.Log($"salvage: player {b.Player} salvaged {item.Name} (level {item.Level}, rarity {item.Rarity}) -> {item.Runes} runes");
+                    }
+                    else world.Log($"salvage: player {b.Player} salvaged {item.Name} (level {item.Level}, rarity {item.Rarity}); " +
+                                   $"{item.Runes} runes did not fit and are owed (ticket {ticket})");
+                    Next();
+                }));
+            });
+        });
     }
 
     private void Next()

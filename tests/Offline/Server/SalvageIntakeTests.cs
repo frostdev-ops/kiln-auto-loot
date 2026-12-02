@@ -66,17 +66,22 @@ public sealed class SalvageIntakeTests
 
         public Rig()
         {
+            Began = StepNow - 1;
             Settle = new SalvageSettle(Clock);
             Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Log.Add);
             Rules = new SalvageAutoRules(Intake, () => Ready, _ => Settings, i => i == Ring ? SalvageKind.Rings : SalvageKind.Weapons,
                 (_, item) => Marked.Add(item.Key), (_, item) => Salvaged.Add(item.Key), Log.Add);
         }
 
-        /// <summary>The result of Auto Loot's slot move names this piece.</summary>
-        public void MoveResult(uint entity = Looted, ulong stamp = 1, uint item = Sword, ulong slot = Landed)
+        /// <summary>A step before anything the test does.</summary>
+        public readonly ulong Began;
+
+        /// <summary>The result of Auto Loot's slot move names this piece. <paramref name="sent"/>: the step the loop sent
+        /// the move in; by default before anything the test did.</summary>
+        public void MoveResult(uint entity = Looted, ulong stamp = 1, uint item = Sword, ulong slot = Landed, ulong? sent = null)
         {
             var gear = new MovedGear(new EntityId(entity), item, slot, stamp);
-            Intake.Moved(new GearMove(Player, Chest, true, [gear]), gear, "auto loot");
+            Intake.Moved(new GearMove(Player, Chest, true, [gear], sent ?? Began), gear, "auto loot");
         }
 
         /// <summary>A loot interaction with world loot, before the game moves anything.</summary>
@@ -95,9 +100,10 @@ public sealed class SalvageIntakeTests
         {
             var r = new ReceivedItem(Player, K(entity, stamp), kind, new EntityId(4242), true, mod, step ?? StepNow - 1);
             if (ReceivedEvents.How(r) is { } how) Intake.Received(r.Player, r.Item, r.Step, how);
+            Intake.Carried(r.Item, r.Step);                        // every piece received is history from then on
         }
 
-        /// <summary>SalvageServer's tick notes what the player carries (every 500 ms while the event runs).</summary>
+        /// <summary>SalvageServer's tick notes what the player carries (every 500 ms).</summary>
         public void Note() => Intake.Note(Player, StepNow);
 
         /// <summary>The game's pickup notice: it names no item entity; the followed loot is looked for at once.</summary>
@@ -648,5 +654,118 @@ public sealed class SalvageIntakeTests
         Assert.Equal(300, rig.Marked.Count);
         Assert.DoesNotContain(K(Own), rig.Marked);
     }
-}
 
+    // ---------------------------------------------------------------- 0.2.21 review: owned gear back out of world loot
+
+    [Fact]
+    public void Own_gear_put_into_world_loot_and_moved_back_by_Auto_Loot_is_never_ruled()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);                          // the player's own sword
+        rig.Note();                                                // seen in their bag
+        rig.Step(500);
+        rig.Reads.Take(Own);                                       // they put it into a world chest
+        rig.Step(500);
+        var sent = rig.StepNow;                                    // Auto Loot sends the move out of that chest
+        rig.Step();
+        rig.Reads.Put(Landed, Sword, Own);                         // Kiln runs it in the next step
+        rig.Note();
+        rig.MoveResult(Own, sent: sent);
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains($"gear {Own} (auto loot) was carried before"));
+    }
+
+    [Fact]
+    public void Own_gear_put_into_world_loot_and_taken_back_by_hand_is_never_ruled()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);
+        rig.Note();
+        rig.Step(500);
+        rig.Reads.Take(Own);                                       // into a world chest
+        rig.Step(500);
+        rig.Loot(Chest, K(Own), K(Looted));                        // the player opens it: their sword and real loot
+        rig.Reads.Put(Landed, Sword, Own);                         // both dragged out (no pickup notice)
+        rig.Reads.Put(Other, Sword, Looted);
+        rig.Step();
+        rig.Note();                                                // a sighting of the loot after it arrived
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);                     // the loot meets the rules, their sword never
+        Assert.Contains(rig.Log, l => l.Contains("except 1 carried before"));
+    }
+
+    [Fact]
+    public void Loot_seen_in_the_bag_before_its_move_result_is_read_still_meets_the_rules()
+    {
+        var rig = new Rig();
+        var sent = rig.StepNow;
+        rig.Step();
+        rig.Reads.Put(Landed, Sword, Looted);                      // the move ran
+        rig.Note();                                                // the tick's note sees it first
+        rig.Step();
+        rig.MoveResult(sent: sent);                                // then its result is read
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+    }
+
+    [Fact]
+    public void Own_gear_received_since_the_last_note_is_theirs_when_it_comes_back_out_of_world_loot()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);
+        rig.Step();
+        rig.Received(Own, kind: ReceivedFrom.Created);             // crafted: Kiln's event, no note yet
+        rig.Reads.Take(Own);                                       // straight into a world chest
+        var sent = rig.StepNow;
+        rig.Step();
+        rig.Reads.Put(Landed, Sword, Own);
+        rig.MoveResult(Own, sent: sent);
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+    }
+
+    [Fact]
+    public void Own_gear_dropped_and_picked_up_again_is_a_new_pickup()
+    {
+        // the game makes a dropped item anew when it is picked up: another item with no history, unlike the same item
+        // coming back out of a chest
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);
+        rig.Note();
+        rig.Step(500);
+        rig.Reads.Take(Own);                                       // dropped
+        rig.Step(500);
+        rig.Reads.Put(Landed, Sword, 901);                         // picked up: a new item
+        rig.Step();
+        rig.Received(901);
+        rig.SettleAll();
+        Assert.Equal([K(901)], rig.Marked);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review: a player leaves while gear settles
+
+    [Fact]
+    public void A_piece_waiting_when_its_player_leaves_never_comes_in_again()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();                                          // looted, waiting out the settle time
+        rig.Step(100);
+        rig.Reads.Take(Looted);                                    // put into a world chest
+        rig.Intake.Forget(Player);                                 // and the player disconnects
+        rig.Step(60_000);
+        rig.Intake.Sweep();                                        // the sword lives on in the chest: remembered
+        Assert.Equal(1, rig.Intake.Remembered);
+        rig.Loot(Chest, K(Looted));                                // back: they loot that chest
+        rig.Reads.Put(Other, Sword, Looted);
+        rig.MoveResult(slot: Other);                               // or Auto Loot moves it out
+        rig.Notice();
+        Assert.False(rig.Settle.Waiting(Player, K(Looted)));       // turned away at the door
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+        rig.Reads.AliveIs = _ => false;                            // once it is gone, its record goes too
+        rig.Intake.Sweep();
+        Assert.Equal(0, rig.Intake.Remembered);
+    }
+}

@@ -7,9 +7,13 @@
 // only makes the intake look now. With Kiln 0.2.0-dev.32.11 or newer a third way names the item too: Kiln's
 // items-received event (ReceivedEvents), for gear picked up loose from the ground; an item anyone was seen carrying in
 // that step or before is never one. Gear a mod hands over (Loot Leveler's levelled copy of looted gear) is not ruled:
-// its give does not say which looted piece it replaced. Every item comes in once (SalvageIdentities): one that went
-// through already, ruled or not, never comes back. A piece that is gone before it settles (another mod swapped it for a
-// copy; the player moved it away) is left to the player. SalvageServer's glue reads the events; this decides.
+// its give does not say which looted piece it replaced. Every way in asks the items' history (SalvageIdentities) at its
+// own moment of capture: an item someone was seen carrying before that is theirs, also when it comes back as the same
+// item out of world loot it was put into (a sighting after real loot arrived never turns it away). An item dropped and
+// picked up again is another item (the game makes it anew), so it has no history and comes in as a pickup. Every item
+// comes in once: one that went through already, ruled or not, never comes back, and one that waited when its player
+// left went through too. A piece that is gone before it settles (another mod swapped it for a copy; the player moved
+// it away) is left to the player. SalvageServer's glue reads the events; this decides.
 using Kiln;
 using KilnAutoLoot.Core;
 
@@ -56,15 +60,18 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
         reads.Read(player, item.Entity) is { } x && x.Key == item ? x : null;
 
     /// <summary>A player opened or looted world loot: its gear now, each piece by entity and stamp, is followed into the
-    /// player's inventories. What the player carries now is never one; followed gear of an earlier source that arrived
-    /// since the last look goes to the rules first.</summary>
+    /// player's inventories. What the player carries now is never one, nor a piece anyone was seen carrying before (it
+    /// was put in there: asked now, while it lies there, so a later sighting of the piece in the bag counts for nothing);
+    /// followed gear of an earlier source that arrived since the last look goes to the rules first.</summary>
     public void Source(EntityId player, EntityId host, string how)
     {
         var gear = reads.GearKeysIn(host);
         if (gear.Count == 0) return;   // a loose pickup, a plant: no gear in it
         Look(player);
-        watch.Opened(player, host, gear, how);
-        log($"salvage: player {player} {how} world loot {host} with {gear.Count} gear; following it");
+        var owned = gear.Where(_items.SeenCarried).ToHashSet();
+        watch.Opened(player, host, gear.Where(k => !owned.Contains(k)), how);
+        log($"salvage: player {player} {how} world loot {host} with {gear.Count} gear; following it" +
+            (owned.Count > 0 ? $" except {owned.Count} carried before (the rules leave them)" : ""));
     }
 
     public bool Watching(EntityId player) => watch.Watching(player);
@@ -77,12 +84,30 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     }
 
     /// <summary>One piece of gear an Auto Loot slot move brought, as its result names it. Taken only while the player
-    /// carries that very item; when it is gone already (another mod swapped it as it landed), nothing.</summary>
-    public void Moved(GearMove move, MovedGear gear, string how) => Admit(move.Player, gear.Key, how);
+    /// carries that very item; when it is gone already (another mod swapped it as it landed), nothing. Never a piece
+    /// anyone was seen carrying in the step the move was sent or before (it was put into that world loot): Kiln runs the
+    /// move in the next step, so a sighting of the piece once it arrived counts for nothing.</summary>
+    public void Moved(GearMove move, MovedGear gear, string how)
+    {
+        if (_items.HeldBefore(gear.Key, move.Sent ?? ulong.MaxValue))
+        {
+            log($"salvage: player {move.Player}'s gear {gear.Entity} ({how}) was carried before; the rules leave it");
+            return;
+        }
+        Admit(move.Player, gear.Key, how);
+    }
 
-    /// <summary>What the player carries in this sim step, noted for <see cref="Received"/> (SalvageServer's tick, every
-    /// 500 ms while the items-received event runs).</summary>
+    /// <summary>What the player carries in this sim step, noted as the items' history (SalvageServer's tick, every
+    /// 500 ms).</summary>
     public void Note(EntityId player, ulong step) => _items.Saw(reads.CarriedKeys(player), step);
+
+    /// <summary>Kiln's items-received event named this piece entering a player's inventories in sim step
+    /// <paramref name="step"/>, whatever brought it: from then on it is in the history as carried (after
+    /// <see cref="Received"/> asked about it).</summary>
+    public void Carried(ItemKey item, ulong step)
+    {
+        if (!item.Entity.IsNone && item.Stamp != 0) _items.Entered(item, step);
+    }
 
     /// <summary>Kiln's items-received event named this piece picked up loose from the ground in sim step
     /// <paramref name="step"/>. Never one anyone was seen carrying in that step or before (theirs: it left and came back).</summary>
@@ -126,11 +151,12 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
         return list;
     }
 
-    /// <summary>A player left: what waits for them is dropped. What is remembered of their items stays while the items
-    /// exist (it is history of the items, not of the visit).</summary>
+    /// <summary>A player left: what waits for them is dropped, and each piece that waited went through the intake (it
+    /// may lie in a chest when they come back: it never comes in again). What is remembered of their items stays while
+    /// the items exist (it is history of the items, not of the visit).</summary>
     public void Forget(EntityId player)
     {
-        settle.Forget(player);
+        foreach (var item in settle.Forget(player)) _items.Consumed(item);
         watch.Forget(player);
     }
 }

@@ -195,6 +195,11 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       a world chest's screen: each new piece gets one `rule marks` line (`(looted)`, `(auto loot)`, `(opened)`). Not
       marked: a sword of your own you drop into the slot a looted one just left, one you take out of your own chest
       right after looting, and gear that settles after the World tab switched "Salvage allowed" off.
+- [ ] 0.2.21, own gear through world loot: with a rule that takes all gear, put a sword you carried (or one you just
+      crafted) into a world chest next to an unlooted one, then let Auto Loot empty that chest, and once more take it
+      out by hand from the chest's screen: the sword is never marked (`was carried before; the rules leave it`, or
+      `following it except 1 carried before`), while the chest's own loot is. Loot a weapon and, before it is marked
+      (within a second), put it into a world chest and leave the server; join again and take it out: not marked.
 - [ ] 0.2.21, items received (Kiln 0.2.0-dev.32.11 or newer; kiln.log at the world's start: `items received: on
       (items.received)`): with a rule on, pick up a loose weapon from the ground: one `rule marks ... (pickup)` line.
       An item you drop and pick up again counts as a new pickup (the game makes it anew at the pickup, as in 0.2.20),
@@ -207,7 +212,8 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       it runs: the pieces not yet salvaged stay (`salvage stopped before its take: nothing was taken`), the tab says
       the server switched it off, and runes already owed still arrive. Then, with salvage on, confirm a salvage and hit
       Keep on one of the items at once: if Keep lands before its turn, that item stays (`changed while its runes were
-      checked (Kept)`).
+      checked (Kept)`); if it lands while that very item is being taken, Keep is refused, the row says "being salvaged
+      - try again in a moment" (`while being salvaged; refused`) and the item goes, never shown as kept.
 - [ ] Key: give "Salvage marked gear" a key in Kiln's Keys page (no default): it opens the confirm.
 - [ ] Save and quit right after a salvage, load again: no item back, no runes twice; kiln.log shows no "open salvage"
       or says how they were settled.

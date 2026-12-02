@@ -200,11 +200,12 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         }
     }
 
-    public void ClearMarks(EntityId player)
+    /// <summary>Clears the player's marks, except on the items <paramref name="keep"/> names (one whose take is out).</summary>
+    public void ClearMarks(EntityId player, Func<EntityId, bool> keep)
     {
         if (key is null || Inv(player) is not { } inv) return;
         foreach (var s in BackpackGear(inv))
-            if (MarkOf(s) is { Marked: true } m)
+            if (!keep(s.ItemEntity) && MarkOf(s) is { Marked: true } m)
             {
                 m.Marked = false;
                 Store(s, m);

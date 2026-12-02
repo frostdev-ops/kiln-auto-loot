@@ -70,7 +70,8 @@ notes run in each player's game.
   what can go (marked rows are red) and salvage it in one go, with a confirm that lists the items and the runes. Keep
   protects an item for good. Rules for new gear (off until you add one): weapons, shields, armor, rings or all gear up to
   a rarity and level, marked or salvaged a moment after it arrives, only for gear taken out of world chests and corpses
-  from then on (by Auto Loot or by you), and only the very items that came out of them, each once. On Kiln
+  from then on (by Auto Loot or by you), and only the very items that came out of them, each once; gear of your own
+  you put into a world chest stays yours when it comes out again. On Kiln
   0.2.0-dev.32.11 or newer, loose gear picked up from the ground meets the rules too (an item you drop and pick up
   again counts as a new pickup). Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot
   release links them exactly. Gear any other mod gives you is left to you as well. Worn gear, the action bar, kept and

@@ -39,10 +39,19 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
         DuringFits?.Invoke();
         fits(Room);
     }
+    public bool HoldTakes;          // Kiln runs a take in the next step: the answer waits for TakeAnswers
+    private Action? _heldTake;
     public void Take(SalvageItem item, Action<bool> done)
     {
-        var ok = TakeWorks && Bag.Remove(item.ItemEntity);
-        done(ok);
+        void Run() => done(TakeWorks && Bag.Remove(item.ItemEntity));
+        if (HoldTakes) _heldTake = Run;
+        else Run();
+    }
+    public void TakeAnswers()
+    {
+        var take = _heldTake;
+        _heldTake = null;
+        take?.Invoke();
     }
     public void Give(EntityId holder, uint item, int count, Action<bool> done)
     {
@@ -322,5 +331,47 @@ public sealed class SalvageJobsTests
         j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
         Assert.False(w.Bag.ContainsKey(a));
     }
-}
 
+    // ---------------------------------------------------------------- the take is out: Keep waits for its answer
+
+    private static SalvageRow Row(EntityId item) => new(item.Value, 9, 5, 1, SalvageRowFlags.Marked, SalvageBlock.None, 9);
+
+    [Fact]
+    public void Keep_on_an_item_whose_take_is_out_is_refused_and_the_window_says_so()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 20);
+        w.HoldTakes = true;
+        j.Enqueue(Player, [a, b], outs.Add);
+        Assert.True(j.Taking(a));                                  // checked a last time; Kiln takes it in the next step
+        Assert.False(j.Taking(b));
+        var lines = new List<string>();
+        Assert.Equal([b], SalvageServer.Changeable(j, Player, [a, b], lines.Add));   // the player hits Keep on both
+        Assert.Contains(lines, l => l.Contains($"changed {a} while being salvaged; refused"));
+        var rows = SalvageServer.Showing([Row(a), Row(b)], j);
+        Assert.Equal([SalvageBlock.Salvaging, SalvageBlock.None], rows.Select(r => r.Block));
+        w.Bag[b] = w.Bag[b] with { Block = SalvageBlock.Kept };   // b's Keep goes through
+        w.TakeAnswers();                                           // a is taken: it never showed as kept
+        Assert.False(j.Taking(a));
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.True(w.Bag.ContainsKey(b));
+        Assert.Equal(new SalvageOutcome(1, 9, 1, SalvageBlock.Kept), Assert.Single(outs));
+        Assert.Equal([a, b], SalvageServer.Changeable(j, Player, [a, b], lines.Add));
+    }
+
+    [Fact]
+    public void An_item_whose_take_was_refused_can_be_kept_once_it_answered()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.HoldTakes = true;
+        w.TakeWorks = false;
+        j.Enqueue(Player, [a], outs.Add);
+        Assert.Empty(SalvageServer.Changeable(j, Player, [a], _ => { }));
+        w.TakeAnswers();
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal([a], SalvageServer.Changeable(j, Player, [a], _ => { }));
+        Assert.Equal(SalvageBlock.None, SalvageServer.Showing([Row(a)], j)[0].Block);
+    }
+}
