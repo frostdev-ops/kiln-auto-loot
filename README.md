@@ -23,7 +23,10 @@ notes run in each player's game.
   for at a chest.
 - **Empties containers**: corpses of defeated enemies (bosses and elites too, or leave those to you), chests, coffins,
   cupboards and heaps out in the world. A fresh container waits a moment before it is opened (1 s by default), so the
-  game has time to fill in its special loot.
+  game has time to fill in its special loot. What it takes out arrives the way the game's own loot-all brings it, with
+  the "+N" popup, so mods that react to what you pick up, such as Loot Leveler, see it too. When something stays behind
+  (your skip list, a quest item, a bag rule), the rest moves stack by stack, and those stacks arrive that way only with
+  Kiln 0.2.0-dev.32.11 or newer (new in 0.2.21; see Requirements).
 - **Loot corpses only** (new in 0.2.20, **Looting** page): one switch for enemy loot and nothing else. The mod empties
   the corpses of defeated enemies and takes what they drop on the ground (the loot big Shroud enemies throw around
   where they fall, fog nest drones' Archaic Essence orbs), and leaves everything else: nothing else from the ground, no
@@ -113,6 +116,12 @@ Kiln 0.2.0-dev.31.35 or later, on the server and (for the window, the keys and t
 Enshrouded's update of 2026-12-01 (client 27063612, dedicated server 27054986) needs Auto Loot 0.2.19 or later (0.2.18
 loads there but misses most loose items) and a Kiln that knows that game build (0.2.0-dev.32.8 or later in the game,
 0.2.0-dev.32.4 or later on a dedicated server).
+
+Loot Leveler and other mods that react to the game's pickups see the gear Auto Loot moves out of a chest or corpse
+(when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there) only with Kiln
+0.2.0-dev.32.11 or newer on the server (your own game when you host). With an older Kiln Auto Loot works as before:
+those stacks still move, just without the game's pickup notice. `kiln/logs/kiln.log` says at each world's start which
+way it goes (`slot moves: like a pickup` or `slot moves: plain`).
 
 ## Building
 ```sh

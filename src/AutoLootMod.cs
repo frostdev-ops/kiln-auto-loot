@@ -8,7 +8,7 @@ namespace KilnAutoLoot;
 
 public sealed class AutoLootMod : Mod
 {
-    internal const string Version = "0.2.20";
+    internal const string Version = "0.2.21";
     internal const string Id = "kiln-auto-loot";
 
     private Server.LootServer? _server;

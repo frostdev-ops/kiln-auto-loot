@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.2.21
+- **Loot Leveler now sees the gear Auto Loot takes out of chests and corpses.** When your skip or only list, a quest
+  item, the rarity rule or a bag rule leaves something behind in a chest or corpse, Auto Loot moves the rest out stack
+  by stack. Those moves came without the game's pickup notice, so Loot Leveler (and any other mod that reacts to what
+  you pick up) never saw that gear, and it kept its old level. With Kiln 0.2.0-dev.32.11 or newer each of those stacks
+  now arrives the way the game's own loot-all brings it: Loot Leveler levels the gear, you see the game's "+N" popup for
+  it, and the game marks the item as obtained, as for anything you pick up. Thanks to Gorelash for the report.
+- What stays behind is decided exactly as before: the skip and only lists, quest items, "Gear from this rarity on" and
+  the bag rules. Every stack that moves goes this way, gear or not, as the game's loot-all of the same stacks would. A
+  chest or corpse that gives everything is still emptied by the game's own loot-all, as before.
+- **With an older Kiln nothing changes**: the moves stay plain moves, as in 0.2.20, and Loot Leveler sees only what the
+  game's loot-all brings. `kiln.log` says at each world's start which way it goes there (`slot moves: like a pickup` or
+  `slot moves: plain`, with the reason).
+- Salvage rules take such gear once, also now that it comes with the pickup notice as well, and also when Loot Leveler
+  swaps it for its new copy right as it lands.
+- Gather focus (F11) learns the item you took by hand only from what you took: the same item arriving from a chest
+  Auto Loot empties at that moment no longer counts as your pick.
+- Requires Kiln 0.2.0-dev.31.35 or later (unchanged). For Loot Leveler to see the gear, the server needs Kiln
+  0.2.0-dev.32.11 or newer (your own game when you host). The updated game needs 0.2.0-dev.32.8 or later in the game and
+  0.2.0-dev.32.4 or later on a dedicated server (unchanged).
+
 ## 0.2.20
 - **New switch: Loot corpses only** (F8 > Looting, right under Auto loot). One switch for players who only want enemy
   loot: Auto Loot empties the corpses of defeated enemies and takes what they drop, and leaves everything else. Nothing

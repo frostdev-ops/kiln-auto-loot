@@ -71,6 +71,13 @@ rules and what a dedicated server can show without a player. Everything below ne
       the ground: it is taken with "Bosses and elites" on and stays with it off; fog nest drones' Archaic Essence orbs
       are taken. A log you
       chop by hand away from any fight stays. Off again: everything is taken as before, every switch as it was.
+- [ ] 0.2.21, moves like a pickup (Kiln 0.2.0-dev.32.11 or newer, with Loot Leveler): kiln.log at the world's start
+      says `slot moves: like a pickup (items.move.pickup)`. Put an item on the skip list that a world chest or corpse
+      holds next to some gear, so it stays and the rest moves stack by stack: the skipped item stays; the gear and
+      every other stack that moves show the game's "+N" popup; Loot Leveler raises the gear to your level as it does
+      after the game's own loot-all. With a Salvage rule that takes that gear: one `salvage: rule ...` line per piece,
+      for the leveled copy. Gather focus still works: take one item by hand, F11, only that item is collected. On Kiln
+      0.2.0-dev.32.10: `slot moves: plain (...)`, no popup for those stacks, everything else as in 0.2.20.
 
 ## 4. Plants and crops
 - [ ] Berry bushes, herbs, fibre and reeds are harvested, each once per visit.
