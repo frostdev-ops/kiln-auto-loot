@@ -265,12 +265,6 @@ internal sealed class LootServer(Data data)
         _salvage = new SalvageServer(Data, _clock, p => loop.SettingsOf(p), () => _config?.Value.Limits, SendSalvage, KeyLine);
         Salvage(s => s.StartWorld());
         loop.Moved = move => Salvage(s => s.MovedIn(move));
-        loop.GearBefore = (p, source, worldLoot) =>
-        {
-            IReadOnlySet<ItemKey>? before = null;
-            Salvage(s => before = s.GearBefore(p, source, worldLoot));
-            return before;
-        };
         foreach (var p in _loop.Players.Keys) SendInfo(p);
         try { StatusLines.Add(Status, StatusId); }
         catch (Exception e) { Log?.Warn($"Kiln Auto Loot: no status line ({e.Message})"); }
@@ -462,7 +456,7 @@ internal sealed class LootServer(Data data)
     {
         if (!_running || !_looting || _loop is null) return;
         _loop.ItemReceived(e.Receiver, e.ItemId, e.Source);
-        if (_enabled) Salvage(s => s.Arrived(e));
+        if (_enabled) Salvage(s => s.Arrived(e.Receiver));
     }
 
     // SmashStep's players in this step, in turn order (kept to spare a list a step)

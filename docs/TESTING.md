@@ -75,8 +75,9 @@ rules and what a dedicated server can show without a player. Everything below ne
       says `slot moves: like a pickup (items.move.pickup)`. Put an item on the skip list that a world chest or corpse
       holds next to some gear, so it stays and the rest moves stack by stack: the skipped item stays; the gear and
       every other stack that moves show the game's "+N" popup; Loot Leveler raises the gear to your level as it does
-      after the game's own loot-all. With a Salvage rule that takes that gear: one `salvage: rule ...` line per piece,
-      for the leveled copy. Gather focus still works: take one item by hand, F11, only that item is collected. On Kiln
+      after the game's own loot-all. With a Salvage rule that takes that gear: a piece Loot Leveler replaced is left
+      (`salvage: ... left before it settled`), never marked; with Loot Leveler off, one `salvage: rule ...` line per
+      piece. Gather focus still works: take one item by hand, F11, only that item is collected. On Kiln
       0.2.0-dev.32.10: `slot moves: plain (...)`, no popup for those stacks, everything else as in 0.2.20.
 
 ## 4. Plants and crops
@@ -188,6 +189,11 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       weapon: it is marked (red) in the tab; kiln.log `salvage: rule marks ...`. Gear moved in from your own chest,
       a crafted weapon and what you already carried stay unmarked. Action "Salvage it at once": the next such drop is
       salvaged straight away (`rule salvages`).
+- [ ] 0.2.21, exact identity: with a rule on, empty a corpse with E, let Auto Loot empty one, and take a weapon out of
+      a world chest's screen: each new piece gets one `rule marks` line (`(looted)`, `(auto loot)`, `(opened)`). Not
+      marked: a sword of your own you drop into the slot a looted one just left, one you take out of your own chest
+      right after looting, loose gear picked up from the ground, Loot Leveler's copy of looted gear (also when its
+      rarity changed), and gear that settles after the World tab switched "Salvage allowed" off.
 - [ ] Key: give "Salvage marked gear" a key in Kiln's Keys page (no default): it opens the confirm.
 - [ ] Save and quit right after a salvage, load again: no item back, no runes twice; kiln.log shows no "open salvage"
       or says how they were settled.

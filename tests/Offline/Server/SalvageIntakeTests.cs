@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// 0.2.21: a move like a pickup brings chest gear two ways, in its ledger (SalvageServer.MovedIn) and with the game's
-// pickup notice (SalvageServer.Arrived), and Loot Leveler may swap the piece for a copy in the slot it landed in before,
-// between or after the two reads. The salvage rules take the piece, or its copy, once.
+// 0.2.21: salvage destroys items, so the automatic rules take only gear the server can name exactly as world loot: a
+// piece in the result of Auto Loot's own slot move, or a piece of world loot the player opened or looted, followed by
+// entity and stamp into their inventories. Nothing is guessed from the slot a pickup landed in, and a piece another mod
+// replaced as it landed (Loot Leveler's copy) is left to the player. The rules see each piece once, after it settled,
+// and only while salvage still runs.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -15,15 +17,17 @@ public sealed class SalvageIntakeTests
     private static readonly EntityId Player = new(1), Chest = new(77);
     private const uint Sword = 9, NextSword = 19, Ring = 10;   // NextSword: Loot Leveler's next tier of the same kind
     private const ulong Landed = 0x3_0000_0500;               // the backpack slot the sword lands in
-    private const ulong Other = 0x3_0000_0600, Third = 0x3_0000_0700;   // other backpack slots
+    private const ulong Other = 0x3_0000_0600;                // another backpack slot
     private const uint Looted = 500, Copy = 501;               // the looted sword's item entity, and its copy's
-    private const uint Own = 900;                              // a sword the player had before the move
+    private const uint Own = 900;                              // a sword of the player's own
+    private static ItemKey K(uint entity, ulong stamp = 1) => new(new EntityId(entity), stamp);
 
     private sealed class FakeReads : ISalvageReads
     {
-        public readonly Dictionary<ulong, SalvageItem> Slots = new();   // the player's gear by slot
+        public readonly Dictionary<ulong, SalvageItem> Slots = new();             // the player's gear by slot
+        public readonly Dictionary<EntityId, List<ItemKey>> Containers = new();   // world loot's gear
 
-        public void Put(ulong slot, uint item, uint entity, int rarity = 2, ulong stamp = 1) =>
+        public void Put(ulong slot, uint item, uint entity, ulong stamp = 1, int rarity = 2) =>
             Slots[slot] = new SalvageItem(Player, slot, new EntityId(entity), item, 5, rarity, SalvageBlock.None, 10, "#" + item, stamp);
 
         public void Take(uint entity)
@@ -35,47 +39,53 @@ public sealed class SalvageIntakeTests
         public SalvageItem? Read(EntityId player, EntityId itemEntity) =>
             Slots.Values.Where(s => s.ItemEntity == itemEntity).Select(s => (SalvageItem?)s).FirstOrDefault();
 
-        public SalvageItem? AtSlot(EntityId player, ulong slot) => Slots.TryGetValue(slot, out var s) ? s : null;
-        public IReadOnlyList<EntityId> CarriedEntities(EntityId player) => Slots.Values.Select(s => s.ItemEntity).ToList();
-        public SalvageKind KindOf(uint item) => item == Ring ? SalvageKind.Rings : SalvageKind.Weapons;
-        public bool IsGear(uint item) => true;
+        public IReadOnlyCollection<ItemKey> CarriedKeys(EntityId player) => Slots.Values.Select(s => s.Key).ToHashSet();
+
+        public IReadOnlyList<ItemKey> GearKeysIn(EntityId container) => Containers.GetValueOrDefault(container) ?? [];
     }
 
-    /// <summary>SalvageServer's glue around the intake: the pickup notice (Arrived), the move's ledger (MovedIn, with what
-    /// the player carried when the loop sent it), and the settle every 250 ms with ApplyRules' once per item.</summary>
+    /// <summary>SalvageServer's glue around the intake: Auto Loot's move results (MovedIn), world loot opened or looted
+    /// (Follow), the pickup notice (Arrived: look now), and every 250 ms the hand watch (each 500 ms) and the rules on
+    /// settled gear, which mark it here (a rule that takes all gear, action Mark, or Salvage).</summary>
     private sealed class Rig
     {
         public readonly FakeClock Clock = new() { NowMs = 1_000_000 };
         public readonly FakeReads Reads = new();
         public readonly List<string> Log = [];
-        public readonly List<(uint Item, string How)> Ruled = [];
-        public readonly List<ItemKey> RuledKeys = [];
+        public readonly List<ItemKey> Marked = [], Salvaged = [];
         public readonly SalvageSettle Settle;
         public readonly SalvageIntake Intake;
-        public HashSet<ItemKey> Before = [];   // what the player carried when the loop sent the move
+        public readonly SalvageAutoRules Rules;
+        public SalvageReady Ready = SalvageReady.Ready;
+        public readonly PersonalSettings Settings = new() { SalvageRules = "all:legendary", SalvageRuleAction = SalvageAction.Mark };
+        private long _nextLookMs;
 
         public Rig()
         {
             Settle = new SalvageSettle(Clock);
-            Intake = new SalvageIntake(Reads, Settle, Log.Add);
+            Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Log.Add);
+            Rules = new SalvageAutoRules(Intake, () => Ready, _ => Settings, i => i == Ring ? SalvageKind.Rings : SalvageKind.Weapons,
+                (_, item) => Marked.Add(item.Key), (_, item) => Salvaged.Add(item.Key), Log.Add);
         }
 
-        /// <summary>Gear the player has before the move: their own.</summary>
-        public void Had(ulong slot, uint item, uint entity, int rarity = 2)
-        {
-            Reads.Put(slot, item, entity, rarity);
-            Before.Add(Reads.Slots[slot].Key);
-        }
-
-        public void Notice(uint item = Sword, ulong slot = Landed)
-        {
-            if (Intake.Landed(Player, item, slot) is { } x) Intake.Fresh(Player, x, "pickup");
-        }
-
-        public void MoveAnswer(uint entity = Looted, uint item = Sword, ulong slot = Landed, int rarity = 2, ulong stamp = 1)
+        /// <summary>The result of Auto Loot's slot move names this piece.</summary>
+        public void MoveResult(uint entity = Looted, ulong stamp = 1, uint item = Sword, ulong slot = Landed)
         {
             var gear = new MovedGear(new EntityId(entity), item, slot, stamp);
-            Intake.Moved(new GearMove(Player, Chest, true, rarity, Before, [gear]), gear, "auto loot");
+            Intake.Moved(new GearMove(Player, Chest, true, [gear]), gear, "auto loot");
+        }
+
+        /// <summary>A loot interaction with world loot, before the game moves anything.</summary>
+        public void Loot(EntityId host, params ItemKey[] gear)
+        {
+            Reads.Containers[host] = [.. gear];
+            Intake.Source(Player, host, "looted");
+        }
+
+        /// <summary>The game's pickup notice: it names no item entity; the followed loot is looked for at once.</summary>
+        public void Notice()
+        {
+            if (Intake.Watching(Player)) Intake.Look(Player);
         }
 
         public void Step(long ms = 16) => Clock.NowMs += ms;
@@ -85,217 +95,206 @@ public sealed class SalvageIntakeTests
             for (long t = 0; t < ms; t += 250)
             {
                 Clock.NowMs += 250;
-                foreach (var (_, item, how) in Intake.Settled())
-                    if (Intake.Rule(item.Key))
-                    {
-                        Ruled.Add((item.ItemEntity.Value, how));
-                        RuledKeys.Add(item.Key);
-                    }
+                if (Clock.NowMs >= _nextLookMs)
+                {
+                    _nextLookMs = Clock.NowMs + 500;
+                    if (Intake.Watching(Player)) Intake.Look(Player);
+                }
+                Rules.Settle();
             }
         }
 
-        public void SettleAll() => SettleFor(SalvageSettle.WindowMs + 1000);
+        public void SettleAll() => SettleFor(SalvageSettle.SettleMs + 6000);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void Gear_that_comes_both_ways_goes_to_the_rules_once(bool noticeFirst)
+    // ---------------------------------------------------------------- what the rules take
+
+    [Fact]
+    public void A_piece_the_move_result_names_goes_to_the_rules_once_after_it_settled()
     {
         var rig = new Rig();
         rig.Reads.Put(Landed, Sword, Looted);
-        if (noticeFirst) rig.Notice();
-        rig.Step();
-        rig.MoveAnswer();
-        rig.Step();
-        if (!noticeFirst) rig.Notice();
+        rig.MoveResult();
+        rig.SettleFor(SalvageSettle.SettleMs - 250);
+        Assert.Empty(rig.Marked);                                  // another mod may still change it
         rig.SettleAll();
-        Assert.Equal([(Looted, noticeFirst ? "pickup" : "auto loot")], rig.Ruled);
+        rig.MoveResult();                                          // the same piece again: once
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("rule marks #9") && l.Contains("(auto loot)"));
     }
 
     [Fact]
-    public void A_plain_move_on_an_older_Kiln_still_brings_its_gear_alone()
+    public void Gear_of_world_loot_followed_into_the_bag_goes_to_the_rules_once()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Other, Sword, Own);                          // carried before: never this loot
+        rig.Loot(Chest, K(Looted), K(600), K(Own));                // Auto Loot's loot-all (or the player's E)
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Reads.Put(0x3_0000_0700, Ring, 600);
+        rig.Notice();                                              // the loot-all's pickup notices
+        rig.MoveResult();                                          // and the same piece named by a move: once
+        rig.SettleAll();
+        Assert.Equal([K(Looted), K(600)], rig.Marked.OrderBy(k => k.Entity.Value));
+    }
+
+    [Fact]
+    public void A_late_report_for_gear_the_rules_already_took_adds_nothing()
     {
         var rig = new Rig();
         rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveAnswer();
+        rig.MoveResult();
         rig.SettleAll();
-        Assert.Equal([(Looted, "auto loot")], rig.Ruled);
-    }
-
-    [Fact]
-    public void A_copy_swapped_in_before_either_read_counts_once()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, NextSword, Copy);   // Loot Leveler swapped the sword in the same step
+        rig.Loot(Chest, K(Looted));
         rig.Notice();
-        rig.Step();
-        rig.MoveAnswer();                          // the ledger's sword is gone: its landing slot is read again
+        rig.MoveResult();
         rig.SettleAll();
-        Assert.Equal([(Copy, "pickup")], rig.Ruled);
-        Assert.Single(rig.Log, l => l.Contains("another mod replaced it"));
+        Assert.Equal([K(Looted)], rig.Marked);
     }
 
     [Fact]
-    public void A_copy_swapped_in_after_the_pickup_notice_is_found_by_the_settle_once()
+    public void A_looted_piece_another_mod_replaced_as_it_landed_is_left_to_the_player()
     {
+        // Loot Leveler swaps the sword for its next tier before the move's result is read, or before it settles: the
+        // copy cannot be told apart from the player's own gear for sure, so the rules take neither
         var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.Notice();
-        rig.Step();
-        rig.Reads.Put(Landed, NextSword, Copy);   // Loot Leveler swaps it now
-        rig.Step();
-        rig.MoveAnswer();                          // gone, but the notice brought it: the settle finds the copy
-        rig.SettleAll();
-        Assert.Equal([(Copy, "pickup, replaced")], rig.Ruled);
-    }
-
-    [Fact]
-    public void A_copy_swapped_in_after_the_move_answer_counts_once_and_says_so_once()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveAnswer();
-        rig.Step();
-        rig.Reads.Put(Landed, NextSword, Copy);   // Loot Leveler swaps it now
-        rig.Step();
-        rig.Notice();                              // the notice reads the copy in the landing slot
-        rig.SettleAll();
-        // the looted sword and its copy are one arrival: no second "replaced" line for the piece the rules already took
-        Assert.Equal([(Copy, "auto loot, replaced")], rig.Ruled);
-        Assert.DoesNotContain(rig.Log, l => l.Contains("new world gear was replaced"));
-    }
-
-    [Fact]
-    public void Once_the_copy_is_processed_nothing_is_left_waiting_for_the_looted_sword()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveAnswer();                          // the ledger first
-        rig.Step();
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, NextSword, Copy);   // Loot Leveler swaps it
-        rig.Step();
-        rig.Notice();                              // the notice reads the copy: the looted sword's, not a second arrival
-        rig.SettleFor(SalvageSettle.SettleMs + 250);
-        Assert.Equal([(Copy, "auto loot, replaced")], rig.Ruled);
-        rig.Reads.Take(Copy);                      // the rules salvaged the copy
-        Assert.False(rig.Settle.Pending(Player));  // the looted sword is retired with it
+        rig.Reads.Put(Landed, NextSword, Copy);
+        rig.MoveResult();
+        rig.Reads.Put(Other, Sword, 600);
+        rig.MoveResult(600, slot: Other);
         rig.Step(500);
-        rig.Reads.Put(Other, Sword, 777);          // a plain sword of the same kind and rarity, with no notice
+        rig.Reads.Put(Other, NextSword, 601);                      // swapped while it settles
         rig.SettleAll();
-        Assert.Equal([(Copy, "auto loot, replaced")], rig.Ruled);   // not "auto loot, replaced" a second time
+        Assert.Empty(rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("left before it settled"));
     }
 
-    [Fact]
-    public void The_player_s_own_gear_in_the_landing_slot_is_never_taken_for_a_copy()
-    {
-        var rig = new Rig();
-        rig.Had(Other, Sword, Own);                // the player's own sword, the same kind and rarity
-        rig.Reads.Put(Landed, Sword, Looted);      // the move lands
-        rig.Reads.Take(Looted);                    // the looted sword leaves the bag (not thrown away: no toss)
-        rig.Reads.Take(Own);
-        rig.Reads.Put(Landed, Sword, Own);         // and the player's own sword sits in its slot now
-        rig.MoveAnswer();
-        rig.SettleAll();
-        Assert.Empty(rig.Ruled);
-        Assert.DoesNotContain(rig.Log, l => l.Contains("another mod replaced it"));
-    }
+    // ---------------------------------------------------------------- the 0.2.21 review: nothing owned, nothing guessed
 
     [Fact]
-    public void Without_what_the_player_had_before_the_move_no_copy_is_guessed()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, NextSword, Copy);   // gone already; what is there could be anyone's
-        rig.Intake.Moved(new GearMove(Player, Chest, true, 2, null, [new MovedGear(new EntityId(Looted), Sword, Landed, 1)]),
-            new MovedGear(new EntityId(Looted), Sword, Landed, 1), "auto loot");
-        rig.SettleAll();
-        Assert.Empty(rig.Ruled);
-    }
-
-    [Fact]
-    public void A_looted_sword_thrown_away_has_no_copy()
+    public void An_independent_sword_landing_in_a_left_piece_s_slot_waits_its_own_time()
     {
         var rig = new Rig();
         rig.Reads.Put(Landed, Sword, Looted);
-        rig.Settle.Tossed(new EntityId(Looted));   // the player threw it away at once
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, Sword, 777);         // gear of the same kind lands in its slot later
-        rig.MoveAnswer();
+        rig.MoveResult();                                          // sword A at 0 ms
+        rig.Step(100);
+        rig.Reads.Put(Landed, NextSword, Copy);                    // Loot Leveler replaces A
+        rig.SettleFor(1250);
+        rig.Reads.Put(Landed, Sword, 777);                         // sword B, of A's kind and rarity, at about 1400 ms
+        rig.MoveResult(777);
+        rig.SettleFor(SalvageSettle.SettleMs - 250);
+        Assert.Empty(rig.Marked);                                  // not A's deadline: B settles on its own
+        rig.SettleFor(500);
+        Assert.Equal([K(777)], rig.Marked);
+        rig.Reads.Put(Landed, NextSword, 778);                     // B's own later copy
         rig.SettleAll();
-        Assert.Empty(rig.Ruled);
+        Assert.Equal([K(777)], rig.Marked);
     }
 
     [Fact]
-    public void A_looted_sword_the_rules_had_already_has_no_copy()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.Notice();
-        rig.SettleAll();                           // the rules took it (and salvaged it)
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, Sword, 777);         // a sword that came with no notice now sits in that slot
-        rig.MoveAnswer();                          // the ledger, late
-        rig.SettleAll();
-        Assert.Equal([(Looted, "pickup")], rig.Ruled);
-    }
-
-    [Fact]
-    public void A_copy_of_another_rarity_is_not_this_gear()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, NextSword, Copy, rarity: 3);   // gone, and an epic sword is there: not the rare one looted
-        rig.MoveAnswer(rarity: 2);
-        rig.SettleAll();
-        Assert.Empty(rig.Ruled);
-    }
-
-    [Fact]
-    public void A_copy_found_by_the_ledger_alone_counts_once()
-    {
-        var rig = new Rig();
-        rig.Had(Other, Sword, Own);
-        rig.Reads.Put(Landed, NextSword, Copy);   // swapped before the answer; no notice reached the rules
-        rig.MoveAnswer();
-        rig.SettleAll();
-        Assert.Equal([(Copy, "auto loot, replaced")], rig.Ruled);
-        Assert.Single(rig.Log, l => l.Contains("another mod replaced it"));
-    }
-
-    [Fact]
-    public void A_new_item_that_gets_a_ruled_item_s_entity_id_meets_the_rules()
+    public void A_thrown_away_item_s_id_on_new_loot_leaves_nothing_behind()
     {
         var rig = new Rig();
         rig.Reads.Put(Landed, Sword, Looted, stamp: 1);
-        rig.MoveAnswer(stamp: 1);
+        rig.Reads.Take(Looted);                                    // the player trashed sword 500 (stamp 1)
+        rig.Step(100);
+        rig.Reads.Put(Landed, NextSword, Copy);                    // a new sword got id 500 (stamp 2) and was replaced
+        rig.MoveResult(Looted, stamp: 2);                          // before its move's result was read
+        rig.SettleFor(7000);
+        Assert.Empty(rig.Marked);                                  // no copy is guessed, then or later
+        rig.Reads.Put(Other, Sword, Looted, stamp: 3);             // id 500 once more, on loot that stays
+        rig.MoveResult(Looted, stamp: 3, slot: Other);
         rig.SettleAll();
-        rig.Reads.Take(Looted);                    // salvaged: the game frees the id
-        rig.Reads.Put(Other, Sword, Looted, stamp: 2);   // and hands it to the next sword the player loots
-        rig.Notice(Sword, Other);
-        rig.SettleAll();
-        Assert.Equal([new ItemKey(new EntityId(Looted), 1), new ItemKey(new EntityId(Looted), 2)], rig.RuledKeys);
-        rig.Notice(Sword, Other);                  // the same item again: once
-        rig.SettleAll();
-        Assert.Equal(2, rig.RuledKeys.Count);
+        Assert.Equal([K(Looted, 3)], rig.Marked);
     }
 
     [Fact]
-    public void Gear_the_rules_had_is_never_the_replacement_of_another()
+    public void A_pickup_notice_never_takes_what_sits_in_the_slot_now()
     {
         var rig = new Rig();
+        rig.Loot(Chest, K(Looted));
         rig.Reads.Put(Landed, Sword, Looted);
-        rig.Notice();                              // the looted sword
-        rig.Step();
-        rig.Reads.Put(Other, Sword, 600);
-        rig.Notice(Sword, Other);                  // a second sword, of the same kind and rarity
-        rig.Step(100);
-        rig.Reads.Take(Looted);                    // Loot Leveler takes the first; its copy comes a moment later
-        rig.SettleFor(SalvageSettle.SettleMs + 500);   // the second settles and the rules take it
-        Assert.Equal([(600u, "pickup")], rig.Ruled);
-        rig.Reads.Put(Landed, NextSword, Copy);
+        rig.Reads.Take(Looted);                                    // the looted sword leaves the slot
+        rig.Reads.Put(Landed, Sword, Own);                         // and the player puts their own sword there
+        rig.Notice();                                              // the notice names item 9 in that slot, no entity
         rig.SettleAll();
-        Assert.Equal([(600u, "pickup"), (Copy, "pickup, replaced")], rig.Ruled);
+        Assert.Empty(rig.Marked);
     }
+
+    [Fact]
+    public void Gear_from_private_storage_in_the_landing_slot_is_never_the_moved_piece()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);                      // the move lands
+        rig.Reads.Take(Looted);                                    // the sword goes into the player's own chest
+        rig.Reads.Put(Landed, Sword, Own);                         // and their own sword comes out of it, into that slot
+        rig.MoveResult();                                          // then the move's result is read
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+        Assert.DoesNotContain(rig.Log, l => l.Contains("replaced"));
+    }
+
+    [Fact]
+    public void An_item_that_gets_a_waiting_piece_s_id_is_not_that_piece()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted, stamp: 1);
+        rig.MoveResult(stamp: 1);
+        rig.Step(100);
+        rig.Reads.Take(Looted);
+        rig.Reads.Put(Other, Ring, Looted, stamp: 2);              // a crafted ring got id 500 while the sword settled
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+    }
+
+    [Fact]
+    public void A_new_item_that_gets_a_ruled_item_s_id_meets_the_rules()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted, stamp: 1);
+        rig.MoveResult(stamp: 1);
+        rig.SettleAll();
+        rig.Reads.Take(Looted);                                    // salvaged: the game frees the id
+        rig.Reads.Put(Other, Sword, Looted, stamp: 2);             // and hands it to the next sword Auto Loot moves
+        rig.MoveResult(stamp: 2, slot: Other);
+        rig.SettleAll();
+        Assert.Equal([K(Looted, 1), K(Looted, 2)], rig.Marked);
+    }
+
+    [Theory]
+    [InlineData(SalvageAction.Mark)]
+    [InlineData(SalvageAction.Salvage)]
+    public void Salvage_stopping_while_gear_settles_marks_nothing_and_queues_no_salvage(SalvageAction action)
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = action;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();                                          // arrived while salvage runs
+        rig.Step(500);
+        rig.Ready = SalvageReady.Off;                              // the server switched it off (or: a calibration mismatch)
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+        Assert.Empty(rig.Salvaged);
+        Assert.Contains(rig.Log, l => l.Contains("salvage is Off now"));
+        rig.Ready = SalvageReady.Ready;
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);                                  // it does not come back later either
+        Assert.Empty(rig.Salvaged);
+    }
+
+    [Fact]
+    public void While_salvage_runs_the_rule_s_action_is_taken()
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Salvaged);
+        Assert.Empty(rig.Marked);
+    }
+
+    // ---------------------------------------------------------------- the rules' steps
 
     [Theory]
     [InlineData(SalvageReady.Off)]
@@ -319,29 +318,5 @@ public sealed class SalvageIntakeTests
         Assert.Equal(RuleStep.Blocked, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Kept), rules, SalvageKind.Weapons, SalvageAction.Salvage));
         Assert.Equal(RuleStep.NoRule, SalvageRuling.Decide(SalvageReady.Ready, Item(3, SalvageBlock.None), rules, SalvageKind.Weapons, SalvageAction.Salvage));
         Assert.Equal(RuleStep.MarkOnBar, SalvageRuling.Decide(SalvageReady.Ready, Item(2, SalvageBlock.Elsewhere), rules, SalvageKind.Weapons, SalvageAction.Salvage));
-    }
-
-    [Fact]
-    public void A_late_notice_for_gear_the_rules_already_took_adds_nothing()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveAnswer();
-        rig.SettleAll();
-        rig.Notice();
-        rig.MoveAnswer();
-        rig.SettleAll();
-        Assert.Equal([(Looted, "auto loot")], rig.Ruled);
-    }
-
-    [Fact]
-    public void Other_gear_in_the_landing_slot_is_not_this_pickup()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Ring, 502);   // the sword went, a ring is there now
-        rig.MoveAnswer();
-        rig.Notice();
-        rig.SettleAll();
-        Assert.Empty(rig.Ruled);
     }
 }

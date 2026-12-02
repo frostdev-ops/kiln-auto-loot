@@ -276,9 +276,8 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         }, TaskScheduler.Default);
     }
 
-    /// <summary>The gear a move brought, from its ledger: gear keeps its item entity through a committed move (never
-    /// salvage a planned or rolled-back one), each with the slot it landed in, read again there when another mod swapped
-    /// it right after (Loot Leveler, which a move like a pickup now tells).</summary>
+    /// <summary>The gear a move brought, from its ledger: gear keeps its item entity and stamp through a committed move
+    /// (never salvage a planned or rolled-back one); each with the slot it landed in.</summary>
     internal static IReadOnlyList<MovedGear> GearOf(MoveResult result)
     {
         if (!result.Succeeded || result.DryRun) return [];

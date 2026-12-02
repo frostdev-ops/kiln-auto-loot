@@ -20,12 +20,6 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
     public SalvageBalancing? Balancing => _game.Balancing;
     public uint RuneItem => _game.RuneItem;
     public string? SlotTypeOf(uint item) => _game.SlotTypeOf(item, data.Items);
-    public SalvageKind KindOf(uint item) => SalvageFormula.KindOf(SlotTypeOf(item));
-    public bool IsGear(uint item) => data.Items.TryGet(item, out var row) && GearRules.IsGear(row);
-
-    /// <summary>Kiln's SlotId value of a slot: the 8-slot inventory entity, the index in the high 32 bits (the game's
-    /// pickup notice names the two apart; a move's ledger gives the value).</summary>
-    public static ulong SlotOf(EntityId inventory, int index) => (ulong)inventory.Value | ((ulong)(uint)index << 32);
 
     /// <summary>The ledger's owner of a player (SalvageOwner): Steam id, account id, or the host.</summary>
     public ulong SteamIdOf(EntityId player)
@@ -151,15 +145,6 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         return null;
     }
 
-    public SalvageItem? AtSlot(EntityId player, ulong slot)
-    {
-        if (Inv(player) is not { } inv) return null;
-        var bar = ActionBar(player);
-        foreach (var s in BackpackGear(inv))
-            if (s.Slot.Value == slot) return Facts(player, s, bar);
-        return null;
-    }
-
     /// <summary>The player's backpack gear as rows for the window, marked first.</summary>
     public SalvageRow[] Rows(EntityId player)
     {
@@ -179,25 +164,16 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         return rows.OrderByDescending(r => (r.Flags & SalvageRowFlags.Marked) != 0).ToArray();
     }
 
-    /// <summary>The gear item entities of the player's backpack proper.</summary>
-    public IReadOnlyList<EntityId> BackpackEntities(EntityId player)
-    {
-        if (Inv(player) is not { } inv) return [];
-        var bar = ActionBar(player);
-        return BackpackGear(inv).Where(s => InBackpack(s, bar)).Select(s => s.ItemEntity).ToList();
-    }
+    /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item
+    /// (entity and stamp: InventorySlot.Ref).</summary>
+    public IReadOnlyCollection<ItemKey> CarriedKeys(EntityId player) =>
+        Inv(player) is { } inv ? BackpackGear(inv).Select(KeyOf).ToHashSet() : [];
 
-    /// <summary>Every gear item entity the player carries: the backpack and the action bar (new weapons land there).</summary>
-    public IReadOnlyList<EntityId> CarriedEntities(EntityId player) =>
-        Inv(player) is { } inv ? BackpackGear(inv).Select(s => s.ItemEntity).ToList() : [];
+    /// <summary>The gear in a container, each as one particular item: the same entity and stamp it keeps when it moves.</summary>
+    public IReadOnlyList<ItemKey> GearKeysIn(EntityId container) =>
+        Inv(container) is { } inv ? BackpackGear(inv).Select(KeyOf).ToList() : [];
 
-    /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item.</summary>
-    public HashSet<ItemKey> CarriedKeys(EntityId player) =>
-        Inv(player) is { } inv ? BackpackGear(inv).Select(s => new ItemKey(s.ItemEntity, s.Ref.Entity.Serial)).ToHashSet() : [];
-
-    /// <summary>The gear item entities in a container.</summary>
-    public IReadOnlyList<EntityId> GearIn(EntityId container) =>
-        Inv(container) is { } inv ? BackpackGear(inv).Select(s => s.ItemEntity).ToList() : [];
+    private static ItemKey KeyOf(InventorySlot s) => new(s.ItemEntity, s.Ref.Entity.Serial);
 
     public int RuneCount(EntityId player) => RuneItem != 0 && Inv(player) is { } inv ? inv.Count(new ItemId(RuneItem)) : 0;
 

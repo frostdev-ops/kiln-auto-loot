@@ -33,9 +33,7 @@ public sealed class SalvageMovesTests
     {
         var rig = new LoopRig(s => { s.OpenDelay = 0; s.CarryLimits = "=Flint:3"; });   // a readable pile under a bag rule: slot moves
         var calls = 0;
-        var asked = 0;
         rig.Loop.Moved = _ => calls++;
-        rig.Loop.GearBefore = (_, _, _) => { asked++; return null; };
         var bones = rig.Game.Add(LoopRig.Bones, 3, [LootLoop.InventoryComponent]);
         bones.Slots = [new ContainerSlot(11, 7, 5)];
         rig.ScanAfter(100);
@@ -43,7 +41,6 @@ public sealed class SalvageMovesTests
         move.Moved!([]);
         move.Done(MoveOutcome.Done);
         Assert.Equal(0, calls);
-        Assert.Equal(0, asked);   // no gear in the take: what the player carries is not read
     }
 
     // ---------------------------------------------------------------- 0.2.21 review
@@ -54,22 +51,14 @@ public sealed class SalvageMovesTests
         new(s => { s.OpenDelay = 0; s.CarryLimits = "=Flint:3"; }, items: BagRulesTests.GearItems());   // slot moves
 
     [Fact]
-    public void The_move_carries_what_the_source_was_when_it_was_sent_and_what_the_player_had()
+    public void The_move_carries_what_the_source_was_when_it_was_sent()
     {
         var rig = GearRig();
-        var asked = new List<(EntityId Player, EntityId Source, bool WorldLoot)>();
-        var before = new HashSet<ItemKey> { new(new EntityId(900), 3) };
-        rig.Loop.GearBefore = (p, source, world) =>
-        {
-            asked.Add((p, source, world));
-            return before;
-        };
         var taken = new List<GearMove>();
         rig.Loop.Moved = taken.Add;
         var chest = rig.Game.Add(LoopRig.Chest, 3, [LootLoop.InventoryComponent]);
         chest.Slots = [new ContainerSlot(11, Flint, 5), new ContainerSlot(12, Sword, 1, 2)];
         rig.ScanAfter(100);
-        Assert.Equal([(rig.Player, chest.Id, true)], asked);   // once, before the moves
         Assert.Equal(2, rig.Game.Moves.Count);
         var sword = rig.Game.Moves[1];
         rig.Game.Remove(chest);   // the chest is gone by the answer: on an older Kiln no notice says what it was
@@ -77,8 +66,7 @@ public sealed class SalvageMovesTests
         sword.Moved!([gear]);
         sword.Done(MoveOutcome.Done);
         var m = Assert.Single(taken);
-        Assert.Equal((rig.Player, chest.Id, true, 2), (m.Player, m.Source, m.WorldLoot, m.Rarity));
-        Assert.Same(before, m.Before);
+        Assert.Equal((rig.Player, chest.Id, true), (m.Player, m.Source, m.WorldLoot));
         Assert.Equal([gear], m.Gear);
     }
 

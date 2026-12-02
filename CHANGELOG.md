@@ -13,13 +13,19 @@
 - **With an older Kiln nothing changes**: the moves stay plain moves, as in 0.2.20, and Loot Leveler sees only what the
   game's loot-all brings. `kiln.log` says at each world's start which way it goes there (`slot moves: like a pickup` or
   `slot moves: plain`, with the reason).
-- Salvage rules take such gear once, also now that it comes with the pickup notice as well, and also when Loot Leveler
-  swaps it for its new copy right as it lands. Gear you already carried is never taken for such a copy, and a looted
-  piece you threw away has none.
+- **Salvage rules only touch gear they can name exactly as world loot.** Salvage destroys items, so a rule now marks or
+  salvages a piece only when the server knows that very item (its item entity and Kiln's stamp on it) came out of a
+  world chest or corpse: one Auto Loot moved, or one in a chest or corpse that you or Auto Loot opened or looted,
+  followed into your bag. Nothing is guessed any more from the slot a pickup landed in or from gear that appeared
+  around then, so your own gear can never be taken for new loot (for example a sword of yours put into the slot where
+  looted gear had been, or one taken out of your own chest at that moment).
+- **Changed: gear another mod replaces as it lands is left to you.** Since 0.2.10 the rules took Loot Leveler's new
+  copy of looted gear in its place; a copy cannot be told apart from your own gear for sure, so the rules now leave
+  it, also when its rarity changed (`kiln.log`: `left before it settled`). Mark or salvage such gear in the Salvage
+  tab. Gear picked up loose from the ground, not out of a chest or corpse, is left to you the same way.
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
-  longer marked or salvaged a moment later; a new item the game gives the id of one the rules already handled now
-  meets the rules too; and with an older Kiln, gear Auto Loot moved out of a corpse that vanished right after still
-  meets the rules.
+  longer marked or salvaged a moment later; an item the game gives the id of another one is never taken for it; and
+  with an older Kiln, gear Auto Loot moved out of a corpse that vanished right after still meets the rules.
 - Gather focus (F11) learns the item you took by hand only from what you took: the same item arriving from a chest
   Auto Loot empties at that moment no longer counts as your pick, and two quick hand takes of the same item no longer
   lose the first.

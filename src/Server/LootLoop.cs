@@ -24,11 +24,6 @@ internal sealed class LootLoop
     /// stopped or the player left and came back). Tick thread.</summary>
     public Action<GearMove>? Moved { get; set; }
 
-    /// <summary>Asked once before the loop's gear slot moves out of a source (the player, the source, world loot): the
-    /// gear the player carries then, sent along with each move's <see cref="Moved"/>; null when the salvage rules do not
-    /// need it. Tick thread.</summary>
-    public Func<EntityId, EntityId, bool, IReadOnlySet<ItemKey>?>? GearBefore { get; set; }
-
     public const long ScanEveryMs = 100;           // each player every 100 ms
     public const int MaxInjectsPerScan = 64;       // for the whole mod
     public const long BlinkMs = 2000;              // the 2 s re-evaluation (counted only)
@@ -1204,12 +1199,8 @@ internal sealed class LootLoop
         // see it, with the game's "+N" popup and item knowledge. Otherwise a plain move, as before. What moves and how
         // much was decided above either way.
         var asPickup = _game.PickupMovesAvailable;
-        // for the salvage rules: what the source is, as approved now (it may be gone by the answers), and the gear the
-        // player carries before these moves (their own: never a copy of what the moves bring)
+        // for the salvage rules: what the source is, as approved now (it may be gone by the answers)
         var worldLoot = _data.Templates.IsWorldLoot(rule.Guid);
-        IReadOnlySet<ItemKey>? before = null;
-        if (Moved is not null && GearBefore is not null && take.Any(t => IsGear(t.Slot.Item)))
-            before = GearBefore(gp.Entity, e, worldLoot);
         var sent = 0;
         foreach (var (slot, count) in take)
         {
@@ -1240,7 +1231,7 @@ internal sealed class LootLoop
                 {
                     // the player this move was sent for, as MoveAnswered checks: not a later world's or session's
                     if (gear.Count == 0 || !_players.TryGetValue(player, out var current) || !ReferenceEquals(current, p)) return;
-                    Moved?.Invoke(new GearMove(player, e, worldLoot, slot.Rarity, before, gear));
+                    Moved?.Invoke(new GearMove(player, e, worldLoot, gear));
                 });
         }
         if (sent > 0)
@@ -1249,8 +1240,6 @@ internal sealed class LootLoop
             // The result, not dispatch, counts a successful slot take. Ground/drop visits still need their loot-all.
         }
     }
-
-    private bool IsGear(uint item) => _data.Items.TryGet(item, out var row) && GearRules.IsGear(row);
 
     private void MoveAnswered(PlayerLoot p, ulong key, EntityId source, TemplateRule rule, ulong slot, MoveAnswer answer, uint item, int count)
     {

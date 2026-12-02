@@ -3,7 +3,8 @@
 // handler destroys the slot and adds the yield in one transaction. Its yield, as that handler computes it (server
 // 26430253, functions 0x93bab0 and the upgrade cost 0x93fa30), is SalvageFormula. The rest: the rules for new
 // pickups (SalvageRules), what is never salvaged (SalvageCheck), the ledger that keeps a salvage whole across a save
-// (SalvageLedger) and the book of world sources a pickup may come from (SalvageSources). No Kiln calls.
+// (SalvageLedger), and which pieces of new gear are world loot for the rules (SalvageHandTakes, SalvageSettle). No Kiln
+// calls.
 using System.Text.Json.Serialization;
 using Kiln;
 
@@ -272,105 +273,55 @@ public sealed class SalvageLedger
     }
 }
 
-public enum SourceVerdict { World, Private, Crafted, Player }
+/// <summary>One particular item: its item entity and the stamp kiln.items gave it (ItemInstanceRef.Entity.Serial; 0 when
+/// item instances are off). The game hands a freed item entity id to the next new item; the stamp tells the two apart.
+/// Salvage destroys items, so the rules only ever take an item by both.</summary>
+public readonly record struct ItemKey(EntityId Entity, ulong Stamp);
 
-/// <summary>Which world sources a player looted in the last moments (their own E, Auto Loot's own takes, walk-over
-/// pickups), so the gear that arrives from one counts as "picked up from the world": what a rule may touch. A source
-/// Auto Loot's tables do not know (a tombstone, a built chest) is never one.</summary>
-public sealed class SalvageSources(IClock clock)
-{
-    public const long WindowMs = 3000;
-    private const int MaxPrivate = 4096;
-    private readonly Dictionary<(EntityId Player, EntityId Source), long> _seen = new();
-    private readonly Dictionary<EntityId, long> _private = new();   // hosts any player opened that are not world loot
-
-    public void Looted(EntityId player, EntityId source, bool world)
-    {
-        if (source.IsNone) return;
-        if (!world)
-        {
-            // a tombstone, a built chest, a station: remembered for the whole world, so its loot stays out even once
-            // the tombstone is gone
-            if (_private.Count >= MaxPrivate) _private.Remove(_private.MinBy(kv => kv.Value).Key);
-            _private[source] = clock.NowMs;
-            return;
-        }
-        if (_seen.Count > 512) Prune();
-        _seen[(player, source)] = clock.NowMs;
-    }
-
-    /// <summary>Where gear that arrived with the game's pickup note came from. None = crafting output; the receiver
-    /// itself = a drop or pickup it took; another player = a trade; a host any player opened that is not world loot
-    /// (tombstone, built chest) = private, also once it is gone; a host the mod saw as world loot = world; otherwise
-    /// <paramref name="liveWorld"/>: the source still exists and Auto Loot's tables know its template (true) or not
-    /// (false: private), or it is gone (null: a spilled pickup or an emptied loot bag: world).</summary>
-    public SourceVerdict Judge(EntityId player, EntityId source, bool sourceIsOtherPlayer, bool? liveWorld)
-    {
-        if (source.IsNone) return SourceVerdict.Crafted;
-        if (source == player) return SourceVerdict.World;
-        if (sourceIsOtherPlayer) return SourceVerdict.Player;
-        if (_private.ContainsKey(source)) return SourceVerdict.Private;
-        if (FromWorld(player, source)) return SourceVerdict.World;
-        return liveWorld == false ? SourceVerdict.Private : SourceVerdict.World;
-    }
-
-    public bool FromWorld(EntityId player, EntityId source) =>
-        !source.IsNone && _seen.TryGetValue((player, source), out var at) && clock.NowMs - at <= WindowMs;
-
-    public void Forget(EntityId player)
-    {
-        foreach (var k in _seen.Keys.Where(k => k.Player == player).ToList()) _seen.Remove(k);
-    }
-
-    private void Prune()
-    {
-        var now = clock.NowMs;
-        foreach (var (k, at) in _seen.ToList())
-            if (now - at > WindowMs) _seen.Remove(k);
-    }
-}
-
-/// <summary>Gear a player takes by hand out of a world chest's screen (a drag, Take all, a quick stack) arrives with no
-/// pickup note. When the player opens a world chest the server notes the chest's gear (its item entities, which stay
-/// the same through every move) and, while the watch lasts, finds them in the backpack. Item entities the player has
-/// carried are never one (their own gear put into the chest and taken back).</summary>
+/// <summary>World loot's gear, followed by identity into the player's inventories. When a player opens world loot (a
+/// chest's screen, where a drag or Take all brings no pickup note) or loots it (their own E, Auto Loot's loot-all: the
+/// game's pickup note names no item entity), the server notes the gear in it, each piece as one particular item
+/// (<see cref="ItemKey"/>: entity and stamp, which stay the same through every move), and while the watch lasts finds
+/// those very items among what the player carries. Nothing else counts: a piece that left the player meanwhile, a copy
+/// another mod made of it, or an item that got its id. Items the player has carried are never one (their own gear put
+/// into the chest and taken back).</summary>
 public sealed class SalvageHandTakes(IClock clock)
 {
     public const long WindowMs = 120_000;
 
     private sealed class Watch
     {
-        public readonly HashSet<EntityId> Gear = [];
+        public readonly Dictionary<ItemKey, string> Gear = new();   // each with how it came (by hand, loot)
         public long UntilMs;
     }
 
     private readonly Dictionary<EntityId, Watch> _watch = new();
-    private readonly Dictionary<EntityId, HashSet<EntityId>> _carried = new();
+    private readonly Dictionary<EntityId, HashSet<ItemKey>> _carried = new();
 
     public bool Watching(EntityId player) =>
         _watch.TryGetValue(player, out var w) && clock.NowMs <= w.UntilMs && w.Gear.Count > 0;
 
-    public void Opened(EntityId player, EntityId chest, IEnumerable<EntityId> chestGear)
+    public void Opened(EntityId player, EntityId chest, IEnumerable<ItemKey> chestGear, string how = "by hand")
     {
         if (!_watch.TryGetValue(player, out var w)) _watch[player] = w = new Watch();
         var carried = _carried.GetValueOrDefault(player);
-        foreach (var e in chestGear)
-            if (!e.IsNone && carried?.Contains(e) != true) w.Gear.Add(e);
+        foreach (var k in chestGear)
+            if (!k.Entity.IsNone && carried?.Contains(k) != true) w.Gear.TryAdd(k, how);
         w.UntilMs = clock.NowMs + WindowMs;
     }
 
-    /// <summary>The player's backpack gear now: the watched entities that arrived (each once); every entity is noted as
-    /// carried.</summary>
-    public IReadOnlyList<EntityId> Backpack(EntityId player, IEnumerable<EntityId> backpackGear)
+    /// <summary>The gear the player carries now: the watched items that arrived (each once, with how it came); every
+    /// item is noted as carried.</summary>
+    public IReadOnlyList<(ItemKey Item, string How)> Backpack(EntityId player, IEnumerable<ItemKey> carriedGear)
     {
         if (!_carried.TryGetValue(player, out var carried)) _carried[player] = carried = [];
-        var arrived = new List<EntityId>();
+        var arrived = new List<(ItemKey, string)>();
         var live = _watch.TryGetValue(player, out var w) && clock.NowMs <= w.UntilMs;
         if (w is not null && !live) _watch.Remove(player);
-        foreach (var e in backpackGear)
+        foreach (var k in carriedGear)
         {
-            if (live && w!.Gear.Remove(e)) arrived.Add(e);
-            carried.Add(e);
+            if (live && w!.Gear.Remove(k, out var how)) arrived.Add((k, how));
+            carried.Add(k);
         }
         return arrived;
     }
@@ -383,154 +334,55 @@ public sealed class SalvageHandTakes(IClock clock)
 }
 
 /// <summary>New gear from the world waits a moment before the rules look at it, because another mod may still change
-/// it: Loot Leveler, for one, swaps looted gear for a new copy at the player's level (same rarity, sometimes the next
-/// tier of the same kind of item) right after it lands. The copy comes with no pickup note, so without this the rules
-/// never saw it, and a rule on the level saw the level before the change. When the item is still carried after
-/// <see cref="SettleMs"/> the rules take it as it is now; when it is gone (not thrown away by the player) a gear item
-/// that appeared since, of the same kind and rarity, that nothing else explains, is its replacement and counts as the
-/// same world loot. Each copy replaces one item, and nothing found within <see cref="WindowMs"/> drops the item. Once the
-/// player opens storage that is not world loot (a built chest, a station, a tombstone) after the item arrived, nothing
-/// replaces it: a swap through such a chest is the player's own, and the gear taken out of it may be their own.</summary>
+/// it: Loot Leveler, for one, raises looted gear to the player's level right after it lands. When the very item that
+/// arrived (its entity and stamp) is still carried after <see cref="SettleMs"/>, the rules take it as it is then. When it
+/// is gone (another mod swapped it for a copy, the player moved it away or threw it away) the rules take nothing: a copy
+/// cannot be told apart from the player's own gear for sure, and salvage destroys items. Each arrival waits on its own.</summary>
 public sealed class SalvageSettle(IClock clock)
 {
     public const long SettleMs = 1500;
-    public const long WindowMs = 6000;
 
-    /// <summary>What the rules get: the item (the original or its replacement) and how it arrived.</summary>
-    public readonly record struct Due(EntityId Player, EntityId Item, string How, bool Replaced);
+    /// <summary>A settled arrival: the item and how it arrived. <see cref="Left"/>: it was no longer carried (the rules
+    /// leave it).</summary>
+    public readonly record struct Due(EntityId Player, ItemKey Item, string How, bool Left);
 
-    private sealed class Fresh
-    {
-        public EntityId Item;
-        public SalvageKind Kind;
-        public int Rarity;
-        public string How = "";
-        public ulong Slot;   // the slot it landed in (Kiln's SlotId value), 0 = not known
-        public long ArrivedMs, DueMs, UntilMs;
-        public HashSet<EntityId> Before = [];
-    }
+    private sealed record Fresh(ItemKey Item, string How, long DueMs);
 
     private readonly Dictionary<EntityId, List<Fresh>> _fresh = new();
-    private readonly Dictionary<EntityId, long> _gone = new();        // thrown away or dropped by the player
-    private readonly Dictionary<EntityId, long> _explained = new();   // arrived another way: crafting, a trade, private storage
-    private readonly Dictionary<EntityId, long> _opened = new();      // when a player last opened storage that is not world loot
 
     public bool Pending(EntityId player) => _fresh.TryGetValue(player, out var l) && l.Count > 0;
 
-    /// <summary>This item arrived and waits to settle (or for its replacement).</summary>
-    public bool Waiting(EntityId player, EntityId item) => _fresh.TryGetValue(player, out var l) && l.Any(f => f.Item == item);
+    /// <summary>This item arrived and waits to settle.</summary>
+    public bool Waiting(EntityId player, ItemKey item) => _fresh.TryGetValue(player, out var l) && l.Any(f => f.Item == item);
 
     public IEnumerable<EntityId> Players => _fresh.Where(p => p.Value.Count > 0).Select(p => p.Key).ToList();
 
-    /// <summary>World gear arrived. <paramref name="carriedNow"/>: every gear item the player carries now (backpack,
-    /// action bar, worn and held), so what appears later can be told apart. <paramref name="slot"/>: the slot it is in
-    /// (0 = not known). Gear that arrives in the very slot an earlier arrival landed in, while that one is gone from the
-    /// player (not thrown away, not into their storage), of its kind and rarity and not carried before it, is its copy
-    /// (another mod swapped it: Loot Leveler): the two are one arrival, which now waits for the copy, and the original
-    /// looks for no other replacement.</summary>
-    public void Arrived(EntityId player, EntityId item, SalvageKind kind, int rarity, string how, IEnumerable<EntityId> carriedNow,
-        ulong slot = 0)
+    /// <summary>World gear arrived: this very item. One that waits already is not added again.</summary>
+    public void Arrived(EntityId player, ItemKey item, string how)
     {
-        if (!player.IsPlayer || item.IsNone) return;
+        if (!player.IsPlayer || item.Entity.IsNone) return;
         if (!_fresh.TryGetValue(player, out var list)) _fresh[player] = list = [];
         if (list.Any(f => f.Item == item)) return;
-        var carried = carriedNow as IReadOnlyCollection<EntityId> ?? carriedNow.ToList();
-        if (slot != 0 && !_explained.ContainsKey(item) &&
-            list.FirstOrDefault(f => f.Slot == slot && f.Kind == kind && f.Rarity == rarity && !f.Before.Contains(item) &&
-                !carried.Contains(f.Item) && !_gone.ContainsKey(f.Item) && !OpenedSince(player, f.ArrivedMs)) is { } original)
-        {
-            original.Item = item;
-            original.How += ", replaced";
-            return;
-        }
-        var now = clock.NowMs;
-        list.Add(new Fresh { Item = item, Kind = kind, Rarity = rarity, How = how, Slot = slot, ArrivedMs = now, DueMs = now + SettleMs, UntilMs = now + WindowMs, Before = [.. carried, item] });
+        list.Add(new Fresh(item, how, clock.NowMs + SettleMs));
     }
 
-    /// <summary>The player threw the item away or dropped it: it has no replacement.</summary>
-    public void Tossed(EntityId item)
+    /// <summary>The settled arrivals of one player. <paramref name="carriedNow"/>: every gear item the player carries now
+    /// (backpack, action bar, worn and held), each by entity and stamp.</summary>
+    public IReadOnlyList<Due> Poll(EntityId player, IReadOnlyCollection<ItemKey> carriedNow)
     {
-        if (!item.IsNone) _gone[item] = clock.NowMs;
-    }
-
-    /// <summary>The player threw this item away or dropped it (within the window).</summary>
-    public bool Gone(EntityId item) => _gone.ContainsKey(item);
-
-    /// <summary>This item arrived another way (within the window): never a replacement.</summary>
-    public bool IsExplained(EntityId item) => _explained.ContainsKey(item);
-
-    private bool OpenedSince(EntityId player, long ms) => _opened.TryGetValue(player, out var opened) && opened > ms;
-
-    /// <summary>The player opened storage that is not world loot: what they carried may have gone in, and what appears may be
-    /// their own.</summary>
-    public void Opened(EntityId player)
-    {
-        if (player.IsPlayer) _opened[player] = clock.NowMs;
-    }
-
-    /// <summary>Gear that arrived another way (crafting, a trade, a tombstone or a built chest): never a replacement.</summary>
-    public void Explained(EntityId item)
-    {
-        if (!item.IsNone) _explained[item] = clock.NowMs;
-    }
-
-    /// <summary>The settled items of one player. <paramref name="carriedNow"/>: every gear item the player carries now;
-    /// <paramref name="facts"/>: an item's kind and rarity (null: unreadable).</summary>
-    public IReadOnlyList<Due> Poll(EntityId player, IReadOnlyCollection<EntityId> carriedNow, Func<EntityId, (SalvageKind Kind, int Rarity)?> facts)
-    {
-        Prune();
         if (!_fresh.TryGetValue(player, out var list) || list.Count == 0) return [];
         var now = clock.NowMs;
         var due = new List<Due>();
-        var claimed = new HashSet<EntityId>(list.Select(f => f.Item));   // a waiting item is never another's replacement
         foreach (var f in list.ToList())
         {
             if (now < f.DueMs) continue;
-            if (carriedNow.Contains(f.Item))
-            {
-                due.Add(new Due(player, f.Item, f.How, false));
-                list.Remove(f);
-                continue;
-            }
-            if (_gone.ContainsKey(f.Item) || OpenedSince(player, f.ArrivedMs)) { list.Remove(f); continue; }
-            EntityId? copy = null;
-            foreach (var e in carriedNow)
-            {
-                if (f.Before.Contains(e) || claimed.Contains(e) || _explained.ContainsKey(e) || _gone.ContainsKey(e)) continue;
-                if (facts(e) is not { } x || x.Kind != f.Kind || x.Rarity != f.Rarity) continue;
-                copy = e;
-                break;
-            }
-            if (copy is { } c)
-            {
-                claimed.Add(c);
-                due.Add(new Due(player, c, f.How, true));
-                list.Remove(f);
-            }
-            else if (now >= f.UntilMs) list.Remove(f);
+            due.Add(new Due(player, f.Item, f.How, !carriedNow.Contains(f.Item)));
+            list.Remove(f);
         }
         return due;
     }
 
-    public void Forget(EntityId player)
-    {
-        _fresh.Remove(player);
-        _opened.Remove(player);
-    }
+    public void Forget(EntityId player) => _fresh.Remove(player);
 
-    public void Clear()
-    {
-        _fresh.Clear();
-        _gone.Clear();
-        _explained.Clear();
-        _opened.Clear();
-    }
-
-    private void Prune()
-    {
-        var now = clock.NowMs;
-        foreach (var map in new[] { _gone, _explained })
-            foreach (var (k, at) in map.ToList())
-                if (now - at > WindowMs) map.Remove(k);
-    }
+    public void Clear() => _fresh.Clear();
 }
