@@ -142,6 +142,24 @@ public sealed class CorpsesOnlyLoopTests
     }
 
     [Fact]
+    public void Turning_corpses_only_on_during_preparation_still_respects_the_nearest_boss()
+    {
+        var rig = Rig(s => { s.CorpsesOnly = false; s.Bosses = false; });
+        var normal = Corpse(rig, LoopRig.Corpse, 5);
+        var drop = rig.Game.Add(SharedDrop, 9, Pickup, pickupItem: 7);
+        Corpse(rig, LoopRig.EliteCorpse, 10);
+        rig.Game.FindCostMicros = LootLoop.StepBudgetMicros;
+        rig.StepAfter();   // discovery started with the old settings and used this step's budget
+        Assert.Empty(Taken(rig));
+        var on = rig.Loop.SettingsOf(rig.Player).Clone();
+        on.CorpsesOnly = true;
+        rig.Loop.SetPersonal(rig.Player, on);
+        for (var i = 0; i < 100; i++) rig.StepAfter();
+        Assert.Contains(normal.Id, Taken(rig));   // the next fully prepared scan still loots normally
+        Assert.DoesNotContain(drop.Id, Taken(rig));
+    }
+
+    [Fact]
     public void An_orb_only_enemies_drop_is_taken_with_no_corpse_in_sight()
     {
         var rig = Rig(s => s.GroundLoot = false);

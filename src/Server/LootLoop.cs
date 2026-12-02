@@ -87,8 +87,8 @@ internal sealed class LootLoop
     private readonly Func<long> _micros;
     private readonly CandidateIndex _index;   // this scan's candidate lists and shared positions
     // the scan in progress: every (player, target) to look at, and how far it got; Spot: a fishing spot for its kiln.log
-    // line (FishingSpot), else a target
-    private readonly List<(PlayerLoot P, GamePlayer Gp, EntityId E, bool Spot)> _work = [];
+    // line (FishingSpot), else a target; FallenReady: this player's preparation observed the fallen sources
+    private readonly List<(PlayerLoot P, GamePlayer Gp, EntityId E, bool Spot, bool FallenReady)> _work = [];
     private int _workAt, _workSightRetries;
     private bool _retrySightNextStep;
     private bool _scanOpen;
@@ -586,7 +586,7 @@ internal sealed class LootLoop
         var inspected = _step.InspectMicros;
         while (_preparing is null && _workAt < _work.Count && _micros() - stepStart < budget)
         {
-            var (p, _, e, spot) = _work[_workAt++];
+            var (p, _, e, spot, fallenReady) = _work[_workAt++];
             var sightRetries = _workSightRetries;
             _workSightRetries = 0;
             _retrySightNextStep = false;
@@ -598,6 +598,9 @@ internal sealed class LootLoop
                 continue;
             }
             if (!Ready(p, gp)) continue;
+            // The switch may have arrived between preparation steps. Wait for the next scan's source discovery
+            // instead of taking shared drops against incomplete memory (ordinary scans keep their cheap path).
+            if (p.Settings.CorpsesOnly && !fallenReady) continue;
             _step.Targets++;
             if (spot) FishingSpot(p, gp, e);
             else Target(p, gp, e);
@@ -758,7 +761,7 @@ internal sealed class LootLoop
         }
         while (ordered.TryDequeue(out var next, out _))
         {
-            _work.Add((p, gp, next.Id, next.Spot));
+            _work.Add((p, gp, next.Id, next.Spot, s.CorpsesOnly));
             yield return true;
         }
     }
