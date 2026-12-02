@@ -9,9 +9,13 @@ using KilnAutoLoot.Net;
 
 namespace KilnAutoLoot.Server;
 
-/// <summary>One item as the server reads it now. Holder: whose inventory (the player).</summary>
+/// <summary>One item as the server reads it now. Holder: whose inventory (the player). Stamp: the stamp kiln.items gave
+/// the item (0 when item instances are off); with the item entity it names this item, never a later one that gets its id.</summary>
 internal readonly record struct SalvageItem(EntityId Holder, ulong Slot, EntityId ItemEntity, uint Item, int Level, int Rarity,
-    SalvageBlock Block, int Runes, string Name);
+    SalvageBlock Block, int Runes, string Name, ulong Stamp = 0)
+{
+    public ItemKey Key => new(ItemEntity, Stamp);
+}
 
 internal interface ISalvageWorld
 {

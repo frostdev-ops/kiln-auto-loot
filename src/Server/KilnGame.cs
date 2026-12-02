@@ -285,7 +285,7 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         var gear = new List<MovedGear>();
         foreach (var c in result.Changes)
             if (c.Amount > 0 && !c.ItemEntity.IsNone && !gear.Any(g => g.Entity == c.ItemEntity))
-                gear.Add(new MovedGear(c.ItemEntity, c.Item.Value, c.To.Value));
+                gear.Add(new MovedGear(c.ItemEntity, c.Item.Value, c.To.Value, c.Ref.Entity.Serial));
         return gear;
     }
 

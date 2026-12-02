@@ -134,6 +134,40 @@ public sealed class PickupMoveTests
     }
 
     [Fact]
+    public void Two_hand_takes_of_the_same_item_each_wait_for_their_own_arrival()
+    {
+        var rig = Rig(false, _ => { });
+        var a = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: Twigs);
+        var b = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: Twigs);
+        var chest = rig.Game.Add(LoopRig.Chest, 4, Inv);
+        rig.Loop.HandLoot(rig.Player, a.Id, lootAll: false);
+        rig.Loop.HandLoot(rig.Player, b.Id, lootAll: false);   // asked for before A's twigs arrived
+        rig.Loop.ItemReceived(rig.Player, Twigs, chest.Id);     // a chest move of the same item is neither
+        Assert.Equal(2, rig.Loop.Players[rig.Player].HandRequests.Count);
+        rig.Loop.ItemReceived(rig.Player, Twigs, a.Id);         // A's arrival confirms A
+        Assert.Equal([b.Id], rig.Loop.Players[rig.Player].HandRequests.Select(r => r.Host));
+        Assert.Equal(Twigs, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
+        rig.Loop.ItemReceived(rig.Player, Twigs, b.Id);
+        Assert.Empty(rig.Loop.Players[rig.Player].HandRequests);
+    }
+
+    [Fact]
+    public void Pending_hand_takes_are_bounded_and_expire()
+    {
+        var rig = Rig(false, _ => { });
+        var twigs = Enumerable.Range(1, LootLoop.MaxHandRequests + 3).Select(i => rig.Game.Add(LoopRig.Twig, i, [], pickupItem: Twigs)).ToList();
+        foreach (var t in twigs) rig.Loop.HandLoot(rig.Player, t.Id, lootAll: false);
+        rig.Loop.HandLoot(rig.Player, twigs[^1].Id, lootAll: false);   // the same host again: one request
+        var requests = rig.Loop.Players[rig.Player].HandRequests;
+        Assert.Equal(LootLoop.MaxHandRequests, requests.Count);
+        Assert.Equal(twigs[^1].Id, requests[^1].Host);
+        rig.Clock.NowMs += LootLoop.HandTakeWindowMs + 1;
+        rig.Loop.ItemReceived(rig.Player, Twigs, twigs[^1].Id);   // too late
+        Assert.Empty(requests);
+        Assert.Equal(0u, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
+    }
+
+    [Fact]
     public void An_arrival_that_names_no_source_still_confirms_a_hand_take()
     {
         var rig = Rig(false, _ => { });

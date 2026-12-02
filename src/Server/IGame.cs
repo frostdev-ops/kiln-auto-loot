@@ -59,10 +59,25 @@ internal readonly record struct MoveAnswer(MoveOutcome Outcome, int Confirmed = 
     public static implicit operator MoveAnswer(MoveOutcome outcome) => new(outcome);
 }
 
-/// <summary>One piece of gear a slot move brought (its ledger): the item entity, the item, and the player's slot it
-/// landed in (Kiln's SlotId value: the 8-slot inventory entity, the index in the high 32 bits). Gear keeps its item
-/// entity through a move; another mod may swap it in that slot right after (Loot Leveler).</summary>
-internal readonly record struct MovedGear(EntityId Entity, uint Item, ulong Slot);
+/// <summary>One particular item: its item entity and the stamp kiln.items gave it (ItemInstanceRef.Entity.Serial; 0 when
+/// item instances are off). The game hands a freed item entity id to the next new item; the stamp tells the two apart.</summary>
+internal readonly record struct ItemKey(EntityId Entity, ulong Stamp);
+
+/// <summary>One piece of gear a slot move brought (its ledger): the item entity, the item, the player's slot it landed
+/// in (Kiln's SlotId value: the 8-slot inventory entity, the index in the high 32 bits) and its stamp (MoveChange.Ref).
+/// Gear keeps its item entity through a move; another mod may swap it in that slot right after (Loot Leveler).</summary>
+internal readonly record struct MovedGear(EntityId Entity, uint Item, ulong Slot, ulong Stamp = 0)
+{
+    public ItemKey Key => new(Entity, Stamp);
+}
+
+/// <summary>One of the loop's slot moves into a player that brought gear, for the salvage rules. <see cref="WorldLoot"/>:
+/// the source is world loot (TemplateTable.IsWorldLoot of the template the loop approved when it sent the move; the
+/// source may be gone by the answer). <see cref="Rarity"/>: the slot's rarity in that read (-1 not known).
+/// <see cref="Before"/>: the gear the player carried just before the loop's moves out of this source (null: not read, as
+/// for a player without salvage rules); what was there then is the player's own and never a copy of this gear.</summary>
+internal sealed record GearMove(EntityId Player, EntityId Source, bool WorldLoot, int Rarity, IReadOnlySet<ItemKey>? Before,
+    IReadOnlyList<MovedGear> Gear);
 
 internal interface IGame
 {

@@ -14,8 +14,8 @@ public sealed class SalvageMovesTests
     public void A_slot_move_from_a_container_reports_the_item_entities_it_brought()
     {
         var rig = new LoopRig(s => { s.OpenDelay = 0; s.CarryLimits = "=Flint:3"; });   // a readable pile under a bag rule: slot moves
-        var taken = new List<(EntityId Player, EntityId From, IReadOnlyList<MovedGear> Items)>();
-        rig.Loop.Moved = (p, from, items) => taken.Add((p, from, items));
+        var taken = new List<GearMove>();
+        rig.Loop.Moved = taken.Add;
         var bones = rig.Game.Add(LoopRig.Bones, 3, [LootLoop.InventoryComponent]);
         bones.Slots = [new ContainerSlot(11, 7, 5)];
         rig.ScanAfter(100);
@@ -24,8 +24,8 @@ public sealed class SalvageMovesTests
         move.Moved!([gear]);
         move.Done(MoveOutcome.Done);
         var t = Assert.Single(taken);
-        Assert.Equal((rig.Player, bones.Id), (t.Player, t.From));
-        Assert.Equal([gear], t.Items);
+        Assert.Equal((rig.Player, bones.Id), (t.Player, t.Source));
+        Assert.Equal([gear], t.Gear);
     }
 
     [Fact]
@@ -33,13 +33,72 @@ public sealed class SalvageMovesTests
     {
         var rig = new LoopRig(s => { s.OpenDelay = 0; s.CarryLimits = "=Flint:3"; });   // a readable pile under a bag rule: slot moves
         var calls = 0;
-        rig.Loop.Moved = (_, _, _) => calls++;
+        var asked = 0;
+        rig.Loop.Moved = _ => calls++;
+        rig.Loop.GearBefore = (_, _, _) => { asked++; return null; };
         var bones = rig.Game.Add(LoopRig.Bones, 3, [LootLoop.InventoryComponent]);
         bones.Slots = [new ContainerSlot(11, 7, 5)];
         rig.ScanAfter(100);
         var move = Assert.Single(rig.Game.Moves);
         move.Moved!([]);
         move.Done(MoveOutcome.Done);
+        Assert.Equal(0, calls);
+        Assert.Equal(0, asked);   // no gear in the take: what the player carries is not read
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review
+
+    private const uint Flint = 7, Sword = 9;
+
+    private static LoopRig GearRig() =>
+        new(s => { s.OpenDelay = 0; s.CarryLimits = "=Flint:3"; }, items: BagRulesTests.GearItems());   // slot moves
+
+    [Fact]
+    public void The_move_carries_what_the_source_was_when_it_was_sent_and_what_the_player_had()
+    {
+        var rig = GearRig();
+        var asked = new List<(EntityId Player, EntityId Source, bool WorldLoot)>();
+        var before = new HashSet<ItemKey> { new(new EntityId(900), 3) };
+        rig.Loop.GearBefore = (p, source, world) =>
+        {
+            asked.Add((p, source, world));
+            return before;
+        };
+        var taken = new List<GearMove>();
+        rig.Loop.Moved = taken.Add;
+        var chest = rig.Game.Add(LoopRig.Chest, 3, [LootLoop.InventoryComponent]);
+        chest.Slots = [new ContainerSlot(11, Flint, 5), new ContainerSlot(12, Sword, 1, 2)];
+        rig.ScanAfter(100);
+        Assert.Equal([(rig.Player, chest.Id, true)], asked);   // once, before the moves
+        Assert.Equal(2, rig.Game.Moves.Count);
+        var sword = rig.Game.Moves[1];
+        rig.Game.Remove(chest);   // the chest is gone by the answer: on an older Kiln no notice says what it was
+        var gear = new MovedGear(new EntityId(777), Sword, 0x2_0000_0500, 5);
+        sword.Moved!([gear]);
+        sword.Done(MoveOutcome.Done);
+        var m = Assert.Single(taken);
+        Assert.Equal((rig.Player, chest.Id, true, 2), (m.Player, m.Source, m.WorldLoot, m.Rarity));
+        Assert.Same(before, m.Before);
+        Assert.Equal([gear], m.Gear);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_late_ledger_for_a_player_who_left_or_a_world_that_stopped_reports_nothing(bool worldStopped)
+    {
+        var rig = GearRig();
+        var calls = 0;
+        rig.Loop.Moved = _ => calls++;
+        var chest = rig.Game.Add(LoopRig.Chest, 3, [LootLoop.InventoryComponent]);
+        chest.Slots = [new ContainerSlot(11, Flint, 5), new ContainerSlot(12, Sword, 1, 2)];
+        rig.ScanAfter(100);
+        var sword = rig.Game.Moves[1];
+        if (worldStopped) rig.Loop.Reset();
+        else rig.Loop.Leave(rig.Player);
+        rig.Loop.Join(rig.Player);   // the same player, a new session
+        sword.Moved!([new MovedGear(new EntityId(777), Sword, 0x2_0000_0500, 5)]);
+        sword.Done(MoveOutcome.Done);
         Assert.Equal(0, calls);
     }
 }

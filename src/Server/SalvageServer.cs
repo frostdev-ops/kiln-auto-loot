@@ -293,45 +293,58 @@ internal sealed class SalvageServer
         catch (Exception) { return false; }
     }
 
+    /// <summary>Before the loop's gear slot moves out of a source: the gear the player carries now (their own, never a
+    /// copy of what the moves bring), for a player whose rules may take world gear; null otherwise.</summary>
+    public IReadOnlySet<ItemKey>? GearBefore(EntityId player, EntityId source, bool worldLoot)
+    {
+        if (_world is null || _intake is null || !worldLoot || !player.IsPlayer || Ready() != SalvageReady.Ready) return null;
+        if (SalvageRules.Parse(_settingsOf(player).SalvageRules).Count == 0) return null;
+        return _world.CarriedKeys(player);
+    }
+
     /// <summary>Auto Loot's own slot moves out of a corpse or chest: a plain move brings no pickup note (0.2.0 missed
     /// every such gear), so the loop names the gear it brought and where it landed. A move like a pickup (0.2.21, Kiln
-    /// 0.2.0-dev.32.11 or newer) brings the note as well; SalvageIntake counts each piece once.</summary>
-    public void MovedIn(EntityId player, EntityId from, IReadOnlyList<MovedGear> items)
+    /// 0.2.0-dev.32.11 or newer) brings the note as well; SalvageIntake counts each piece once. World loot or not is what
+    /// the loop approved when it sent the move: the corpse may be gone by its answer.</summary>
+    public void MovedIn(GearMove move)
     {
-        if (_world is null || _jobs is null || _intake is null || !player.IsPlayer || Ready() != SalvageReady.Ready) return;
-        if (SalvageRules.Parse(_settingsOf(player).SalvageRules).Count == 0 || !IsWorldSource(from)) return;
-        foreach (var gear in items) _intake.Moved(player, gear, "auto loot");
+        if (_world is null || _jobs is null || _intake is null || !move.Player.IsPlayer || !move.WorldLoot || Ready() != SalvageReady.Ready) return;
+        if (SalvageRules.Parse(_settingsOf(move.Player).SalvageRules).Count == 0) return;
+        foreach (var gear in move.Gear) _intake.Moved(move, gear, "auto loot");
     }
 
     private void ApplyRules(EntityId player, SalvageItem item, string how)
     {
-        if (_world is null || _jobs is null || _intake is null || !_intake.Rule(item.ItemEntity)) return;   // once per item
-        // the action bar (Elsewhere): new weapons land there when a bar slot is free. Marked, never salvaged there: the
-        // mark shows once the player moves it into the backpack
-        var onBar = item.Block == SalvageBlock.Elsewhere;
-        if (item.Block != SalvageBlock.None && !onBar)
-        {
-            _log($"salvage: rules skip {item.Name} for player {player} ({how}): {item.Block}");
-            return;
-        }
+        if (_world is null || _jobs is null || _intake is null) return;
         var s = _settingsOf(player);
-        var rules = SalvageRules.Parse(s.SalvageRules);
         var kind = SalvageFormula.KindOf(_world.SlotTypeOf(item.Item));
-        if (SalvageRules.FirstMatch(rules, kind, item.Rarity, item.Level) is null)
+        // salvage may have stopped while the item settled (the server's AllowSalvage off, a calibration mismatch): asked
+        // again now, before anything is marked or a salvage is queued
+        var ready = Ready();
+        var step = SalvageRuling.Decide(ready, item, SalvageRules.Parse(s.SalvageRules), kind, s.SalvageRuleAction);
+        if (step == RuleStep.NotReady)
         {
-            _log($"salvage: no rule takes {item.Name} for player {player} ({how}; {kind}, rarity {item.Rarity}, level {item.Level})");
+            _log($"salvage: rules leave {item.Name} for player {player} ({how}): salvage is {ready} now");
             return;
         }
-        if (s.SalvageRuleAction == SalvageAction.Salvage && !onBar)
+        if (!_intake.Rule(item.Key)) return;   // once per item
+        switch (step)
         {
-            _log($"salvage: rule salvages {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})");
-            _jobs.Enqueue(player, [item.ItemEntity], outcome => _last[player] = outcome);
-        }
-        else
-        {
-            _world.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; });
-            _log($"salvage: rule marks {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})" +
-                 (onBar ? "; it is on the action bar, salvage it once it is in the backpack" : ""));
+            case RuleStep.Blocked:
+                _log($"salvage: rules skip {item.Name} for player {player} ({how}): {item.Block}");
+                break;
+            case RuleStep.NoRule:
+                _log($"salvage: no rule takes {item.Name} for player {player} ({how}; {kind}, rarity {item.Rarity}, level {item.Level})");
+                break;
+            case RuleStep.Salvage:
+                _log($"salvage: rule salvages {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})");
+                _jobs.Enqueue(player, [item.ItemEntity], outcome => _last[player] = outcome);
+                break;
+            default:
+                _world.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; });
+                _log($"salvage: rule marks {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})" +
+                     (step == RuleStep.MarkOnBar ? "; it is on the action bar, salvage it once it is in the backpack" : ""));
+                break;
         }
     }
 
@@ -378,5 +391,35 @@ internal sealed class SalvageServer
                 _mismatch = true;
             }
         }
+    }
+}
+
+/// <summary>What the automatic rules do with one piece of settled world gear.</summary>
+internal enum RuleStep
+{
+    /// <summary>Salvage does not run now (off on the server, a calibration mismatch, no item data): nothing happens.</summary>
+    NotReady,
+    /// <summary>The item may not be salvaged (kept, worn, a quest item, a gem...): skipped.</summary>
+    Blocked,
+    NoRule,
+    Mark,
+    /// <summary>Marked, never salvaged on the action bar: the mark shows once the player moves it into the backpack.</summary>
+    MarkOnBar,
+    Salvage,
+}
+
+internal static class SalvageRuling
+{
+    /// <summary>The rules' step for <paramref name="item"/> as it is now; salvage's readiness is asked first, as it may
+    /// have changed since the item arrived.</summary>
+    public static RuleStep Decide(SalvageReady ready, SalvageItem item, IReadOnlyList<SalvageRule> rules, SalvageKind kind, SalvageAction action)
+    {
+        if (ready != SalvageReady.Ready) return RuleStep.NotReady;
+        // the action bar (Elsewhere): new weapons land there when a bar slot is free
+        var onBar = item.Block == SalvageBlock.Elsewhere;
+        if (item.Block != SalvageBlock.None && !onBar) return RuleStep.Blocked;
+        if (SalvageRules.FirstMatch(rules, kind, item.Rarity, item.Level) is null) return RuleStep.NoRule;
+        if (onBar) return RuleStep.MarkOnBar;
+        return action == SalvageAction.Salvage ? RuleStep.Salvage : RuleStep.Mark;
     }
 }

@@ -18,10 +18,16 @@ internal readonly record struct CommandResult(uint Focus, bool Reply);
 
 internal sealed class LootLoop
 {
-    /// <summary>A slot move of the loop brought this gear from this container into this player's bag. A plain move
-    /// raises no pickup event, so salvage rules learn of it here; a move like a pickup (0.2.21, Kiln 0.2.0-dev.32.11 or
-    /// newer) raises one as well, and salvage counts each piece once. Tick thread.</summary>
-    public Action<EntityId, EntityId, IReadOnlyList<MovedGear>>? Moved { get; set; }
+    /// <summary>A slot move of the loop brought gear from a container into a player's bag. A plain move raises no pickup
+    /// event, so salvage rules learn of it here; a move like a pickup (0.2.21, Kiln 0.2.0-dev.32.11 or newer) raises one
+    /// as well, and salvage counts each piece once. Only for the player the move was sent for (not after the world
+    /// stopped or the player left and came back). Tick thread.</summary>
+    public Action<GearMove>? Moved { get; set; }
+
+    /// <summary>Asked once before the loop's gear slot moves out of a source (the player, the source, world loot): the
+    /// gear the player carries then, sent along with each move's <see cref="Moved"/>; null when the salvage rules do not
+    /// need it. Tick thread.</summary>
+    public Func<EntityId, EntityId, bool, IReadOnlySet<ItemKey>?>? GearBefore { get; set; }
 
     public const long ScanEveryMs = 100;           // each player every 100 ms
     public const int MaxInjectsPerScan = 64;       // for the whole mod
@@ -37,6 +43,7 @@ internal sealed class LootLoop
     public const int SettingsPerTick = 2;          // and at most two per tick for all players; the rest wait a tick
     public const int CommandsPerSecond = 4;        // gather focus commands per player per second; the rest are dropped
     public const long HandTakeWindowMs = 2000;     // a hand take counts when its item arrives within this time
+    public const int MaxHandRequests = 8;          // hand takes pending at once per player (one per host)
     public const long StepBudgetMicros = 4_000;    // a scan's work per server step; the rest goes on in the next steps
     public const long SlowStepMicros = 50_000;     // a step over this leaves a "slow scan" line in kiln.log ...
     public const long SlowLineGapMs = 60_000;      // ... at most one a minute
@@ -307,31 +314,34 @@ internal sealed class LootLoop
     }
 
     /// <summary>The player's own loot request (not injected, not canceled by the game or another mod): a single
-    /// pickup is remembered as pending; it becomes the hand item only when the same item arrives in the player's
-    /// inventory from the same place (<see cref="ItemReceived"/>) within <see cref="HandTakeWindowMs"/>. A refused take
-    /// (a full bag, a zone, another mod) never arrives and changes nothing.</summary>
+    /// pickup is remembered as pending, one per host (at most <see cref="MaxHandRequests"/>, the oldest goes); it becomes
+    /// the hand item only when the same item arrives in the player's inventory from the same place
+    /// (<see cref="ItemReceived"/>) within <see cref="HandTakeWindowMs"/>. A refused take (a full bag, a zone, another
+    /// mod) never arrives and changes nothing; a second request meanwhile does not drop the first.</summary>
     public void HandLoot(EntityId guest, EntityId host, bool lootAll)
     {
         if (lootAll || !_players.TryGetValue(guest, out var p) || HandPickupItem(host) is not { } item) return;
-        p.HandPending = (item, _clock.NowMs + HandTakeWindowMs, host);
+        var requests = p.HandRequests;
+        var now = _clock.NowMs;
+        requests.RemoveAll(r => now > r.Until || r.Host == host);
+        if (requests.Count >= MaxHandRequests) requests.RemoveAt(0);
+        requests.Add((item, now + HandTakeWindowMs, host));
     }
 
     /// <summary>Items arrived in an inventory (the game's ItemPickupEvent, <paramref name="source"/> where they came
     /// from): confirms a pending hand take of that item from that host. The mod's own takes leave nothing pending, so
     /// they never set the hand item; and the same item from somewhere else while a hand take is pending (a chest or
     /// corpse the mod empties: its loot-all, and since 0.2.21 its slot moves like a pickup, name the container as the
-    /// source) is not that take. A source of none (the game named none) counts as before.</summary>
+    /// source) is not that take. A source of none (the game named none) counts for the oldest request of that item.</summary>
     public void ItemReceived(EntityId receiver, uint item, EntityId source)
     {
-        if (!_players.TryGetValue(receiver, out var p) || p.HandPending is not { } pending) return;
-        if (_clock.NowMs > pending.Until)
-        {
-            p.HandPending = null;
-            return;
-        }
-        if (pending.Item != item || (!source.IsNone && source != pending.Host)) return;
+        if (!_players.TryGetValue(receiver, out var p) || p.HandRequests.Count == 0) return;
+        var now = _clock.NowMs;
+        p.HandRequests.RemoveAll(r => now > r.Until);
+        var i = p.HandRequests.FindIndex(r => r.Item == item && (source.IsNone || r.Host == source));
+        if (i < 0) return;
         p.HandItem = item;
-        p.HandPending = null;
+        p.HandRequests.RemoveAt(i);
     }
 
     /// <summary>The item of a ground pickup the player is about to take by hand (read before the game acts); null when
@@ -1194,6 +1204,12 @@ internal sealed class LootLoop
         // see it, with the game's "+N" popup and item knowledge. Otherwise a plain move, as before. What moves and how
         // much was decided above either way.
         var asPickup = _game.PickupMovesAvailable;
+        // for the salvage rules: what the source is, as approved now (it may be gone by the answers), and the gear the
+        // player carries before these moves (their own: never a copy of what the moves bring)
+        var worldLoot = _data.Templates.IsWorldLoot(rule.Guid);
+        IReadOnlySet<ItemKey>? before = null;
+        if (Moved is not null && GearBefore is not null && take.Any(t => IsGear(t.Slot.Item)))
+            before = GearBefore(gp.Entity, e, worldLoot);
         var sent = 0;
         foreach (var (slot, count) in take)
         {
@@ -1222,7 +1238,9 @@ internal sealed class LootLoop
                 },
                 gear =>
                 {
-                    if (gear.Count > 0) Moved?.Invoke(player, e, gear);
+                    // the player this move was sent for, as MoveAnswered checks: not a later world's or session's
+                    if (gear.Count == 0 || !_players.TryGetValue(player, out var current) || !ReferenceEquals(current, p)) return;
+                    Moved?.Invoke(new GearMove(player, e, worldLoot, slot.Rarity, before, gear));
                 });
         }
         if (sent > 0)
@@ -1231,6 +1249,8 @@ internal sealed class LootLoop
             // The result, not dispatch, counts a successful slot take. Ground/drop visits still need their loot-all.
         }
     }
+
+    private bool IsGear(uint item) => _data.Items.TryGet(item, out var row) && GearRules.IsGear(row);
 
     private void MoveAnswered(PlayerLoot p, ulong key, EntityId source, TemplateRule rule, ulong slot, MoveAnswer answer, uint item, int count)
     {

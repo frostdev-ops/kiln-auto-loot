@@ -129,7 +129,7 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         var facts = new SalvageFacts(place, s.IsEquipped, mark?.Kept == true, data.Quest.Contains(item), perks, hasSocket, gem, runes);
         var name = data.Items.TryGet(item, out var row) ? (row.English.Length > 0 ? row.English : row.Internal) : "#" + item;
         var rarity = s.Rarity is { } r ? (int)r : -1;
-        return new SalvageItem(player, s.Slot.Value, s.ItemEntity, item, level, rarity, SalvageCheck.Of(facts), runes, name);
+        return new SalvageItem(player, s.Slot.Value, s.ItemEntity, item, level, rarity, SalvageCheck.Of(facts), runes, name, s.Ref.Entity.Serial);
     }
 
     private static SalvageFactors Factors()
@@ -190,6 +190,10 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
     /// <summary>Every gear item entity the player carries: the backpack and the action bar (new weapons land there).</summary>
     public IReadOnlyList<EntityId> CarriedEntities(EntityId player) =>
         Inv(player) is { } inv ? BackpackGear(inv).Select(s => s.ItemEntity).ToList() : [];
+
+    /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item.</summary>
+    public HashSet<ItemKey> CarriedKeys(EntityId player) =>
+        Inv(player) is { } inv ? BackpackGear(inv).Select(s => new ItemKey(s.ItemEntity, s.Ref.Entity.Serial)).ToHashSet() : [];
 
     /// <summary>The gear item entities in a container.</summary>
     public IReadOnlyList<EntityId> GearIn(EntityId container) =>

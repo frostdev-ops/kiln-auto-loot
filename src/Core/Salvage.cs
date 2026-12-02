@@ -405,6 +405,7 @@ public sealed class SalvageSettle(IClock clock)
         public SalvageKind Kind;
         public int Rarity;
         public string How = "";
+        public ulong Slot;   // the slot it landed in (Kiln's SlotId value), 0 = not known
         public long ArrivedMs, DueMs, UntilMs;
         public HashSet<EntityId> Before = [];
     }
@@ -421,15 +422,29 @@ public sealed class SalvageSettle(IClock clock)
 
     public IEnumerable<EntityId> Players => _fresh.Where(p => p.Value.Count > 0).Select(p => p.Key).ToList();
 
-    /// <summary>World gear arrived. <paramref name="carriedNow"/>: every gear item the player carries now (backpack and
-    /// action bar), so what appears later can be told apart.</summary>
-    public void Arrived(EntityId player, EntityId item, SalvageKind kind, int rarity, string how, IEnumerable<EntityId> carriedNow)
+    /// <summary>World gear arrived. <paramref name="carriedNow"/>: every gear item the player carries now (backpack,
+    /// action bar, worn and held), so what appears later can be told apart. <paramref name="slot"/>: the slot it is in
+    /// (0 = not known). Gear that arrives in the very slot an earlier arrival landed in, while that one is gone from the
+    /// player (not thrown away, not into their storage), of its kind and rarity and not carried before it, is its copy
+    /// (another mod swapped it: Loot Leveler): the two are one arrival, which now waits for the copy, and the original
+    /// looks for no other replacement.</summary>
+    public void Arrived(EntityId player, EntityId item, SalvageKind kind, int rarity, string how, IEnumerable<EntityId> carriedNow,
+        ulong slot = 0)
     {
         if (!player.IsPlayer || item.IsNone) return;
         if (!_fresh.TryGetValue(player, out var list)) _fresh[player] = list = [];
         if (list.Any(f => f.Item == item)) return;
+        var carried = carriedNow as IReadOnlyCollection<EntityId> ?? carriedNow.ToList();
+        if (slot != 0 && !_explained.ContainsKey(item) &&
+            list.FirstOrDefault(f => f.Slot == slot && f.Kind == kind && f.Rarity == rarity && !f.Before.Contains(item) &&
+                !carried.Contains(f.Item) && !_gone.ContainsKey(f.Item) && !OpenedSince(player, f.ArrivedMs)) is { } original)
+        {
+            original.Item = item;
+            original.How += ", replaced";
+            return;
+        }
         var now = clock.NowMs;
-        list.Add(new Fresh { Item = item, Kind = kind, Rarity = rarity, How = how, ArrivedMs = now, DueMs = now + SettleMs, UntilMs = now + WindowMs, Before = [.. carriedNow, item] });
+        list.Add(new Fresh { Item = item, Kind = kind, Rarity = rarity, How = how, Slot = slot, ArrivedMs = now, DueMs = now + SettleMs, UntilMs = now + WindowMs, Before = [.. carried, item] });
     }
 
     /// <summary>The player threw the item away or dropped it: it has no replacement.</summary>
@@ -437,6 +452,14 @@ public sealed class SalvageSettle(IClock clock)
     {
         if (!item.IsNone) _gone[item] = clock.NowMs;
     }
+
+    /// <summary>The player threw this item away or dropped it (within the window).</summary>
+    public bool Gone(EntityId item) => _gone.ContainsKey(item);
+
+    /// <summary>This item arrived another way (within the window): never a replacement.</summary>
+    public bool IsExplained(EntityId item) => _explained.ContainsKey(item);
+
+    private bool OpenedSince(EntityId player, long ms) => _opened.TryGetValue(player, out var opened) && opened > ms;
 
     /// <summary>The player opened storage that is not world loot: what they carried may have gone in, and what appears may be
     /// their own.</summary>
@@ -469,7 +492,7 @@ public sealed class SalvageSettle(IClock clock)
                 list.Remove(f);
                 continue;
             }
-            if (_gone.ContainsKey(f.Item) || _opened.TryGetValue(player, out var opened) && opened > f.ArrivedMs) { list.Remove(f); continue; }
+            if (_gone.ContainsKey(f.Item) || OpenedSince(player, f.ArrivedMs)) { list.Remove(f); continue; }
             EntityId? copy = null;
             foreach (var e in carriedNow)
             {
