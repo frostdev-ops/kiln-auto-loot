@@ -83,7 +83,7 @@ public sealed class PersonalSettings
     // Salvage (gear into runes, the game's own Trash yield)
     [Comment("Rules for gear you pick up from the world from now on, comma separated: kind:rarity[:level], kind = all, weapons, shields, armor or rings, rarity = the highest that counts, level = the highest (0 or none = any); a ! at the end switches a rule off. Empty = no rules. Never touches what you already carry, chests, or worn gear.")]
     public string SalvageRules { get; set; } = "";
-    [Comment("What a rule does with new gear: mark (you salvage it from the Salvage tab) or salvage (at once, no question).")]
+    [Comment("Not used in this version: every rule only marks new gear, and you salvage marked gear yourself from the Salvage tab. Salvaging at once comes back once Kiln can prove an item's history.")]
     public SalvageAction SalvageRuleAction { get; set; } = SalvageAction.Mark;
     [Comment("Ask before salvaging marked gear, with the count, the runes and the list.")] public bool SalvageConfirm { get; set; } = true;
 

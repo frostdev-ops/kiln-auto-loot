@@ -52,6 +52,14 @@
   does not run) a salvage you start takes as in 0.2.20: the item is still checked for a gem right before its take, but
   a gem put in during the step before the game runs the take still goes with it. `kiln.log` says at each world's start
   which way it goes (`salvage takes: checked` or `salvage takes: plain`, with the reason).
+- **The salvage you start takes only the very items your Salvage tab showed.** Each row now names one particular item
+  (its item entity and Kiln's stamp on it), and the server reads that back: if a piece you asked for is gone while an
+  earlier one is being taken and a new item gets its id, the new one is skipped, never salvaged in its place (0.2.20
+  went by the id alone). The server also takes only gear from the backpack of the player who asked: another player's
+  gear, a chest's, or an id it never gave is skipped. Mixed versions: a 0.2.20 game with a 0.2.21 server works as
+  before (the game sends back what the server gave it); a 0.2.21 game with a 0.2.20 server salvages as 0.2.20 does; a
+  request by a bare item id (an older server's window, or a made-up one) salvages nothing, and `kiln.log` says so.
+  Gear without a Kiln stamp can be marked and kept, not salvaged.
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
   longer marked or salvaged a moment later; a salvage you asked for that is still running stops before its next item
   when the server switches salvage off, and takes nothing more (runes already owed are still paid; a 0.2.20 game shows

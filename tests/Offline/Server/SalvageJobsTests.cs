@@ -2,6 +2,7 @@
 // The salvage flow against a fake world: no runes without the take, no take without room, owed runes when the give
 // fails, and the ledger empty after a clean salvage.
 using Kiln;
+using Kiln.TestKit;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
 using KilnAutoLoot.Server;
@@ -22,8 +23,10 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     public uint RuneItem { get; set; } = 77;
 
     public EntityId ReadThrowsFor = EntityId.None;
+    /// <summary>Only the player's own items, as KilnSalvageWorld reads only their own inventories.</summary>
     public SalvageItem? Read(EntityId player, EntityId itemEntity) =>
-        itemEntity == ReadThrowsFor ? throw new InvalidOperationException("read") : Bag.TryGetValue(itemEntity, out var i) ? i : null;
+        itemEntity == ReadThrowsFor ? throw new InvalidOperationException("read")
+        : Bag.TryGetValue(itemEntity, out var i) && i.Holder == player ? i : null;
     public ulong SteamIdOf(EntityId player) => Steam == 0 ? 0 : Steam + player.Value;
     public bool SetTicket(EntityId itemEntity, string? ticket)
     {
@@ -86,6 +89,11 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     /// <summary>A gem goes into the item (a player at a forge, another mod by code): nothing holds it.</summary>
     public void Socket(EntityId item) => Bag[item] = Bag[item] with { Block = SalvageBlock.Gem };
 
+    /// <summary>These items as the player's window names them: each one particular item (entity and the stamp it has
+    /// now; one not here: stamp 0).</summary>
+    public ItemKey[] Keys(params EntityId[] items) =>
+        items.Select(e => Bag.TryGetValue(e, out var i) ? i.Key : new ItemKey(e, 0)).ToArray();
+
     public EntityId Add(uint entity, int runes, SalvageBlock block = SalvageBlock.None)
     {
         var e = new EntityId(entity);
@@ -111,7 +119,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
         var b = w.Add(11, 20);
-        j.Enqueue(Player, [a, b], outs.Add);
+        j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.Equal(new SalvageOutcome(2, 29, 0, SalvageBlock.None), Assert.Single(outs));
         Assert.Empty(w.Bag);
         Assert.Equal(29, w.Runes);
@@ -124,7 +132,7 @@ public sealed class SalvageJobsTests
     {
         var (w, j, outs) = Rig();
         var worn = w.Add(10, 9, SalvageBlock.Equipped);
-        j.Enqueue(Player, [worn, new EntityId(99)], outs.Add);
+        j.Enqueue(Player, w.Keys(worn, new EntityId(99)), outs.Add);
         Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.Equipped), outs[0]);
         Assert.True(w.Bag.ContainsKey(worn));
         Assert.Equal(0, w.Runes);
@@ -137,7 +145,7 @@ public sealed class SalvageJobsTests
         w.Room = false;
         var a = w.Add(10, 9);
         var b = w.Add(11, 9);
-        j.Enqueue(Player, [a, b], outs.Add);
+        j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.NoRoom), outs[0]);
         Assert.Equal(2, w.Bag.Count);
         Assert.Empty(j.Ledger.Entries);
@@ -149,7 +157,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         w.TakeWorks = false;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.Equal(0, w.Runes);
         Assert.Empty(j.Ledger.Entries);
         Assert.Null(w.Tickets[a]);
@@ -162,7 +170,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         w.TicketWorks = false;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Empty(j.Ledger.Entries);
     }
@@ -173,7 +181,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         w.GiveWorks = false;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.Empty(w.Bag);
         Assert.Equal(9, j.OwedRunes(Player));
         Assert.Equal(LedgerState.Owed, Assert.Single(j.Ledger.Entries).State);
@@ -188,7 +196,7 @@ public sealed class SalvageJobsTests
     public void Each_state_change_is_saved_into_the_ledger()
     {
         var (w, j, _) = Rig();
-        j.Enqueue(Player, [w.Add(10, 9)], null);
+        j.Enqueue(Player, w.Keys(w.Add(10, 9)), null);
         Assert.Equal(3, w.Saves);   // taking, owed, paid
     }
 
@@ -197,7 +205,7 @@ public sealed class SalvageJobsTests
     {
         var (w, j, outs) = Rig();
         w.GiveThrows = true;
-        j.Enqueue(Player, [w.Add(10, 9), w.Add(11, 5)], outs.Add);
+        j.Enqueue(Player, w.Keys(w.Add(10, 9), w.Add(11, 5)), outs.Add);
         Assert.Single(outs);                                   // the request ended
         Assert.Empty(w.Bag);                                   // both taken
         Assert.Equal(14, j.OwedRunes(Player));                 // and both owed, paid by PayOwed
@@ -214,7 +222,7 @@ public sealed class SalvageJobsTests
         var bad = w.Add(11, 5);
         var c = w.Add(12, 7);
         w.ReadThrowsFor = bad;
-        j.Enqueue(Player, [a, bad, c], outs.Add);
+        j.Enqueue(Player, w.Keys(a, bad, c), outs.Add);
         Assert.Equal(new SalvageOutcome(2, 16, 1, SalvageBlock.Changed), Assert.Single(outs));
         Assert.True(w.Bag.ContainsKey(bad));
         Assert.Empty(j.Ledger.Entries);
@@ -226,7 +234,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         w.Steam = 0;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Empty(j.Ledger.Entries);
         // said as what it is, not as "moved or changed" (0.2.0 told a hosting player that)
@@ -238,7 +246,7 @@ public sealed class SalvageJobsTests
     {
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a, a], outs.Add);
+        j.Enqueue(Player, w.Keys(a, a), outs.Add);
         Assert.Equal(9, w.Runes);
         Assert.Equal(1, outs[0].Salvaged);
     }
@@ -256,7 +264,7 @@ public sealed class SalvageJobsTests
         var a = w.Add(10, 9);
         var b = w.Add(11, 9);
         w.DuringFits = () => ready = false;                        // the server switches salvage off meanwhile
-        j.Enqueue(Player, [a, b], outs.Add);
+        j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.Equal(2, w.Bag.Count);                              // nothing taken
         Assert.Equal(0, w.Runes);
         Assert.Empty(j.Ledger.Entries);                            // no entry, no ticket
@@ -277,7 +285,7 @@ public sealed class SalvageJobsTests
         var a = w.Add(10, 9);
         var b = w.Add(11, 9);
         w.OnGive = () => ready = false;                            // the first item's runes come in, then it stops
-        j.Enqueue(Player, [a, b], outs.Add);
+        j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.False(w.Bag.ContainsKey(a));
         Assert.True(w.Bag.ContainsKey(b));
         Assert.Equal(1, w.FitsAsked);                              // the second one never started
@@ -295,7 +303,7 @@ public sealed class SalvageJobsTests
         var t = ledger.Begin(w.SteamIdOf(Player), "Old sword", w.RuneItem, 4, 0);
         ledger.Taken(t);                                           // runes owed from before
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(SalvageBlock.Stopped, outs[0].Reason);
         j.PayOwed(Player);
@@ -308,7 +316,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
         w.DuringFits = () => w.Bag[a] = w.Bag[a] with { Block = SalvageBlock.Kept };   // the player hits Keep meanwhile
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(0, w.Runes);
         Assert.Empty(j.Ledger.Entries);
@@ -335,7 +343,7 @@ public sealed class SalvageJobsTests
             "other item" => w.Bag[a] with { Stamp = 2 },             // the id now names another item
             _ => w.Bag[a] with { Runes = 30 },
         };
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(0, w.Runes);
         Assert.Empty(j.Ledger.Entries);
@@ -348,11 +356,11 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         w.Bag[a] = w.Bag[a] with { Stamp = 2 };                   // the ruled sword (stamp 1) is gone; id 10 is another item
-        j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
+        j.EnqueueRule(Player, [new ItemKey(a, 1)], outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(SalvageBlock.Changed, outs[0].Reason);
         w.Bag[a] = w.Bag[a] with { Stamp = 1 };
-        j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
+        j.EnqueueRule(Player, [new ItemKey(a, 1)], outs.Add);
         Assert.False(w.Bag.ContainsKey(a));
     }
 
@@ -367,7 +375,7 @@ public sealed class SalvageJobsTests
         var a = w.Add(10, 9);
         var b = w.Add(11, 20);
         w.HoldTakes = true;
-        j.Enqueue(Player, [a, b], outs.Add);
+        j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.True(j.Taking(a));                                  // checked a last time; Kiln takes it in the next step
         Assert.False(j.Taking(b));
         var lines = new List<string>();
@@ -391,7 +399,7 @@ public sealed class SalvageJobsTests
         var a = w.Add(10, 9);
         w.HoldTakes = true;
         w.TakeWorks = false;
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.Empty(SalvageServer.Changeable(j, Player, [a], _ => { }));
         w.TakeAnswers();
         Assert.True(w.Bag.ContainsKey(a));
@@ -407,7 +415,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
         w.HoldTakes = true;
-        j.Enqueue(Player, [a], outs.Add);                          // checked a last time; Kiln takes it in the next step
+        j.Enqueue(Player, w.Keys(a), outs.Add);                          // checked a last time; Kiln takes it in the next step
         w.Socket(a);                                               // a gem goes in meanwhile: nothing holds the forge
         w.TakeAnswers();                                           // Kiln's checked take reads the gem slot inside the take
         Assert.Empty(w.GemsLost);
@@ -426,7 +434,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig(auto: true);
         w.CheckedTakes = false;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add);
+        j.EnqueueRule(Player, [new ItemKey(a, 0)], outs.Add);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(["Unavailable"], w.Refusals);
         Assert.Equal([true], w.TakesAsked);                        // asked as checked only
@@ -440,7 +448,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();
         w.CheckedTakes = false;
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [a], outs.Add);
+        j.Enqueue(Player, w.Keys(a), outs.Add);
         Assert.False(w.Bag.ContainsKey(a));
         Assert.Equal([false], w.TakesAsked);
         Assert.Equal(9, w.Runes);
@@ -453,7 +461,7 @@ public sealed class SalvageJobsTests
     {
         var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
-        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, _ => false);   // it went through a chest since the rule ruled
+        j.EnqueueRule(Player, [new ItemKey(a, 0)], outs.Add, _ => false);   // it went through a chest since the rule ruled
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(0, w.FitsAsked);
         Assert.Empty(w.TakesAsked);
@@ -468,7 +476,7 @@ public sealed class SalvageJobsTests
         var a = w.Add(10, 9);
         var ground = true;
         w.DuringFits = () => ground = false;                       // a chest round trip while the fit check is out
-        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, _ => ground);
+        j.EnqueueRule(Player, [new ItemKey(a, 0)], outs.Add, _ => ground);
         Assert.True(w.Bag.ContainsKey(a));
         Assert.Equal(1, w.FitsAsked);
         Assert.Empty(w.TakesAsked);
@@ -482,7 +490,7 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         var asked = new List<ItemKey>();
-        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, k => { asked.Add(k); return true; });
+        j.EnqueueRule(Player, [new ItemKey(a, 0)], outs.Add, k => { asked.Add(k); return true; });
         Assert.False(w.Bag.ContainsKey(a));
         Assert.Equal([true], w.TakesAsked);
         Assert.Equal([new ItemKey(a, 0), new ItemKey(a, 0)], asked);   // as it starts and right before its take
@@ -497,15 +505,125 @@ public sealed class SalvageJobsTests
         var (w, j, outs) = Rig();                                  // as 0.2.21 ships
         var a = w.Add(10, 9);
         var b = w.Add(11, 5);
-        j.Enqueue(Player, [new ItemKey(a, 0), new ItemKey(b, 0)], outs.Add, _ => true);
+        j.EnqueueRule(Player, [new ItemKey(a, 0), new ItemKey(b, 0)], outs.Add, _ => true);
         Assert.Equal(2, w.Bag.Count);
         Assert.Equal(0, w.FitsAsked);
         Assert.Empty(w.TakesAsked);
         Assert.Empty(j.Ledger.Entries);
         Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.Stopped), Assert.Single(outs));
         Assert.Contains(w.Lines, l => l.Contains("automatic salvage is off"));
-        j.Enqueue(Player, [a], outs.Add);                          // the player's own salvage still runs
+        j.Enqueue(Player, w.Keys(a), outs.Add);                          // the player's own salvage still runs
         Assert.False(w.Bag.ContainsKey(a));
         Assert.Equal([false], w.TakesAsked);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review: the player's salvage takes the very item they saw
+
+    [Fact]
+    public void A_player_s_salvage_never_takes_an_item_that_got_the_id_while_an_earlier_take_waits()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 5);
+        w.Bag[a] = w.Bag[a] with { Stamp = 7 };
+        w.Bag[b] = w.Bag[b] with { Stamp = 8 };
+        var tokens = new SalvageTokens();
+        var sent = w.Keys(a, b).Select(tokens.Of).ToArray();     // the window's rows
+        w.HoldTakes = true;
+        j.Enqueue(Player, SalvageServer.Exact(tokens, Player, sent, _ => { }, out _), outs.Add);
+        Assert.True(j.Taking(a));                                  // a's take is out
+        w.Bag[b] = w.Bag[b] with { Stamp = 9, Name = "Newcomer" }; // b is gone meanwhile and a new item got its id
+        w.TakeAnswers();
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.True(w.Bag.ContainsKey(b));                         // the newcomer is never taken
+        Assert.Equal([false], w.TakesAsked);
+        Assert.Equal(9, w.Runes);
+        Assert.Equal(new SalvageOutcome(1, 9, 1, SalvageBlock.Changed), Assert.Single(outs));
+    }
+
+    [Fact]
+    public void A_window_token_reads_back_to_the_very_item_it_was_given_for()
+    {
+        var tokens = new SalvageTokens();
+        var sword = new ItemKey(new EntityId(10), 7);
+        var t = tokens.Of(sword);
+        Assert.Equal(10u, (uint)t);                                // marks and Keep still go by the entity
+        Assert.NotEqual(0ul, t >> 32);
+        Assert.Equal(t, tokens.Of(sword));                         // the same row keeps its token
+        Assert.Equal(sword, tokens.Item(t));
+        var newcomer = new ItemKey(new EntityId(10), 9);           // another item on the same id
+        Assert.NotEqual(t, tokens.Of(newcomer));
+        Assert.Equal(sword, tokens.Item(t));                       // the old token still names the old item only
+        Assert.Equal(10ul, tokens.Of(new ItemKey(new EntityId(10), 0)));   // no stamp: a bare id, never salvaged
+        tokens.Clear();
+        Assert.Null(tokens.Item(t));
+    }
+
+    [Fact]
+    public void A_bare_forged_or_stale_id_salvages_nothing()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.Bag[a] = w.Bag[a] with { Stamp = 7 };
+        var tokens = new SalvageTokens();
+        var real = tokens.Of(w.Bag[a].Key);
+        var lines = new List<string>();
+        ulong[] sent = [a.Value, (5ul << 32) | a.Value, real ^ (1ul << 40), 0];   // 0.2.20's bare id, forged, stale, none
+        var exact = SalvageServer.Exact(tokens, Player, sent, lines.Add, out var refused);
+        Assert.Empty(exact);
+        Assert.Equal(4, refused);
+        Assert.Contains(lines, l => l.Contains("by an id this server did not give"));
+        j.Enqueue(Player, exact, outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Empty(w.TakesAsked);
+        Assert.Equal(0, w.FitsAsked);
+        Assert.Equal([w.Bag[a].Key], SalvageServer.Exact(tokens, Player, [real, real], _ => { }, out refused));
+        Assert.Equal(0, refused);
+    }
+
+    [Fact]
+    public void Salvage_takes_nothing_the_sender_does_not_hold()
+    {
+        var (w, j, outs) = Rig();
+        var mine = w.Add(10, 9);
+        var theirs = w.Add(11, 9);
+        var chest = w.Add(12, 9);
+        w.Bag[theirs] = w.Bag[theirs] with { Holder = new EntityId(2), Stamp = 11 };    // another player's backpack
+        w.Bag[chest] = w.Bag[chest] with { Holder = new EntityId(500), Stamp = 12 };    // a world container
+        var tokens = new SalvageTokens();
+        // the other player's own window gave tokens for their item and the chest's; this player sends them, and an id
+        // that was never anyone's
+        var sent = new[] { tokens.Of(w.Bag[theirs].Key), tokens.Of(w.Bag[chest].Key), tokens.Of(new ItemKey(new EntityId(99), 3)) };
+        j.Enqueue(Player, SalvageServer.Exact(tokens, Player, sent, _ => { }, out _), outs.Add);
+        Assert.Equal(3, w.Bag.Count);
+        Assert.Empty(w.TakesAsked);
+        Assert.Equal(0, w.FitsAsked);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.Equal(new SalvageOutcome(0, 0, 3, SalvageBlock.Changed), Assert.Single(outs));
+        j.Enqueue(Player, w.Keys(mine), outs.Add);                 // their own still goes
+        Assert.False(w.Bag.ContainsKey(mine));
+    }
+
+    [Fact]
+    public void Kiln_s_salvage_world_reads_only_the_sender_s_own_inventory()
+    {
+        using var kiln = new KilnHarness();
+        var sword = kiln.Items.AddItem("Sword", 1, gear: true);
+        EntityId Holding(out EntityId gear)
+        {
+            var holder = kiln.Entities.Create();
+            var inv = kiln.Items.AddContainer(holder);
+            inv.Put(sword);
+            gear = inv.Slots.First(s => !s.IsEmpty).ItemEntity;
+            return holder;
+        }
+        var me = Holding(out var mine);
+        Holding(out var theirs);                                   // another player's
+        Holding(out var chests);                                   // a world container's
+        var world = kiln.Run(() => new KilnSalvageWorld(new Data(), new FakeClock(), null, _ => { }));
+        Assert.Equal(mine, kiln.Run(() => world.Read(me, mine))?.ItemEntity);
+        Assert.Null(kiln.Run(() => world.Read(me, theirs)));
+        Assert.Null(kiln.Run(() => world.Read(me, chests)));
+        Assert.Null(kiln.Run(() => world.Read(me, new EntityId(0x7FFF_FF00))));   // an id no one has
     }
 }

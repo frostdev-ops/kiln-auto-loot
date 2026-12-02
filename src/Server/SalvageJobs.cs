@@ -2,8 +2,8 @@
 // Salvage requests, one item at a time: check it again, see that its runes fit, write the ledger entry and the item's
 // ticket, take the item (the game destroys gear), give the runes. Whether salvage still runs is asked again as each item
 // starts and right before its take (the fit check answers later): when it stopped, the request ends and nothing is taken.
-// Each item is followed as one particular item (entity and stamp) from its first read to its take: after the fit check
-// it is read again, and a different item on that id, a new protection (kept, a gem, worn, quest) or another place or
+// Each item is followed as the one particular item (entity and stamp) its request named, from its first read to its take
+// (the player's request names the items their window showed: SalvageTokens): after the fit check it is read again, and a different item on that id, a new protection (kept, a gem, worn, quest) or another place or
 // yield refuses the take. From then until the take answers the item is being taken (Taking, the in-flight window: Kiln
 // runs the take when it gets to it, later behind a backlog, and checks the slot and entity, not Keep), so SalvageServer
 // refuses marks and Keep on it in that window. A gem socketed in that window is caught by Kiln's checked take
@@ -54,9 +54,8 @@ internal interface ISalvageWorld
 internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Func<bool>? ready = null, Action<SalvageItem>? destroyed = null,
     bool autoSalvage = false)
 {
-    /// <summary>One item of a request: its entity, and its stamp when the request named it (a rule); else the stamp
-    /// its first read finds is the one it keeps.</summary>
-    private readonly record struct Wanted(EntityId Entity, ulong? Stamp);
+    /// <summary>One item of a request: the very item it named (entity and stamp). Another item on that id is never taken.</summary>
+    private readonly record struct Wanted(EntityId Entity, ulong Stamp);
 
     /// <param name="auto">A rule's request: checked takes only, and each item only while <paramref name="still"/> says a
     /// rule may still salvage it.</param>
@@ -92,14 +91,15 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
     /// <summary>This item's take is out right now (checked a last time, not answered yet): its marks and Keep must wait.</summary>
     public bool Taking(EntityId itemEntity) => _taking is { } k && !itemEntity.IsNone && k.Entity == itemEntity;
 
-    /// <summary>The player's request (their Salvage tab): items by entity, each the item on that id when it starts.</summary>
-    public void Enqueue(EntityId player, IEnumerable<EntityId> items, Action<SalvageOutcome>? done) =>
-        Add(new Batch(player, new Queue<Wanted>(items.Distinct().Select(e => new Wanted(e, null))), done, false, null));
+    /// <summary>The player's request (their Salvage tab): these very items (entity and stamp, SalvageTokens), each
+    /// taken only while it is still that item.</summary>
+    public void Enqueue(EntityId player, IEnumerable<ItemKey> items, Action<SalvageOutcome>? done) =>
+        Add(new Batch(player, new Queue<Wanted>(items.Distinct().Select(k => new Wanted(k.Entity, k.Stamp))), done, false, null));
 
     /// <summary>A rule's request: these very items (entity and stamp), taken only by Kiln's checked take, and each only
     /// while <paramref name="still"/> (null: always) says a rule may still salvage it, asked as it starts and right
     /// before its take.</summary>
-    public void Enqueue(EntityId player, IEnumerable<ItemKey> items, Action<SalvageOutcome>? done, Func<ItemKey, bool>? still = null) =>
+    public void EnqueueRule(EntityId player, IEnumerable<ItemKey> items, Action<SalvageOutcome>? done, Func<ItemKey, bool>? still = null) =>
         Add(new Batch(player, new Queue<Wanted>(items.Distinct().Select(k => new Wanted(k.Entity, k.Stamp))), done, true, still));
 
     private void Add(Batch batch)
@@ -160,8 +160,9 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
             world.Log($"salvage: automatic salvage is off: player {b.Player}'s gear {wanted.Entity} is not taken by a rule");
             return;
         }
-        if (wanted.Stamp is { } named && NoLonger(b, new ItemKey(wanted.Entity, named))) return;
-        if (world.Read(b.Player, wanted.Entity) is not { } item || (wanted.Stamp is { } stamp && item.Stamp != stamp))
+        if (NoLonger(b, new ItemKey(wanted.Entity, wanted.Stamp))) return;
+        // only the player's own backpack is read: another player's item, a container's or an id they never had is no item
+        if (world.Read(b.Player, wanted.Entity) is not { } item || item.Stamp != wanted.Stamp)
         {
             b.Skip(SalvageBlock.Changed);
             return;

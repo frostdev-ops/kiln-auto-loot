@@ -150,8 +150,9 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         return null;
     }
 
-    /// <summary>The player's backpack gear as rows for the window, marked first.</summary>
-    public SalvageRow[] Rows(EntityId player)
+    /// <summary>The player's backpack gear as rows for the window, marked first; each row's token names its very item
+    /// (<paramref name="token"/>: SalvageTokens.Of).</summary>
+    public SalvageRow[] Rows(EntityId player, Func<ItemKey, ulong> token)
     {
         if (Inv(player) is not { } inv) return [];
         var rows = new List<SalvageRow>();
@@ -162,7 +163,7 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
             var f = Facts(player, s, bar);
             var mark = MarkOf(s);
             var flags = (mark?.Marked == true ? SalvageRowFlags.Marked : 0) | (mark?.Kept == true ? SalvageRowFlags.Kept : 0);
-            rows.Add(new SalvageRow(s.ItemEntity.Value, f.Item, (ushort)Math.Clamp(f.Level, 0, ushort.MaxValue),
+            rows.Add(new SalvageRow(token(f.Key), f.Item, (ushort)Math.Clamp(f.Level, 0, ushort.MaxValue),
                 (byte)Math.Clamp(f.Rarity, 0, 255), flags, f.Block, f.Runes));
             if (rows.Count >= SalvageStateMsg.MaxRows) break;
         }

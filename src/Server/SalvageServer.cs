@@ -41,6 +41,7 @@ internal sealed class SalvageServer
     private InstanceKey<SalvageMark>? _key;
     private KilnSalvageWorld? _world;
     private SalvageJobs? _jobs;
+    private readonly SalvageTokens _tokens = new();
     private bool _ledgerLoaded, _resolved, _mismatch, _ledgerBad;
     private long _loadedAtMs, _nextOwedMs;
 
@@ -85,6 +86,7 @@ internal sealed class SalvageServer
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
+        _tokens.Clear();
         _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
         _spawns = new ModSpawns(_clock);
         _nextTrackedMs = 0;
@@ -92,7 +94,7 @@ internal sealed class SalvageServer
         // (asked again right before the take: a chest round trip meanwhile ends it)
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
-            (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome,
+            (player, item) => _jobs?.EnqueueRule(player, [item.Key], outcome => _last[player] = outcome,
                 k => _intake?.MaySalvage(player, k) == true),
             () => SalvageAutoRules.Off(AutoSalvage.On, CheckedTakes.Available), _log);
         var b = _world.Balancing;
@@ -267,6 +269,8 @@ internal sealed class SalvageServer
         var ready = Ready();
         if (ready == SalvageReady.Ready || kind == SalvageCmd.List)
         {
+            // marks and Keep go by the item entity (a token's low 32 bits), in the sender's own backpack only; salvage
+            // goes only by the very item a token was given for (Exact)
             var items = tokens.Select(t => new EntityId((uint)t)).ToList();
             // an item whose take is out right now keeps its marks until the take answers (Kiln's take does not read Keep)
             var free = kind is SalvageCmd.Mark or SalvageCmd.Unmark or SalvageCmd.Keep or SalvageCmd.Unkeep
@@ -280,8 +284,15 @@ internal sealed class SalvageServer
                 case SalvageCmd.Unkeep: _world.Change(player, free, m => m.Kept = false); break;
                 case SalvageCmd.ClearMarks: _world.ClearMarks(player, _jobs.Taking); break;
                 case SalvageCmd.Salvage when ready == SalvageReady.Ready:
-                    _jobs.Enqueue(player, items, outcome =>
+                    var exact = Exact(_tokens, player, tokens, _log, out var refused);
+                    _jobs.Enqueue(player, exact, outcome =>
                     {
+                        if (refused > 0)
+                            outcome = outcome with
+                            {
+                                Skipped = outcome.Skipped + refused,
+                                Reason = outcome.Reason == SalvageBlock.None ? SalvageBlock.Changed : outcome.Reason,
+                            };
                         _last[player] = outcome;
                         _log($"salvage: player {player} asked for {items.Count}: salvaged {outcome.Salvaged} (+{outcome.Runes} runes), " +
                              $"skipped {outcome.Skipped}{(outcome.Skipped > 0 ? $" ({outcome.Reason})" : "")}");
@@ -297,7 +308,7 @@ internal sealed class SalvageServer
     {
         if (_world is null || _jobs is null) return;
         var ready = Ready();
-        var rows = ready is SalvageReady.NoItemData ? [] : Showing(_world.Rows(player), _jobs);
+        var rows = ready is SalvageReady.NoItemData ? [] : Showing(_world.Rows(player, _tokens.Of), _jobs);
         _last.TryGetValue(player, out var last);
         _send(player, new SalvageStateMsg(ready, _world.RuneItem, _jobs.OwedRunes(player), rows, last, _jobs.Busy(player)));
     }
@@ -313,6 +324,25 @@ internal sealed class SalvageServer
         if (busy.Count == 0) return items;
         log($"salvage: player {player} changed {string.Join(", ", busy)} while being salvaged; refused (try again in a moment)");
         return items.Where(i => !busy.Contains(i)).ToList();
+    }
+
+    /// <summary>The very items a Salvage command names: each token read back to the item (entity and stamp) this server
+    /// gave it for in a window. Any other token (a bare entity id from an older server's window, a forged or stale one)
+    /// names no item and is refused: salvage never takes an item by a guessed identity. Whether the sender holds the item
+    /// is read as it starts (SalvageJobs: only their own backpack, so another player's token takes nothing).</summary>
+    internal static IReadOnlyList<ItemKey> Exact(SalvageTokens tokens, EntityId player, IReadOnlyList<ulong> sent, Action<string> log,
+        out int refused)
+    {
+        var items = new List<ItemKey>();
+        var unknown = new List<ulong>();
+        foreach (var t in sent.Distinct())
+            if (tokens.Item(t) is { } k) items.Add(k);
+            else unknown.Add(t);
+        refused = unknown.Count;
+        if (refused > 0)
+            log($"salvage: player {player} asked to salvage {refused} item(s) by an id this server did not give " +
+                $"({string.Join(", ", unknown.Take(8))}); nothing is taken by it");
+        return items;
     }
 
     /// <summary>The window's rows: one whose take is out right now shows as being salvaged (no mark or Keep buttons).</summary>

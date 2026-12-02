@@ -280,6 +280,15 @@ public class CatalogTests
     }
 
     [Fact]
+    public void The_config_file_says_a_rule_only_marks()
+    {
+        var comment = typeof(PersonalSettings).GetProperty(nameof(PersonalSettings.SalvageRuleAction))!.CustomAttributes
+            .Single(a => a.AttributeType == typeof(CommentAttribute)).ConstructorArguments[0].Value as string;
+        Assert.Contains("every rule only marks new gear, and you salvage marked gear yourself", comment);
+        Assert.DoesNotContain("no question", comment);
+    }
+
+    [Fact]
     public void Every_setting_is_in_the_window_exactly_once_or_marked_file_only()
     {
         var shown = SettingCatalog.All.Select(s => s.Key).ToList();
