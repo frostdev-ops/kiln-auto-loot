@@ -362,10 +362,10 @@ public static class Texts
         ["heightFallbackOnly"] = ("Not used here: line of sight decides what is in reach (Only what I can see). These limits apply only where it can't be checked.",
             "Hier nicht verwendet: die Sichtlinie entscheidet, was in Reichweite ist (Nur, was ich sehe). Diese Grenzen gelten nur, wo sie nicht geprüft werden kann."),
         // "Loot corpses only" on: the switches it decides are greyed out, with this note above them
-        ["corpsesOnlyRests"] = ("Not used while Loot corpses only is on. Your choices here stay saved.",
-            "Gilt nicht, solange „Nur Leichen plündern“ an ist. Deine Auswahl hier bleibt gespeichert."),
-        ["corpsesOnlyRestsHelp"] = ("Loot corpses only decides this while it is on (Looting page). Turn it off and your own choice counts again.",
-            "Solange „Nur Leichen plündern“ an ist (Seite Aufsammeln), entscheidet das. Schaltest du es aus, gilt wieder deine eigene Wahl."),
+        ["corpsesOnlyRests"] = ("Your choices stay saved. A server using Loot corpses only ignores these; an older server still uses them.",
+            "Deine Auswahl bleibt gespeichert. Ein Server mit „Nur Leichen plündern“ ignoriert sie; ein älterer Server nutzt sie weiter."),
+        ["corpsesOnlyRestsHelp"] = ("A server using Loot corpses only ignores this setting. An older server still uses it. Turn Loot corpses only off (Looting page) to edit your saved choice.",
+            "Ein Server mit „Nur Leichen plündern“ ignoriert diese Einstellung. Ein älterer Server nutzt sie weiter. Schalte „Nur Leichen plündern“ aus (Seite Aufsammeln), um deine gespeicherte Auswahl zu ändern."),
         // the carry-limits editor
         ["carrySearchHint"] = ("Add an item (3+ letters)", "Gegenstand hinzufügen (ab 3 Zeichen)"),
         ["carryAddGroup"] = ("Add a limit for this group", "Grenze für diese Gruppe"),

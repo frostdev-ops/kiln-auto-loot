@@ -244,6 +244,20 @@ public class CorpsesOnlyTests
 
     // ---------------------------------------------------------------- the window
 
+    [Theory]
+    [InlineData(false, "older server still uses")]
+    [InlineData(true, "älterer Server nutzt")]
+    public void Resting_notes_do_not_claim_old_servers_ignore_the_saved_settings(bool german, string warning)
+    {
+        // 0.2.19's reply omits the new key: its effective value is false, not the player's saved true.
+        var oldServer = KilnAutoLoot.Net.SettingsJson.Read("{\"smash\":true}")!;
+        Assert.False(oldServer.CorpsesOnly);
+        Assert.True(oldServer.Smash);
+        Assert.Contains(warning, Texts.Get("corpsesOnlyRests", german));
+        Assert.Contains(warning, Texts.Get("corpsesOnlyRestsHelp", german));
+        Assert.Contains(Texts.Label("corpsesOnly", german), Texts.Get("corpsesOnlyRestsHelp", german));
+    }
+
     [Fact]
     public void The_window_greys_out_what_corpses_only_decides_and_nothing_else()
     {
