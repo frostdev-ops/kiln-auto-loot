@@ -768,7 +768,12 @@ public class UpdatedGamePickupTests
         Dictionary<string, string> Item(uint id) => updated ? Id(id) : new() { ["PickupItem.itemId.value"] = id.ToString() };
         var logs = Facts.T("LootPickup_Gravity_Wood_Loose", Shape(Gravity), Item(Logs), yield: [Logs]);
         var stones = Facts.T("LootPickup_Gravity_Stone", Shape([.. Gravity, "ScaleComponent"]), Item(Stone), yield: [Stone]);
-        var generic = Facts.T("Base_LootPickup_Generic_Gravity", Shape(GenericGravity), Item(0));
+        // the generic drop had no pickup component at all before the update (the game data a cache of the older client
+        // shows): it was a generic drop because a resource node drops it; since the update it carries RuntimePickupItem
+        // with item id 0
+        var generic = updated
+            ? Facts.T("Base_LootPickup_Generic_Gravity", GenericGravity, Id(0))
+            : Facts.T("Base_LootPickup_Generic_Gravity", [.. GenericGravity.Where(c => c != "RuntimePickupItem")]);
         var tree = Facts.T("Scatter_Loot_DeepForest_Above_Tree_01_a", ["Destructible", "MiningNode", "ResourceNodePickupDrops"],
             new() { ["MiningNode.resourceType"] = "Wood" }, drops: [generic.Guid]);
         var node = Facts.T("Loot_Node_Material_Stone_Mines_b", ["Destructible", "MiningNode", "ResourceNodePickupDrops"],
