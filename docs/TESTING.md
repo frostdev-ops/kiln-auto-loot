@@ -217,11 +217,22 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
       you (its give command) and gear out of your own chest stay unmarked. A marked weapon you put into a world chest and
       let Auto Loot take out again gets no second `rule` line. On Kiln 0.2.0-dev.32.10: `items received: off (Kiln
       0.2.0-dev.32.11 or newer has the event)`, and ground pickups stay unmarked.
-- [ ] 0.2.21, the forge: kiln.log at the world's start says `salvage forge guard: on (gems.craft)`. Mark ten weapons,
-      one of them with an empty gem slot, salvage them, and while it runs socket a gem into that one at a Shroud Forge
-      before its turn: nothing happens (nothing paid, the gem stays in your backpack), kiln.log `forge action (Socket)
-      on <id> refused: that item is being salvaged`, and the weapon is salvaged without it. Once the salvage ended,
-      socketing works again.
+- [ ] 0.2.21, the checked take (Kiln 0.2.0-dev.32.11 or newer): kiln.log at the world's start says `salvage takes:
+      checked (Items.TakeChecked)`. Mark ten weapons, one of them with an empty gem slot, salvage them, and while it
+      runs socket a gem into that one at a Shroud Forge before its turn: the forge works as always, that weapon stays
+      in your backpack with its gem (`the take of <name> was refused (GemSocketed)`, or `changed ... (Gem)` when the
+      gem landed before the last check), and the rest are salvaged. On Kiln 0.2.0-dev.32.10: `salvage takes: plain
+      (Kiln 0.2.0-dev.32.11 or newer has them)`, a rule with "Salvage ground loot at once" only marks (`Kiln has no
+      checked take here`), and the Salvage tab's own salvage works as in 0.2.20.
+- [ ] 0.2.21, ground loot round trip: with "Salvage ground loot at once", pick up a loose weapon and, within a second
+      (before it is salvaged), put it into your own chest and take it back: it is marked, never salvaged. The same with
+      a world chest (Auto Loot or by hand), and with a second player who takes it from the chest and puts it back
+      before you take it again. kiln.log may say `is no longer ground loot a rule may salvage; it is not taken` when
+      the salvage was already waiting.
+- [ ] 0.2.21, mod drops: kiln.log at the world's start says `salvage spawns: followed`. With "Salvage ground loot at
+      once", drop a weapon with a mod that drops loose items through Kiln (Spawn.Item, or a mod's loot table) and pick
+      it up: it is marked, never salvaged (`came from a loose item a mod spawned; the rules mark it at
+      most`). A weapon an enemy drops on the ground is still salvaged.
 - [ ] 0.2.21, salvage stops: mark ten pieces, salvage them, and switch "Salvage allowed" off in the World tab while
       it runs: the pieces not yet salvaged stay (`salvage stopped before its take: nothing was taken`), the tab says
       the server switched it off, and runes already owed still arrive. Then, with salvage on, confirm a salvage and hit

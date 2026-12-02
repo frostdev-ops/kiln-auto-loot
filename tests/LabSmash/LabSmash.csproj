@@ -18,6 +18,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/Core/*.cs" LinkBase="Mod/Core" />
+    <!-- the network contract Smash.cs sends its notices with (SmashNotice) -->
+    <Compile Include="../../src/Net/Messages.cs" Link="Mod/Messages.cs" />
+    <Compile Include="../../src/Net/SettingsJson.cs" Link="Mod/SettingsJson.cs" />
     <Compile Include="../../src/Server/GameData/BlobView.cs" Link="Mod/BlobView.cs" />
     <Compile Include="../../src/Server/GameData/GameDataReader.cs" Link="Mod/GameDataReader.cs" />
     <Compile Include="../../src/Server/GameData/GameTexts.cs" Link="Mod/GameTexts.cs" />

@@ -112,4 +112,47 @@ public sealed class SalvageIdentitiesTests
         s.Rule(K(700, 1));                                         // ruled is no sighting
         Assert.False(s.SeenCarried(K(700, 1)));
     }
+
+    // ---------------------------------------------------------------- ground loot a rule may salvage
+
+    private static readonly EntityId A = new(1), B = new(2);
+
+    [Fact]
+    public void Ground_loot_is_its_player_s_until_something_else_happens_to_it_and_then_never_again()
+    {
+        var s = new SalvageIdentities();
+        Assert.True(s.Ground(K(500, 1), A));
+        Assert.True(s.IsGround(K(500, 1), A));
+        Assert.False(s.IsGround(K(500, 1), B));
+        Assert.False(s.IsGround(K(500, 2), A));                    // another item on the same id
+        Assert.Equal(A, s.GroundOf(K(500, 1)));
+        Assert.Equal([K(500, 1)], s.GroundBy(A));
+        s.NotGround(K(500, 1));
+        Assert.False(s.IsGround(K(500, 1), A));
+        Assert.Null(s.GroundOf(K(500, 1)));
+        Assert.Empty(s.GroundBy(A));
+        Assert.False(s.Ground(K(500, 1), A));                      // for good
+        Assert.False(s.IsGround(K(500, 1), A));
+    }
+
+    [Fact]
+    public void An_item_seen_elsewhere_before_its_pickup_event_never_becomes_ground_loot()
+    {
+        var s = new SalvageIdentities();
+        s.NotGround(K(500, 1));
+        Assert.False(s.Ground(K(500, 1), A));
+        Assert.True(s.Ground(K(501, 1), A));
+    }
+
+    [Fact]
+    public void Ground_loot_ends_with_the_item()
+    {
+        var s = new SalvageIdentities();
+        s.Ground(K(500, 1), A);
+        s.Ground(K(501, 1), A);
+        s.Gone(K(500, 1));                                         // salvaged
+        s.Saw([K(501, 2)], 30);                                    // id 501 names a new item now
+        Assert.Empty(s.GroundBy(A));
+        Assert.False(s.Ground(K(0, 1), A));                         // no item entity: never
+    }
 }

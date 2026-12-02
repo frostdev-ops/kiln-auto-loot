@@ -7,8 +7,12 @@
 // what the player carries. A rule only ever marks such gear: a player may have put it in there, and salvage destroys
 // items. The game's pickup notice names no item entity: it only makes the intake look now. With Kiln 0.2.0-dev.32.11 or
 // newer, gear picked up loose from the ground (SalvageOrigin.Ground): Kiln's items-received event (ReceivedEvents) says
-// the game made that very item at the pickup, so it was nobody's before, and a rule may salvage it. Gear a mod hands
-// over (Loot Leveler's levelled copy of looted gear) is not ruled: its give does not say which looted piece it
+// the game made that very item at the pickup, and from a loose item no mod spawned through Kiln (ModSpawns), so it was
+// nobody's before, and a rule may salvage it, but only while nothing else happens to that very item: any other arrival
+// of it, a sighting in world loot or another player's hands, or a look at its player's inventories without it ends that
+// for good (SalvageIdentities.NotGround), before anything else is asked, and a queued salvage asks again before its take
+// (MaySalvage). A pickup from a loose item a mod spawned, or whose source nothing can tell, is marked at most. Gear a mod
+// hands over (Loot Leveler's levelled copy of looted gear) is not ruled: its give does not say which looted piece it
 // replaced. Every way in asks the items' history (SalvageIdentities, this session's, in memory) at its own moment of
 // capture, so the marks stay sensible: an item someone was seen carrying before that is theirs, also when it comes back
 // as the same item out of world loot it was put into (a sighting after real loot arrived never turns it away), and a
@@ -71,6 +75,7 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     {
         var gear = reads.GearKeysIn(host);
         if (gear.Count == 0) return;   // a loose pickup, a plant: no gear in it
+        foreach (var k in gear) _items.NotGround(k);   // ground loot put in there is chest gear now
         Look(player);
         var owned = gear.Where(_items.SeenCarried).ToHashSet();
         watch.Drop(owned);
@@ -89,7 +94,11 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     /// lets go of each (it changed hands).</summary>
     private void Arrived(EntityId player, IEnumerable<ItemKey> carried)
     {
-        foreach (var (key, how) in watch.Backpack(player, carried)) Admit(player, key, how, SalvageOrigin.Container);
+        foreach (var (key, how) in watch.Backpack(player, carried))
+        {
+            _items.NotGround(key);
+            Admit(player, key, how, SalvageOrigin.Container);
+        }
     }
 
     /// <summary>How far the items' history goes now (SalvageIdentities.Mark): Auto Loot's loop takes it as it sends a
@@ -103,6 +112,7 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     /// items-received event, a note after it ran, in whatever step Kiln ran it) counts for nothing.</summary>
     public void Moved(GearMove move, MovedGear gear, string how)
     {
+        _items.NotGround(gear.Key);   // out of a chest or corpse: whatever it was before, chest gear now
         if (_items.SeenBy(gear.Key, move.Before ?? ulong.MaxValue))
         {
             log($"salvage: player {move.Player}'s gear {gear.Entity} ({how}) was carried before; the rules leave it");
@@ -116,33 +126,57 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     public void Note(EntityId player, ulong step)
     {
         var carried = reads.CarriedKeys(player);
+        // ground loot of this player's that is not in their inventories now left them (into a chest, another player):
+        // whatever comes back of it is no ground loot; and one in this player's hands that was another's changed hands
+        foreach (var k in _items.GroundBy(player))
+            if (!carried.Contains(k)) _items.NotGround(k);
+        foreach (var k in carried)
+            if (_items.GroundOf(k) is { } by && by != player) _items.NotGround(k);
         _items.Saw(carried, step);
         Arrived(player, carried);
     }
 
-    /// <summary>Kiln's items-received event named this piece entering the player's inventories in sim step
-    /// <paramref name="step"/>, whatever brought it: from then on it is in the history as carried (after
-    /// <see cref="Received"/> asked about it), and followed gear arrived now.</summary>
-    public void Carried(EntityId player, ItemKey item, ulong step)
+    /// <summary>Kiln's items-received event named this piece entering <paramref name="player"/>'s inventories in sim step
+    /// <paramref name="step"/>, whatever brought it. <paramref name="pickup"/>: how the rules take it as a piece picked up
+    /// loose from the ground (ReceivedEvents.How, while the player's rules run); null for any other arrival.
+    /// <paramref name="source"/>: who made the loose item it came from. Any arrival but the pickup that made the piece ends
+    /// its ground eligibility, before anything else is asked; from then on it is in the history as carried, and followed
+    /// gear arrived now.</summary>
+    public void Receive(EntityId player, ItemKey item, ulong step, string? pickup, LooseSource source)
     {
         if (item.Entity.IsNone || item.Stamp == 0) return;
+        if (pickup is null || !Pickup(player, item, step, pickup, source)) _items.NotGround(item);
         _items.Entered(item, step);
         Arrived(player, [item]);
     }
 
-    /// <summary>Kiln's items-received event named this piece picked up loose from the ground in sim step
-    /// <paramref name="step"/>: the game made it at that pickup (ReceivedEvents.How), so a rule may salvage it. Never one
-    /// anyone was seen carrying in that step or before (a fresh item cannot have been: if Kiln ever said otherwise, the
-    /// rules leave it).</summary>
-    public void Received(EntityId player, ItemKey item, ulong step, string how)
+    /// <summary>A piece picked up loose from the ground in sim step <paramref name="step"/>: the game made it at that pickup,
+    /// so a rule may salvage it when no mod spawned the loose item (<paramref name="source"/> Game). Never one anyone was
+    /// seen carrying in that step or before (a fresh item cannot have been: if Kiln ever said otherwise, the rules leave
+    /// it), nor one that lost its ground eligibility once. From a loose item a mod spawned, or one nothing can tell about,
+    /// it is marked at most. True: it is ground loot a rule may salvage.</summary>
+    private bool Pickup(EntityId player, ItemKey item, ulong step, string how, LooseSource source)
     {
         if (_items.HeldBefore(item, step))
         {
             log($"salvage: player {player}'s gear {item.Entity} ({how}) was carried before; the rules leave it");
-            return;
+            return false;
         }
+        if (source != LooseSource.Game)
+        {
+            log($"salvage: player {player}'s gear {item.Entity} ({how}) came from a loose item " +
+                (source == LooseSource.Mod ? "a mod spawned" : "nothing can tell about") + "; the rules mark it at most");
+            Admit(player, item, how, SalvageOrigin.Container);
+            return false;
+        }
+        if (!_items.Ground(player: player, item: item)) return false;
         Admit(player, item, how, SalvageOrigin.Ground);
+        return true;
     }
+
+    /// <summary>A rule may still salvage this very item for <paramref name="player"/>: it is ground loot of their pickup
+    /// and nothing else happened to it (asked again by a queued salvage before its take).</summary>
+    public bool MaySalvage(EntityId player, ItemKey item) => _items.IsGround(item, player);
 
     /// <summary>World gear for the rules once it settled (another mod may still change it): only while the player
     /// carries that very item, and never one that went through already (ruled, or consumed when it settled or left), nor
@@ -169,7 +203,9 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
                         "(another mod may have replaced it); the rules leave it");
                     continue;
                 }
-                list.Add((player, item, d.How, d.Origin));
+                // ground loot only while it still is: one that went through a chest or another player meanwhile is chest gear
+                var origin = d.Origin == SalvageOrigin.Ground && _items.IsGround(d.Item, player) ? SalvageOrigin.Ground : SalvageOrigin.Container;
+                list.Add((player, item, d.How, origin));
             }
         return list;
     }
@@ -179,6 +215,7 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
     /// the items exist (it is history of the items, not of the visit).</summary>
     public void Forget(EntityId player)
     {
+        foreach (var item in _items.GroundBy(player)) _items.NotGround(item);
         foreach (var item in settle.Forget(player)) _items.Consumed(item);
         watch.Forget(player);
     }

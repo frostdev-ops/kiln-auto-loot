@@ -41,13 +41,28 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     }
     public bool HoldTakes;          // Kiln runs a take in the next step: the answer waits for TakeAnswers
     private Action? _heldTake;
-    public readonly List<EntityId> GemsLost = [];   // Kiln's take does not look at the gem socket: what it took with a gem
-    public void Take(SalvageItem item, Action<bool> done)
+    /// <summary>Kiln's checked take runs here (Items.CheckedTakesAvailable): it reads the gem slot inside the take and
+    /// takes nothing with a gem in it (GemSocketed). Without it a rule's take is refused (Unavailable) and a player's runs
+    /// Kiln's plain take, which does not look at the gem slot.</summary>
+    public bool CheckedTakes = true;
+    public readonly List<EntityId> GemsLost = [];   // what a plain take took with a gem in it
+    public readonly List<string> Refusals = [];     // the statuses of takes that took nothing
+    public readonly List<bool> TakesAsked = [];     // checkedOnly of each take asked
+    public void Take(SalvageItem item, bool checkedOnly, Action<bool> done)
     {
+        TakesAsked.Add(checkedOnly);
         void Run()
         {
-            if (TakeWorks && Bag.TryGetValue(item.ItemEntity, out var now) && now.Block == SalvageBlock.Gem) GemsLost.Add(item.ItemEntity);
-            done(TakeWorks && Bag.Remove(item.ItemEntity));
+            var gem = Bag.TryGetValue(item.ItemEntity, out var now) && now.Block == SalvageBlock.Gem;
+            string? refused = !CheckedTakes && checkedOnly ? "Unavailable" : CheckedTakes && gem ? "GemSocketed" : !TakeWorks ? "Refused" : null;
+            if (refused is not null)
+            {
+                Refusals.Add(refused);
+                done(false);
+                return;
+            }
+            if (gem) GemsLost.Add(item.ItemEntity);
+            done(Bag.Remove(item.ItemEntity));
         }
         if (HoldTakes) _heldTake = Run;
         else Run();
@@ -68,14 +83,8 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     public void SaveLedger(SalvageLedger ledger) => Saves++;
     public void Log(string line) => Lines.Add(line);
 
-    /// <summary>The player sockets a gem into the item at a forge: the game runs it unless Auto Loot refuses it
-    /// (SalvageServer.Crafting on Kiln's GemCraftingEvent). True: the gem went in.</summary>
-    public bool Forge(EntityId item, SalvageJobs jobs)
-    {
-        if (SalvageServer.Refuses(jobs, item) || !Bag.TryGetValue(item, out var i)) return false;
-        Bag[item] = i with { Block = SalvageBlock.Gem };
-        return true;
-    }
+    /// <summary>A gem goes into the item (a player at a forge, another mod by code): nothing holds it.</summary>
+    public void Socket(EntityId item) => Bag[item] = Bag[item] with { Block = SalvageBlock.Gem };
 
     public EntityId Add(uint entity, int runes, SalvageBlock block = SalvageBlock.None)
     {
@@ -389,58 +398,93 @@ public sealed class SalvageJobsTests
         Assert.Equal(SalvageBlock.None, SalvageServer.Showing([Row(a)], j)[0].Block);
     }
 
-    // ---------------------------------------------------------------- 0.2.21 review: no gem into gear being salvaged
+    // ---------------------------------------------------------------- 0.2.21 review: the take itself refuses a gem
 
     [Fact]
-    public void A_gem_socketed_at_a_forge_while_the_take_is_out_is_refused_and_never_lost()
+    public void A_gem_socketed_while_the_take_is_out_keeps_the_item_with_its_gem()
     {
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
         w.HoldTakes = true;
         j.Enqueue(Player, [a], outs.Add);                          // checked a last time; Kiln takes it in the next step
-        Assert.False(w.Forge(a, j));                               // the player's forge action comes in meanwhile
-        w.TakeAnswers();
+        w.Socket(a);                                               // a gem goes in meanwhile: nothing holds the forge
+        w.TakeAnswers();                                           // Kiln's checked take reads the gem slot inside the take
         Assert.Empty(w.GemsLost);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(["GemSocketed"], w.Refusals);
+        Assert.Equal(0, w.Runes);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.Null(w.Tickets[a]);
+        Assert.Equal(new SalvageOutcome(0, 0, 1, SalvageBlock.Changed), Assert.Single(outs));
+    }
+
+    [Fact]
+    public void A_rule_s_salvage_without_a_checked_take_takes_nothing()
+    {
+        // an older Kiln, or Kiln says checked takes do not run here: a rule's item stays (its rule marked it already)
+        var (w, j, outs) = Rig();
+        w.CheckedTakes = false;
+        var a = w.Add(10, 9);
+        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(["Unavailable"], w.Refusals);
+        Assert.Equal([true], w.TakesAsked);                        // asked as checked only
+        Assert.Equal(0, w.Runes);
+        Assert.Empty(j.Ledger.Entries);
+    }
+
+    [Fact]
+    public void A_salvage_the_player_asks_for_takes_as_before_without_a_checked_take()
+    {
+        var (w, j, outs) = Rig();
+        w.CheckedTakes = false;
+        var a = w.Add(10, 9);
+        j.Enqueue(Player, [a], outs.Add);
         Assert.False(w.Bag.ContainsKey(a));
+        Assert.Equal([false], w.TakesAsked);
         Assert.Equal(9, w.Runes);
     }
 
+    // ---------------------------------------------------------------- 0.2.21 review: a rule's item must still be ground loot
+
     [Fact]
-    public void A_gem_socketed_while_the_runes_are_checked_is_refused()
+    public void A_rule_s_item_that_is_no_longer_ground_loot_when_it_starts_is_not_taken()
     {
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
-        var socketed = true;
-        w.DuringFits = () => socketed = w.Forge(a, j);
-        j.Enqueue(Player, [a], outs.Add);
-        Assert.False(socketed);
-        Assert.Empty(w.GemsLost);
-        Assert.Equal(1, outs[0].Salvaged);
+        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, _ => false);   // it went through a chest since the rule ruled
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(0, w.FitsAsked);
+        Assert.Empty(w.TakesAsked);
+        Assert.Equal(new SalvageOutcome(0, 0, 1, SalvageBlock.Changed), Assert.Single(outs));
+        Assert.Contains(w.Lines, l => l.Contains("no longer ground loot a rule may salvage"));
     }
 
     [Fact]
-    public void Items_waiting_in_a_request_are_guarded_and_let_go_once_done_or_skipped()
+    public void A_rule_s_item_that_stops_being_ground_loot_while_its_runes_are_checked_is_not_taken()
     {
         var (w, j, outs) = Rig();
         var a = w.Add(10, 9);
-        var b = w.Add(11, 20);
-        var kept = w.Add(12, 5, SalvageBlock.Kept);
-        var other = w.Add(13, 5);
-        w.HoldTakes = true;
-        j.Enqueue(Player, [a, kept, b], outs.Add);
-        Assert.True(j.Guarded(a));                                 // its take is out
-        Assert.True(j.Guarded(b));                                 // waits for its turn
-        Assert.True(j.Guarded(kept));
-        Assert.False(j.Guarded(other));                            // not in any request
-        Assert.True(w.Forge(other, j));
-        w.TakeAnswers();                                           // a goes; kept is skipped; b's take is out
-        Assert.False(j.Guarded(kept));
-        Assert.True(j.Guarded(b));
-        Assert.False(w.Forge(b, j));
-        w.TakeAnswers();
-        Assert.False(j.Guarded(b));
-        Assert.True(w.Forge(kept, j));                             // skipped: the forge is the player's again
-        Assert.Empty(w.GemsLost);
-        Assert.Equal(new SalvageOutcome(2, 29, 1, SalvageBlock.Kept), Assert.Single(outs));
+        var ground = true;
+        w.DuringFits = () => ground = false;                       // a chest round trip while the fit check is out
+        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, _ => ground);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(1, w.FitsAsked);
+        Assert.Empty(w.TakesAsked);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.Equal(new SalvageOutcome(0, 0, 1, SalvageBlock.Changed), Assert.Single(outs));
+    }
+
+    [Fact]
+    public void A_rule_s_item_still_ground_loot_is_taken_by_a_checked_take()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        var asked = new List<ItemKey>();
+        j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, k => { asked.Add(k); return true; });
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.Equal([true], w.TakesAsked);
+        Assert.Equal([new ItemKey(a, 0), new ItemKey(a, 0)], asked);   // as it starts and right before its take
+        Assert.Equal(9, w.Runes);
     }
 }

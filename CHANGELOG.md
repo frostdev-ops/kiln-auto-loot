@@ -18,8 +18,8 @@
   the rule's action is to salvage, and you salvage it there when you like. The server cannot prove in every case that
   such a piece was never yours: you or another player may have put it in there, also before a server restart or right
   after joining, and salvage destroys items. The action is now called "Salvage ground loot at once": only gear you pick
-  up loose from the ground is turned into runes at once (Kiln 0.2.0-dev.32.11 or newer, below). With an older Kiln the
-  rules only mark.
+  up loose from the ground, and only while nothing else has happened to that piece, is turned into runes at once (Kiln
+  0.2.0-dev.32.11 or newer, below). With an older Kiln the rules only mark.
 - **Salvage rules only touch gear they can name exactly as world loot.** Salvage destroys items, so a rule now acts on
   a piece only when the server knows that very item (its item entity and Kiln's stamp on it) came out of world loot:
   off the ground (below), or out of a world chest or corpse (marked only): one Auto Loot moved, or one in a chest or
@@ -38,6 +38,16 @@
   and gear out of a grave, a chest, a corpse or another player's hands never counts as ground loot. With an older Kiln
   gear from the ground is left to you. `kiln.log` says at each world's start which way it goes (`items received: on`
   or `items received: off`, with the reason).
+- **A piece is ground loot only while nothing else happens to it.** Put into a chest (yours or a world one) and taken
+  back, moved back by Auto Loot, or in another player's hands even for a moment, it is only marked from then on, also
+  when its salvage was already waiting: the salvage asks again right before the take, and the piece stays, marked.
+- **A pickup from a loose item a mod dropped is only marked.** The game's pickup of a loose item looks the same
+  whoever dropped it, and a mod may have made that item from gear it took off a player. The server follows every loose
+  item any mod drops through Kiln (also those of earlier sessions Kiln still lists, and loot a mod's loot table drops)
+  and only marks what is picked up from one; when it cannot follow them, it only marks every ground pickup. What it cannot see: a loose item dropped by a
+  loader outside Kiln, or one a mod dropped through Kiln without Kiln's list of spawns in an earlier session and that
+  still lies in the world. A pickup of one of those still counts as ground loot. `kiln.log` says at each world's start
+  whether mod drops are followed (`salvage spawns: followed` or `salvage spawns: not followed`).
 - Each piece of gear meets the rules once: one that was ruled, or left your bag before it settled, is not taken in
   again when it comes back through world loot later, nor is one that was still settling when you left the server.
 - **Your own gear isn't marked when it comes back out of world loot**: a sword you carried (or just crafted or
@@ -45,11 +55,14 @@
   out by hand, and so is a piece another player took out of a world chest and put back. With Kiln 0.2.0-dev.32.11 or
   newer the server also counts gear you received a moment ago. The server remembers this until it restarts; after a
   restart such a sword may be marked, never salvaged. Nothing is saved on your items for it.
-- **A gem can no longer be lost to salvage.** A gem put into an item at a Shroud Forge while the item waited to be
-  salvaged, or while it was being taken, went with the item (0.2.20 too). Now the forge refuses that action until the
-  item is done; nothing is paid and the gem stays where it was (`kiln.log`: `salvage forge guard: on`). A server whose
-  Kiln cannot hold forge actions says `salvage forge guard: off` with the reason; there the item is still checked for a
-  gem right before its take.
+- **Salvage takes gear with Kiln's checked take (Kiln 0.2.0-dev.32.11 or newer).** A gem put into an item (at a Shroud
+  Forge, or by a mod) in the moment between the server's last check and the take itself went with the item (0.2.20
+  too). Kiln's checked take reads the item's gem slot again inside the take and takes nothing when a gem is in it or it
+  cannot read it: the item stays, with its gem, and a rule's item stays marked. The salvage rules salvage only with the
+  checked take. **On an older Kiln** (or where Kiln says its checked take does not run) the rules only mark, and a
+  salvage you ask for in the Salvage tab takes as in 0.2.20: the item is still checked for a gem right before its take,
+  but a gem put in during the step before the game runs the take still goes with it. `kiln.log` says at each world's
+  start which way it goes (`salvage takes: checked` or `salvage takes: plain`, with the reason).
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
   longer marked or salvaged a moment later; a salvage you asked for that is still running stops before its next item
   when the server switches salvage off, and takes nothing more (runes already owed are still paid; a 0.2.20 game shows
@@ -61,8 +74,8 @@
 - Gather focus (F11) learns the item you took by hand only from what you took: the same item arriving from a chest
   Auto Loot empties at that moment no longer counts as your pick, and two quick hand takes of the same item no longer
   lose the first.
-- Requires Kiln 0.2.0-dev.31.35 or later (unchanged). For Loot Leveler to see the gear, and for the salvage rules to
-  take gear from the ground, the server needs Kiln 0.2.0-dev.32.11 or newer (your own game when you host). The updated game needs 0.2.0-dev.32.8 or later in the game and
+- Requires Kiln 0.2.0-dev.31.35 or later (unchanged). For Loot Leveler to see the gear, for the salvage rules to take
+  gear from the ground, and for salvage's checked take, the server needs Kiln 0.2.0-dev.32.11 or newer (your own game when you host). The updated game needs 0.2.0-dev.32.8 or later in the game and
   0.2.0-dev.32.4 or later on a dedicated server (unchanged).
 
 ## 0.2.20

@@ -30,6 +30,8 @@ internal sealed class SalvageServer
     private readonly Action<string> _log;
     private long _nextSettleMs;
     private SalvageIntake? _intake;   // world gear for the rules, each piece once and only by its exact identity
+    private ModSpawns? _spawns;       // what mods spawned through Kiln: a ground pickup from one is no proof of loot
+    private long _nextTrackedMs;
     private SalvageAutoRules? _rules;
     private long _nextHandMs;
     private ulong _step;   // the sim step of the last tick
@@ -57,6 +59,17 @@ internal sealed class SalvageServer
     /// the world's start): the rules also take ground pickups (<see cref="Received"/>).</summary>
     public bool ReceivedEventsOn { get; set; }
 
+    /// <summary>Kiln's EntitySpawnedEvent is subscribed (<see cref="Spawned"/>): ground pickups can be told from loose
+    /// items mods spawned. Without it every pickup's source is unknown and the rules only mark.</summary>
+    public bool SpawnsFollowed { get; set; }
+
+    /// <summary>Spawns checked against the world per tick (ModSpawns.Sweep).</summary>
+    internal const int SpawnSweepBudget = 32;
+
+    /// <summary>How often Kiln's list of what it spawned (Spawn.Tracked: earlier sessions, ids found again after a
+    /// restart) is read again.</summary>
+    internal const long TrackedEveryMs = 5_000;
+
     /// <summary>At the world's start. The key is declared once per process.</summary>
     public void StartWorld()
     {
@@ -71,9 +84,15 @@ internal sealed class SalvageServer
         _checks.Clear();
         _last.Clear();
         _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
+        _spawns = new ModSpawns(_clock);
+        _nextTrackedMs = 0;
+        // a rule's salvage: taken only by Kiln's checked take, and only while the item is still ground loot of this player
+        // (asked again right before the take: a chest round trip meanwhile ends it)
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
-            (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome), _log);
+            (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome,
+                k => _intake?.MaySalvage(player, k) == true),
+            () => CheckedTakes.Available, _log);
         var b = _world.Balancing;
         _log(b is null ? "salvage: the game's BalancingTable could not be read: salvage is off in this world"
             : $"salvage: yield data seed {b.Seed}, creep {b.Creep}, trash {b.TrashStart}..{b.TrashEnd}, factors {b.WeaponsShield}/{b.Armor}/{b.Rings}, rune item {_world.RuneItem}");
@@ -91,6 +110,7 @@ internal sealed class SalvageServer
         _jobs = null;
         _world = null;
         _intake = null;
+        _spawns = null;
         _rules = null;
     }
 
@@ -155,7 +175,49 @@ internal sealed class SalvageServer
         }
         RunChecks();
         HandTakes();
+        FollowSpawns();
         Settle();
+    }
+
+    /// <summary>A mod spawned this entity through Kiln (EntitySpawnedEvent).</summary>
+    public void Spawned(EntityId entity) => _spawns?.Spawned(entity);
+
+    /// <summary>What mods spawned through Kiln: its own list now and then (spawns of earlier sessions, found again after a
+    /// restart), and the ones gone for long enough forgotten.</summary>
+    private void FollowSpawns()
+    {
+        if (_spawns is null) return;
+        if (_clock.NowMs >= _nextTrackedMs)
+        {
+            _nextTrackedMs = _clock.NowMs + TrackedEveryMs;
+            bool read;
+            try
+            {
+                foreach (var t in Spawn.Tracked)
+                    if (t.IsLive) _spawns.Spawned(t.Entity);
+                read = true;
+            }
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
+            {
+                if (_spawns.Following) _log($"salvage: Kiln's list of spawns does not read ({e.Message}); the rules only mark ground pickups");
+                read = false;
+            }
+            _spawns.Following = SpawnsFollowed && read;
+        }
+        _spawns.Sweep(Exists, SpawnSweepBudget);
+    }
+
+    /// <summary>kiln.log's line at a world's start: whether ground pickups can be told from loose items mods spawned.
+    /// <paramref name="error"/>: why subscribing to EntitySpawnedEvent failed, if it did.</summary>
+    internal static string SpawnsLine(string? error) => error is null
+        ? "salvage spawns: followed (EntitySpawnedEvent, Spawn.Tracked): a pickup from a loose item a mod spawned through " +
+          "Kiln is only marked; loose items spawned outside Kiln cannot be told from the game's"
+        : $"salvage spawns: not followed (could not subscribe: {error}): the salvage rules only mark ground pickups";
+
+    private static bool? Exists(EntityId entity)
+    {
+        try { return Spawn.Exists(entity); }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { return null; }
     }
 
     /// <summary>A player opened something (a chest's screen): a world chest's gear is followed for 2 minutes, so what
@@ -267,37 +329,6 @@ internal sealed class SalvageServer
     internal static SalvageRow[] Showing(SalvageRow[] rows, SalvageJobs jobs) =>
         rows.Select(r => jobs.Taking(new EntityId((uint)r.Token)) ? r with { Block = SalvageBlock.Salvaging } : r).ToArray();
 
-    // ---------------------------------------------------------------- the forge: no gem into an item being salvaged
-
-    /// <summary>A player's own forge action, before the game runs it (Kiln's GemCraftingEvent, capability gems.craft: the
-    /// game holds it for a step while someone listens). One on an item salvage works on (queued, being checked, its take
-    /// out: <see cref="SalvageJobs.Guarded"/>) is refused, so no gem goes into it before Kiln runs its take (which does not
-    /// look at gems). Nothing is paid and nothing moves; the forge screen shows the inventory again at its next update.</summary>
-    public void Crafting(GemCraftingEvent e)
-    {
-        if (_jobs is null || e.Canceled || !Refuses(_jobs, e.Carrier.Entity.Id)) return;
-        e.Cancel();
-        _log($"salvage: player {e.Player}'s forge action ({e.Action}) on {e.Carrier.Entity.Id} refused: that item is being salvaged");
-    }
-
-    /// <summary>Whether a forge action on <paramref name="carrier"/> (the item with the socket) is refused now.</summary>
-    internal static bool Refuses(SalvageJobs jobs, EntityId carrier) => jobs.Guarded(carrier);
-
-    /// <summary>kiln.log's line at a world's start: whether players' forge actions reach Auto Loot (capability
-    /// gems.craft). <paramref name="error"/>: why subscribing failed, if it did.</summary>
-    internal static string ForgeLine(string? error)
-    {
-        string? off = error is not null ? $"could not subscribe: {error}" : null;
-        if (off is null)
-        {
-            try { off = Capabilities.Is("gems.craft") ? null : Capabilities.Why("gems.craft"); }
-            catch (Exception e) when (e is InvalidOperationException or KilnUnavailableException) { off = e.Message; }
-        }
-        return off is null
-            ? "salvage forge guard: on (gems.craft): a forge action on gear being salvaged is refused until its take answers"
-            : $"salvage forge guard: off ({off}): a gem put in at a forge while an item's take is out goes with it";
-    }
-
     // ---------------------------------------------------------------- gear from the world, rules
 
     // world loot: what Auto Loot's tables take, and world loot it leaves to the player (locked chests, camp heaps)
@@ -332,17 +363,17 @@ internal sealed class SalvageServer
 
     /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
     /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup") goes to the rules once it
-    /// settled. Anything else is left: gear out of another inventory (Auto Loot's move results and the followed world loot
-    /// cover world chests and corpses), crafting, and gear any mod gives (Loot Leveler's copies included). Every piece
-    /// any player receives, however, is in the items' history from then on: put into world loot and taken out again it
-    /// is still theirs, also before the next 500 ms note.</summary>
+    /// settled, as ground loot a rule may salvage when no mod spawned the loose item (ReceivedEvents.SourceOf). Anything
+    /// else is left: gear out of another inventory (Auto Loot's move results and the followed world loot cover world chests
+    /// and corpses), crafting, and gear any mod gives (Loot Leveler's copies included). Every piece any player receives,
+    /// however, is in the items' history from then on, and any arrival but its own pickup ends its ground eligibility: put
+    /// into a chest or another player's hands and taken back it is chest gear, also before the next 500 ms note.</summary>
     public void Received(ReceivedItem r)
     {
         if (!ReceivedEventsOn || _world is null || _intake is null || !r.Player.IsPlayer) return;
-        if (ReceivedEvents.How(r) is { } how && Ready() == SalvageReady.Ready &&
-            SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count > 0)
-            _intake.Received(r.Player, r.Item, r.Step, how);
-        _intake.Carried(r.Player, r.Item, r.Step);   // after its own check: this arrival is no sighting from before it
+        var pickup = ReceivedEvents.How(r) is { } how && Ready() == SalvageReady.Ready &&
+                     SalvageRules.Parse(_settingsOf(r.Player).SalvageRules).Count > 0 ? how : null;
+        _intake.Receive(r.Player, r.Item, r.Step, pickup, ReceivedEvents.SourceOf(r, _spawns));
     }
 
     public void Left(EntityId player)

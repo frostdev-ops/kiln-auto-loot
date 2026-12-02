@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Salvage's Kiln calls: the player's backpack gear with its facts (Items.Read, PerkContainerNew and Level through
 // World, the gem through Gems, marks through InstanceData), the yield's game data (SalvageData), and the take / give
-// requests (the take through TakeCall, the one call that destroys gear; Items.Give). Tick thread, server world only.
+// requests (the take through TakeCall, the one call that destroys gear: Kiln's checked take where Kiln has it,
+// CheckedTakes; Items.Give). Tick thread, server world only.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
 using KilnAutoLoot.Server.GameData;
 
 namespace KilnAutoLoot.Server;
+
+/// <summary>How a salvage take runs: Kiln's checked take, its plain take, or none (nothing is taken).</summary>
+internal enum TakeWay { Checked, Plain, None }
 
 internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, Action<string> log)
     : ISalvageWorld, ISalvageReads
@@ -264,13 +268,13 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         fits(ok);
     }
 
-    public void Take(SalvageItem item, Action<bool> done) => _ = TakeAsync(item, done);
+    public void Take(SalvageItem item, bool checkedOnly, Action<bool> done) => _ = TakeAsync(item, checkedOnly, done);
 
     /// <summary>The take: the item is checked a last time right before the one call that destroys it (TakeCall), in the
     /// same tick: this very item (entity and stamp) in the same backpack slot, still free to go (no gem, not kept, worn or
-    /// moved) and worth the same runes. Anything else, a refusal included (a checked take that cannot read the gem
-    /// socket), is no take.</summary>
-    private async Task TakeAsync(SalvageItem item, Action<bool> done)
+    /// moved) and worth the same runes. Anything else, a refusal included (GemSocketed, SlotChanged, Refused, Unavailable:
+    /// the item stays), is no take: only Done took it.</summary>
+    private async Task TakeAsync(SalvageItem item, bool checkedOnly, Action<bool> done)
     {
         bool ok = false;
         try
@@ -283,9 +287,9 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
                     log($"salvage: {item.Name} changed right before its take ({(now.Key != item.Key ? SalvageBlock.Changed : now.Block)}); it is not taken");
                 else
                 {
-                    var r = await TakeCall(item.Holder, slot);
-                    ok = r.Status == ItemsStatus.Done;
-                    if (!ok) log($"salvage: the take of {item.Name} was refused ({r.Status}); it is not taken");
+                    var r = await TakeCall(item.Holder, slot, checkedOnly, CheckedTakes.Available);
+                    ok = Took(r);
+                    if (!ok) log($"salvage: the take of {item.Name} was refused ({CheckedTakes.Name(r.Status)}); it is not taken");
                 }
             }
         }
@@ -293,11 +297,33 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         done(ok);
     }
 
-    /// <summary>The one Kiln call that destroys gear for salvage: everything in the slot as read (the same item entity).
-    /// Kiln runs it in the next sim step; it does not look at the gem socket, so a gem the game puts in before then would
-    /// go with the item (SalvageServer.Crafting refuses players' forge actions on it meanwhile). Kiln's checked take, which
-    /// looks at the socket inside the take itself and refuses when it cannot read it, replaces this one call.</summary>
-    private static Task<ItemsResult> TakeCall(EntityId holder, InventorySlot slot) => Items.TakeSlot(holder, slot);
+    /// <summary>The one Kiln call that destroys gear for salvage: everything in the slot as read (the same item entity),
+    /// run by Kiln in the next sim step. With <paramref name="available"/> (Items.CheckedTakesAvailable) Kiln's checked
+    /// take, which reads the gem slot again inside the take and takes nothing when a gem is in it or it cannot read it.
+    /// Without it a rule's take (<paramref name="checkedOnly"/>) is refused here (Unavailable: the item stays, marked by
+    /// its rule), and a player's own salvage runs Kiln's plain take as in 0.2.20, which does not look at the gem slot (a
+    /// gem socketed in the step before it goes with the item).</summary>
+    private static Task<ItemsResult> TakeCall(EntityId holder, InventorySlot slot, bool checkedOnly, bool available) =>
+        WayOf(checkedOnly, available) switch
+        {
+            TakeWay.Checked => CheckedTakes.Take(holder, slot),
+            TakeWay.Plain => Items.TakeSlot(holder, slot),
+            _ => Task.FromResult(NoCheckedTake(holder, slot)),
+        };
+
+    /// <summary>How a take runs (<see cref="TakeCall"/>): checked where Kiln has it, else plain for a player's own salvage
+    /// and none for a rule's.</summary>
+    internal static TakeWay WayOf(bool checkedOnly, bool available) =>
+        available ? TakeWay.Checked : checkedOnly ? TakeWay.None : TakeWay.Plain;
+
+    /// <summary>Whether a take took the item: only Done. GemSocketed (a gem in it), SlotChanged (another item or place),
+    /// Refused (a gem slot Kiln cannot read, the game's refusal), Unavailable and anything else: the item stays.</summary>
+    internal static bool Took(ItemsResult r) => r.Status == ItemsStatus.Done;
+
+    /// <summary>A rule's take where Kiln has no checked take: Unavailable, nothing taken.</summary>
+    internal static ItemsResult NoCheckedTake(EntityId holder, InventorySlot slot) =>
+        new(ItemsStatus.Unavailable, holder, slot.Item, (int)slot.Count, 0, [],
+            $"no checked take (needs Kiln {CheckedTakes.KilnVersion} or newer): a rule only marks", 0, 0, false);
 
     public void Give(EntityId holder, uint item, int count, Action<bool> done) => _ = GiveAsync(holder, item, count, done);
 

@@ -11,6 +11,15 @@
 // piece it replaced (Loot Leveler's levelled copy of looted gear is left to the player until Kiln links a copy to that
 // piece).
 //
+// Mod is the mod of the inventory transaction, not of whoever made the loose item: a mod may have spawned it (from gear
+// it took off a player, say), and the game's own pickup of it is World with no mod. So a pickup is ground loot a rule may
+// salvage only when the loose item is not one a mod spawned through Kiln (SourceOf: ModSpawns follows Kiln's
+// EntitySpawnedEvent and its list of spawns); one a mod spawned, or one nothing can tell about, is marked at most. Kiln is
+// asked for the loose item's origin on the event itself; SourceOf is the one place that reads it once it is there.
+// What neither can see: a loose item spawned outside Kiln (another loader, a native mod), and one a mod spawned through
+// Kiln without Kiln's list (NoTrack) in an earlier session that still lies in the world: a pickup of one of those reads as
+// the game's.
+//
 // This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable,
 // so both are bound once by reflection (the event's shape checked property by property) and the handler is subscribed
 // through Events.On<T> with the bound type. On an older Kiln the type is not there (Installed false): nothing is
@@ -146,6 +155,11 @@ internal static class ReceivedEvents
         // the game's own pickup: it made the item from the loose one it names, and sent its pickup notice for it
         return r.Kind == ReceivedFrom.World && r.Pickup && !r.Source.IsNone ? Pickup : null;
     }
+
+    /// <summary>Who made the loose item this pickup came from (its Source): a mod through Kiln (<paramref name="spawns"/>),
+    /// the game, or unknown (spawns not followed). The seam for the origin Kiln is asked to put on the event: when it is
+    /// there, it answers here first.</summary>
+    internal static LooseSource SourceOf(ReceivedItem r, ModSpawns? spawns) => spawns?.SourceOf(r.Source) ?? LooseSource.Unknown;
 
     /// <summary>kiln.log's line at a world's start: whether the salvage rules see ground pickups.
     /// <paramref name="error"/>: why subscribing failed, if it did.</summary>

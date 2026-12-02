@@ -289,6 +289,68 @@ public enum SalvageOrigin
     Ground,
 }
 
+/// <summary>Who made the loose item a ground pickup came from (its source entity).</summary>
+public enum LooseSource
+{
+    /// <summary>Nothing says (spawns cannot be followed here): a rule marks the pickup at most.</summary>
+    Unknown,
+    /// <summary>Not one Kiln spawned for a mod: the game's own (a loot drop, a plant). A rule may salvage the pickup.</summary>
+    Game,
+    /// <summary>One a mod spawned through Kiln (Spawn.Item or any other Kiln spawn): it may hold gear a mod took from a
+    /// player and made loose again, so a rule marks the pickup at most.</summary>
+    Mod,
+}
+
+/// <summary>The entities mods spawned through Kiln in this world (Kiln's EntitySpawnedEvent, posted for every Kiln spawn of
+/// any mod, and Kiln's list of what it spawned, which outlives a restart). A ground pickup names the loose item it came
+/// from, usually gone by then: one of these is no proof of loot. An entity is forgotten only once it was gone for
+/// <see cref="KeepGoneMs"/> (the pickup's event comes a step after the pickup), so an id the game hands out again
+/// meanwhile is a mod's for that time (salvage then only marks). Spawns outside Kiln (another loader) are not seen.</summary>
+public sealed class ModSpawns(IClock clock)
+{
+    public const long KeepGoneMs = 60_000;
+
+    private readonly Dictionary<EntityId, long> _spawned = new();   // entity, and since when it is gone (0: not seen gone)
+    private readonly List<EntityId> _sweep = [];
+    private int _sweepAt;
+
+    /// <summary>Spawns are followed here (the event is subscribed): false makes every source <see cref="LooseSource.Unknown"/>.</summary>
+    public bool Following { get; set; }
+
+    public int Count => _spawned.Count;
+
+    /// <summary>A mod spawned this entity through Kiln (or Kiln lists it as one of its spawns).</summary>
+    public void Spawned(EntityId entity)
+    {
+        if (!entity.IsNone) _spawned[entity] = 0;
+    }
+
+    /// <summary>Who made the loose item <paramref name="source"/>.</summary>
+    public LooseSource SourceOf(EntityId source) =>
+        !Following || source.IsNone ? LooseSource.Unknown : _spawned.ContainsKey(source) ? LooseSource.Mod : LooseSource.Game;
+
+    /// <summary>Checks up to <paramref name="budget"/> spawned entities, in turn: one Kiln says is gone (<paramref name="exists"/>
+    /// false) is forgotten once it was gone for <see cref="KeepGoneMs"/>; true or null (unknown) keeps it.</summary>
+    public void Sweep(Func<EntityId, bool?> exists, int budget)
+    {
+        var now = clock.NowMs;
+        for (var n = 0; n < budget && _spawned.Count > 0; n++)
+        {
+            if (_sweepAt >= _sweep.Count)
+            {
+                _sweep.Clear();
+                _sweep.AddRange(_spawned.Keys);
+                _sweepAt = 0;
+            }
+            var e = _sweep[_sweepAt++];
+            if (!_spawned.TryGetValue(e, out var goneSince)) continue;
+            if (exists(e) != false) _spawned[e] = 0;
+            else if (goneSince == 0) _spawned[e] = Math.Max(now, 1);
+            else if (now - goneSince >= KeepGoneMs) _spawned.Remove(e);
+        }
+    }
+}
+
 /// <summary>One particular item: its item entity and the stamp kiln.items gave it (ItemInstanceRef.Entity.Serial; 0 when
 /// item instances are off). The game hands a freed item entity id to the next new item; the stamp tells the two apart.
 /// Salvage destroys items, so the rules only ever take an item by both.</summary>
@@ -437,6 +499,10 @@ public sealed class SalvageSettle(IClock clock)
 /// after the commit it names, so a sighting in the event's own step rejects it too: missing a new piece is acceptable,
 /// ruling an owned one is not. This history is kept in memory for this server session only: it keeps the marks of gear
 /// out of chests and corpses sensible, and those are never salvaged by a rule (SalvageOrigin).
+/// It also holds which items a rule may still salvage: ground loot (<see cref="Ground"/>), each for the player whose pickup
+/// it was, only while nothing else happens to that very item. Any other arrival of it (out of a chest, by Auto Loot, from
+/// another player), a sighting in world loot or in another player's hands, or a look at its player's inventories without
+/// it ends that for good (<see cref="NotGround"/>): it is mark-only from then on, whatever the rules queued already.
 /// What is remembered lasts exactly as long as the item: it ends only when the item is known to be gone (salvaged here,
 /// its entity no longer exists or now names another item: <see cref="Sweep"/>, or its id seen carried with a newer
 /// stamp), never because it got old, so missing history never reads as new loot.</summary>
@@ -447,12 +513,14 @@ public sealed class SalvageIdentities
         public ulong? Seen;     // the first sim step it was seen carried in
         public ulong Order;     // that first sighting's place among all sightings (1, 2, ...); 0: never seen carried
         public bool Ruled, Done;
+        public bool NoGround;   // it was ground loot and something else happened to it: never ground loot again
     }
 
     private ulong _sightings;   // how many first sightings there were: the history's mark
 
     private readonly Dictionary<ItemKey, Entry> _items = new();
     private readonly Dictionary<EntityId, List<ulong>> _stamps = new();   // the stamps remembered for each entity id
+    private readonly Dictionary<ItemKey, EntityId> _ground = new();        // ground loot a rule may salvage, by whose pickup
     private readonly List<ItemKey> _sweep = [];                            // this round of the sweep, in turn
     private int _sweepAt;
 
@@ -470,6 +538,7 @@ public sealed class SalvageIdentities
 
     private void Remove(ItemKey k)
     {
+        _ground.Remove(k);
         if (!_items.Remove(k)) return;
         if (_stamps.TryGetValue(k.Entity, out var stamps) && stamps.Remove(k.Stamp) && stamps.Count == 0) _stamps.Remove(k.Entity);
     }
@@ -521,6 +590,36 @@ public sealed class SalvageIdentities
     /// <summary>This very item was seen carried at any time so far (asked while it lies in world loot: any sighting
     /// comes from before it went in).</summary>
     public bool SeenCarried(ItemKey item) => _items.TryGetValue(item, out var e) && e.Order != 0;
+
+    /// <summary>This item came off the ground into <paramref name="player"/>'s inventories (Kiln's items-received event: the
+    /// game made it at that pickup, from a loose item no mod spawned): a rule may salvage it while nothing else happens to
+    /// it. False when it lost that already (it is never ground loot again).</summary>
+    public bool Ground(ItemKey item, EntityId player)
+    {
+        if (item.Entity.IsNone || !player.IsPlayer) return false;
+        var e = Get(item);
+        if (e.NoGround) return false;
+        _ground[item] = player;
+        return true;
+    }
+
+    /// <summary>Something else happened to this very item: no rule salvages it any more, for good (also when it was no
+    /// ground loot yet: a pickup event that came late never makes it one).</summary>
+    public void NotGround(ItemKey item)
+    {
+        if (item.Entity.IsNone) return;
+        _ground.Remove(item);
+        Get(item).NoGround = true;
+    }
+
+    /// <summary>A rule may salvage this very item for <paramref name="player"/>: it is ground loot of their pickup.</summary>
+    public bool IsGround(ItemKey item, EntityId player) => _ground.TryGetValue(item, out var p) && p == player;
+
+    /// <summary>Whose ground loot this item is; null when it is none.</summary>
+    public EntityId? GroundOf(ItemKey item) => _ground.TryGetValue(item, out var p) ? p : null;
+
+    /// <summary>The ground loot of <paramref name="player"/>'s pickups.</summary>
+    public IReadOnlyList<ItemKey> GroundBy(EntityId player) => _ground.Where(g => g.Value == player).Select(g => g.Key).ToList();
 
     /// <summary>The rules take the item now; false when they had it already (once per item).</summary>
     public bool Rule(ItemKey item)

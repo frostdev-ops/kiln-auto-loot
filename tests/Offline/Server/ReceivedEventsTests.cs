@@ -213,4 +213,49 @@ public sealed class ReceivedEventsTests
         Assert.Null(ReceivedEvents.How(Item(mod: "loot-leveler", stamp: 0)));
         Assert.Null(ReceivedEvents.How(Item() with { Player = new EntityId(5000) }));   // no player
     }
+
+    // ---------------------------------------------------------------- who made the loose item
+
+    [Fact]
+    public void A_loose_item_a_mod_spawned_through_Kiln_is_told_from_the_game_s()
+    {
+        var spawns = new ModSpawns(new FakeClock()) { Following = true };
+        Assert.Equal(LooseSource.Game, ReceivedEvents.SourceOf(Item(), spawns));
+        spawns.Spawned(Loose);                                                                          // EntitySpawnedEvent
+        Assert.Equal(LooseSource.Mod, ReceivedEvents.SourceOf(Item(), spawns));
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item() with { Source = EntityId.None }, spawns));
+    }
+
+    [Fact]
+    public void Without_spawns_followed_no_loose_item_is_the_game_s()
+    {
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item(), null));
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item(), new ModSpawns(new FakeClock())));   // not subscribed
+    }
+
+    [Fact]
+    public void A_spawn_is_forgotten_only_once_it_was_gone_for_a_while()
+    {
+        var clock = new FakeClock { NowMs = 1_000 };
+        var spawns = new ModSpawns(clock) { Following = true };
+        spawns.Spawned(Loose);
+        var exists = (bool?)true;
+        spawns.Sweep(_ => exists, 8);
+        Assert.Equal(LooseSource.Mod, spawns.SourceOf(Loose));
+        exists = false;                                                                                 // picked up: gone
+        spawns.Sweep(_ => exists, 8);
+        clock.NowMs += ModSpawns.KeepGoneMs - 1;
+        spawns.Sweep(_ => exists, 8);
+        Assert.Equal(LooseSource.Mod, spawns.SourceOf(Loose));                                          // its pickup's event may come late
+        exists = null;                                                                                  // Kiln cannot tell: kept
+        clock.NowMs += 10;
+        spawns.Sweep(_ => exists, 8);
+        Assert.Equal(1, spawns.Count);
+        exists = false;
+        spawns.Sweep(_ => exists, 8);                                                                   // gone again: the wait starts over
+        clock.NowMs += ModSpawns.KeepGoneMs;
+        spawns.Sweep(_ => exists, 8);
+        Assert.Equal(0, spawns.Count);
+        Assert.Equal(LooseSource.Game, spawns.SourceOf(Loose));
+    }
 }

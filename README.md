@@ -74,10 +74,12 @@ notes run in each player's game.
   into a world chest and take out again isn't marked (the server remembers it until it restarts). On Kiln
   0.2.0-dev.32.11 or newer, loose gear you pick up from the ground meets the rules too, and only that gear can be
   salvaged at once ("Salvage ground loot at once"): Kiln says the game made it at the pickup, so it was nobody's before.
-  Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them exactly. Gear
-  any other mod gives you is left to you as well. Worn gear, the action bar, kept and quest items, gear with a gem and
-  everything in chests are never touched, and a forge refuses a gem for an item while it is being salvaged. Give "Salvage marked gear" a key in Kiln's
-  Keys page if you like (no key by default).
+  It stays ground loot only while nothing else happens to it (into a chest and back, another player's hands: marked
+  from then on), and a pickup from a loose item a mod dropped is only marked. Kiln's checked take reads the gem slot
+  inside the take, so an item with a gem in it is never taken; on an older Kiln the rules only mark. Loot Leveler's
+  levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them exactly. Gear any other mod
+  gives you is left to you as well. Worn gear, the action bar, kept and quest items, gear with a gem and everything in
+  chests are never touched. Give "Salvage marked gear" a key in Kiln's Keys page if you like (no key by default).
 - **Bag-aware**: top up only the stacks you already carry, keep some bag slots free, or stop at a set amount of an item
   or a whole category ("500 wood logs"). Kept slots are backpack slots (the action bar does not count); plants, crops
   and creature piles are still collected while there is room above them.
@@ -128,7 +130,9 @@ Loot Leveler and other mods that react to the game's pickups see the gear Auto L
 those stacks still move, just without the game's pickup notice. `kiln/logs/kiln.log` says at each world's start which
 way it goes (`slot moves: like a pickup` or `slot moves: plain`). The same Kiln lets the salvage rules take gear
 picked up loose from the ground (`items received: on`; with an older Kiln `items received: off`, and that gear is left
-to you).
+to you) and gives salvage its checked take (`salvage takes: checked`; with an older Kiln `salvage takes: plain`, and
+the rules only mark). A loose item dropped by a loader outside Kiln cannot be told from the game's own: a pickup of one
+counts as ground loot.
 
 ## Building
 ```sh
