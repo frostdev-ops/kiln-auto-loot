@@ -70,13 +70,12 @@ notes run in each player's game.
   what can go (marked rows are red) and salvage it in one go, with a confirm that lists the items and the runes. Keep
   protects an item for good. Rules for new gear (off until you add one): weapons, shields, armor, rings or all gear up to
   a rarity and level, marked or salvaged a moment after it arrives, only for gear taken out of world chests and corpses
-  from then on (by Auto Loot or by you), and only the very items that came out of them. On Kiln 0.2.0-dev.32.11 or
-  newer, loose gear picked up from the ground meets the rules too (an item you drop and pick up again counts as a new
-  pickup), and so does Loot Leveler's levelled copy of a piece of world loot it replaced; gear any other mod gives you,
-  and Loot Leveler's copy of gear from your own chest, are left to you (with an older Kiln, ground pickups and Loot
-  Leveler's copies as well). Worn gear, the
-  action bar, kept and quest items, gear with a gem and everything in chests are never touched. Give "Salvage marked
-  gear" a key in Kiln's Keys page if you like (no key by default).
+  from then on (by Auto Loot or by you), and only the very items that came out of them, each once. On Kiln
+  0.2.0-dev.32.11 or newer, loose gear picked up from the ground meets the rules too (an item you drop and pick up
+  again counts as a new pickup). Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot
+  release links them exactly. Gear any other mod gives you is left to you as well. Worn gear, the action bar, kept and
+  quest items, gear with a gem and everything in chests are never touched. Give "Salvage marked gear" a key in Kiln's
+  Keys page if you like (no key by default).
 - **Bag-aware**: top up only the stacks you already carry, keep some bag slots free, or stop at a set amount of an item
   or a whole category ("500 wood logs"). Kept slots are backpack slots (the action bar does not count); plants, crops
   and creature piles are still collected while there is room above them.
@@ -125,9 +124,9 @@ Loot Leveler and other mods that react to the game's pickups see the gear Auto L
 (when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there) only with Kiln
 0.2.0-dev.32.11 or newer on the server (your own game when you host). With an older Kiln Auto Loot works as before:
 those stacks still move, just without the game's pickup notice. `kiln/logs/kiln.log` says at each world's start which
-way it goes (`slot moves: like a pickup` or `slot moves: plain`). The same Kiln lets the salvage rules take Loot
-Leveler's copies of looted gear and gear picked up loose from the ground (`items received: on`; with an older Kiln
-`items received: off`, and those are left to you).
+way it goes (`slot moves: like a pickup` or `slot moves: plain`). The same Kiln lets the salvage rules take gear
+picked up loose from the ground (`items received: on`; with an older Kiln `items received: off`, and that gear is left
+to you).
 
 ## Building
 ```sh

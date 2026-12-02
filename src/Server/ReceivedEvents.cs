@@ -2,13 +2,14 @@
 // Kiln's items received (ItemsReceivedEvent, Kiln 0.2.0-dev.32.11): every item that enters a player's inventories,
 // whoever put it there, with a piece of gear's item entity and stamp (Ref), where it came from (Kind: Inventory, World,
 // Created) and the id of the mod whose Kiln call put it there (Mod; "kiln" for Kiln's own work, null for the game). The
-// salvage rules take two arrivals from it that nothing else names exactly: gear picked up loose from the ground (World,
-// the game's own pickup), and the levelled copy Loot Leveler hands over in place of looted gear (Mod "loot-leveler").
+// salvage rules take one arrival from it that nothing else names exactly: gear picked up loose from the ground (World,
+// the game's own pickup). Gear any mod hands over is never ruled: the event says who gave it, not which looted piece it
+// replaced (Loot Leveler's levelled copy of looted gear is left to the player until Kiln links a copy to that piece).
 //
 // This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable,
 // so both are bound once by reflection (the event's shape checked property by property) and the handler is subscribed
 // through Events.On<T> with the bound type. On an older Kiln the type is not there (Installed false): nothing is
-// subscribed, and those two arrivals are left to the player as before.
+// subscribed, and ground pickups are left to the player as before.
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Kiln;
@@ -47,12 +48,6 @@ internal static class ReceivedEvents
     /// <summary>How the rules name a piece picked up loose from the ground.</summary>
     internal const string Pickup = "pickup";
 
-    /// <summary>How the rules name a levelled copy of looted gear.</summary>
-    internal const string Levelled = "auto loot, levelled";
-
-    /// <summary>The mods whose gear handed to a player is a levelled copy of world loot: Loot Leveler (Nexus mod 322), by
-    /// the id its kiln.mod.json gives it, as Kiln lists it in state/mods.json. Gear any other mod gives is never ruled.</summary>
-    internal static readonly IReadOnlySet<string> LevelingMods = new HashSet<string>(StringComparer.Ordinal) { "loot-leveler" };
 
     /// <summary>The event's type and the properties the rules read, checked against 32.11's shape.</summary>
     internal sealed class Binding(Type @event, Func<bool> ready, PropertyInfo player, PropertyInfo itemEntity, PropertyInfo itemRef,
@@ -136,26 +131,25 @@ internal static class ReceivedEvents
     private static EventSubscription OnType<T>(Action<object> handler) where T : KilnEvent => Events.On<T>(e => handler(e));
 
     /// <summary>How the rules take this arrival: a piece picked up loose from the ground (<see cref="Pickup"/>: Kind World
-    /// with the game's pickup notice, as the game defines a pickup, so also a piece the player dropped and picked up
-    /// again, as in 0.2.20), or a copy a leveling mod handed over (<see cref="Levelled"/>); null for anything else
-    /// (another inventory, crafting, a give by a mod not in <see cref="LevelingMods"/>, Kiln's own work, a plain stack, an
-    /// item with no stamp).</summary>
+    /// with the game's pickup notice, as the game defines a pickup; the game makes the item anew when it is picked up, so
+    /// an item dropped and picked up again is a new pickup, as in 0.2.20); null for anything else: another inventory,
+    /// crafting, a give by any mod (Loot Leveler's copies included) or Kiln's own work, a plain stack, an item with no
+    /// stamp.</summary>
     internal static string? How(ReceivedItem r)
     {
-        if (!r.Player.IsPlayer || r.Item.Entity.IsNone || r.Item.Stamp == 0) return null;
-        if (r.Mod is { } mod) return LevelingMods.Contains(mod) ? Levelled : null;
+        if (!r.Player.IsPlayer || r.Item.Entity.IsNone || r.Item.Stamp == 0 || r.Mod is not null) return null;
         // the game's own pickup: it made the item from the loose one it names, and sent its pickup notice for it
         return r.Kind == ReceivedFrom.World && r.Pickup ? Pickup : null;
     }
 
-    /// <summary>kiln.log's line at a world's start: whether the salvage rules see ground pickups and Loot Leveler's
-    /// copies. <paramref name="error"/>: why subscribing failed, if it did.</summary>
+    /// <summary>kiln.log's line at a world's start: whether the salvage rules see ground pickups.
+    /// <paramref name="error"/>: why subscribing failed, if it did.</summary>
     internal static string Line(bool installed, bool available, string? error) =>
         installed && available && error is null
-            ? $"items received: on ({Capability}): salvage rules also take gear picked up loose from the ground and " +
-              "Loot Leveler's levelled copies of looted gear, each by its exact item entity and stamp"
+            ? $"items received: on ({Capability}): salvage rules also take gear picked up loose from the ground, each by " +
+              "its exact item entity and stamp"
             : $"items received: off ({Why(installed, error)}): salvage rules leave gear picked up loose from the ground " +
-              "and Loot Leveler's copies of looted gear to the player";
+              "to the player";
 
     private static string Why(bool installed, string? error)
     {

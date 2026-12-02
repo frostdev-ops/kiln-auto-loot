@@ -2,7 +2,7 @@
 // 0.2.21: Kiln 0.2.0-dev.32.11's items-received event, bound by reflection (the mod builds on the 0.2.0-dev.31.35 SDK,
 // which has no such type). The binding is checked against a stand-in with 32.11's exact shape; on an older Kiln (this
 // test host's) there is no event, nothing is subscribed and kiln.log says why. Which arrivals the rules take from it:
-// gear picked up loose from the ground and Loot Leveler's copies, nothing any other mod gives.
+// gear picked up loose from the ground, nothing any mod gives (Loot Leveler's copies included).
 using Kiln;
 using Kiln.TestKit;
 using KilnAutoLoot.Core;
@@ -151,7 +151,7 @@ public sealed class ReceivedEventsTests
         Assert.Throws<InvalidOperationException>(() => ReceivedEvents.On(_ => { }));
         var off = ReceivedEvents.Line(false, false, null);
         Assert.StartsWith("items received: off (Kiln 0.2.0-dev.32.11 or newer has the event)", off);
-        Assert.Contains("leave gear picked up loose from the ground and Loot Leveler's copies of looted gear to the player", off);
+        Assert.Contains("leave gear picked up loose from the ground to the player", off);
         Assert.Contains("could not subscribe: refused", ReceivedEvents.Line(true, false, "refused"));
         Assert.StartsWith("items received: on (items.received)", ReceivedEvents.Line(true, true, null));
     }
@@ -173,9 +173,11 @@ public sealed class ReceivedEventsTests
     [InlineData(ReceivedFrom.Inventory)]
     [InlineData(ReceivedFrom.World)]
     [InlineData(ReceivedFrom.Unknown)]
-    public void What_Loot_Leveler_hands_over_is_a_levelled_copy_whatever_its_kind(ReceivedFrom kind)
+    public void What_Loot_Leveler_hands_over_is_never_ruled_whatever_its_kind(ReceivedFrom kind)
     {
-        Assert.Equal("auto loot, levelled", ReceivedEvents.How(Item(kind, "loot-leveler")));
+        // its give says who gave the copy, not which looted piece it replaced: left until Kiln links the two
+        Assert.Null(ReceivedEvents.How(Item(kind, "loot-leveler")));
+        Assert.Null(ReceivedEvents.How(Item(kind, "loot-leveler") with { Pickup = false }));
     }
 
     [Theory]
@@ -183,7 +185,6 @@ public sealed class ReceivedEventsTests
     [InlineData("some-other-mod", ReceivedFrom.World)]
     [InlineData("kiln", ReceivedFrom.Created)]                 // Kiln's own work
     [InlineData("kiln-auto-loot", ReceivedFrom.Inventory)]     // Auto Loot's own move: its result names the gear
-    [InlineData("Loot-Leveler", ReceivedFrom.Created)]         // ids are exact
     public void Gear_any_other_mod_gives_is_never_ruled(string mod, ReceivedFrom kind)
     {
         Assert.Null(ReceivedEvents.How(Item(kind, mod)));

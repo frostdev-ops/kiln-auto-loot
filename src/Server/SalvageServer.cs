@@ -54,7 +54,7 @@ internal sealed class SalvageServer
     }
 
     /// <summary>Kiln's items-received event runs in this world (Kiln 0.2.0-dev.32.11 or newer, subscribed, available at
-    /// the world's start): the rules also take ground pickups and Loot Leveler's copies (<see cref="Received"/>).</summary>
+    /// the world's start): the rules also take ground pickups (<see cref="Received"/>).</summary>
     public bool ReceivedEventsOn { get; set; }
 
     /// <summary>At the world's start. The key is declared once per process.</summary>
@@ -67,10 +67,10 @@ internal sealed class SalvageServer
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
-        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), new SalvageReplacements(_clock), _log);
+        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
-            (player, item) => _jobs?.Enqueue(player, [item.ItemEntity], outcome => _last[player] = outcome), _log);
+            (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome), _log);
         var b = _world.Balancing;
         _log(b is null ? "salvage: the game's BalancingTable could not be read: salvage is off in this world"
             : $"salvage: yield data seed {b.Seed}, creep {b.Creep}, trash {b.TrashStart}..{b.TrashEnd}, factors {b.WeaponsShield}/{b.Armor}/{b.Rings}, rune item {_world.RuneItem}");
@@ -178,6 +178,7 @@ internal sealed class SalvageServer
             if (note && p.State == PlayerState.InGame) _intake.Note(p.Entity, _step);
             if (_intake.Watching(p.Entity)) _intake.Look(p.Entity);
         }
+        _intake.Sweep();   // what the intake remembers of items that are gone since (trashed, salvaged, unloaded)
     }
 
     private bool TicketExists(string ticket)
@@ -270,10 +271,9 @@ internal sealed class SalvageServer
     }
 
     /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
-    /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup"), or a copy Loot Leveler handed
-    /// over once it pairs with the looted piece it replaced ("auto loot, levelled"), goes to the rules once it settled.
-    /// Anything else is left: gear out of another inventory (Auto Loot's move results and the followed world loot cover
-    /// world chests and corpses), crafting, and gear any other mod gives.</summary>
+    /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup") goes to the rules once it
+    /// settled. Anything else is left: gear out of another inventory (Auto Loot's move results and the followed world loot
+    /// cover world chests and corpses), crafting, and gear any mod gives (Loot Leveler's copies included).</summary>
     public void Received(ReceivedItem r)
     {
         if (!ReceivedEventsOn || _world is null || _intake is null || !r.Player.IsPlayer) return;

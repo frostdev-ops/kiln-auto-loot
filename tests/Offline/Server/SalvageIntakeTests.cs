@@ -2,9 +2,9 @@
 // 0.2.21: salvage destroys items, so the automatic rules take only gear the server can name exactly as world loot: a
 // piece in the result of Auto Loot's own slot move, or a piece of world loot the player opened or looted, followed by
 // entity and stamp into their inventories. Nothing is guessed from the slot a pickup landed in, and a piece another mod
-// replaced as it landed (Loot Leveler's copy) is left to the player, unless Kiln 0.2.0-dev.32.11's items-received event
-// names the copy (Loot Leveler's give) or a piece picked up loose from the ground. The rules see each piece once, after
-// it settled, and only while salvage still runs.
+// replaced as it landed (Loot Leveler's copy) is left to the player; Kiln 0.2.0-dev.32.11's items-received event adds
+// gear picked up loose from the ground, never gear a mod gives. The rules see each piece once, after it settled, and
+// only while salvage still runs; a piece that went through once never comes in again.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -43,6 +43,9 @@ public sealed class SalvageIntakeTests
         public IReadOnlyCollection<ItemKey> CarriedKeys(EntityId player) => Slots.Values.Select(s => s.Key).ToHashSet();
 
         public IReadOnlyList<ItemKey> GearKeysIn(EntityId container) => Containers.GetValueOrDefault(container) ?? [];
+
+        public Func<ItemKey, bool?> AliveIs = _ => true;   // Kiln's answer: does this very item still exist?
+        public bool? Alive(ItemKey item) => AliveIs(item);
     }
 
     /// <summary>SalvageServer's glue around the intake: Auto Loot's move results (MovedIn), world loot opened or looted
@@ -64,7 +67,7 @@ public sealed class SalvageIntakeTests
         public Rig()
         {
             Settle = new SalvageSettle(Clock);
-            Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), new SalvageReplacements(Clock), Log.Add);
+            Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Log.Add);
             Rules = new SalvageAutoRules(Intake, () => Ready, _ => Settings, i => i == Ring ? SalvageKind.Rings : SalvageKind.Weapons,
                 (_, item) => Marked.Add(item.Key), (_, item) => Salvaged.Add(item.Key), Log.Add);
         }
@@ -390,8 +393,9 @@ public sealed class SalvageIntakeTests
     [Theory]
     [InlineData(2)]   // the copy keeps the looted piece's rarity
     [InlineData(3)]   // or the copy's rarity changed
-    public void A_copy_Loot_Leveler_hands_over_is_ruled_once(int copyRarity)
+    public void A_copy_Loot_Leveler_hands_over_is_left_to_the_player(int copyRarity)
     {
+        // its give says who gave the copy, not which piece it replaced: left until Kiln links the two
         var rig = new Rig();
         rig.Reads.Put(Landed, Sword, Looted);
         rig.MoveResult();                                          // Auto Loot moves the sword out of a corpse
@@ -400,12 +404,8 @@ public sealed class SalvageIntakeTests
         rig.Reads.Put(Landed, NextSword, Copy, stamp: 4, rarity: copyRarity);
         rig.Step();
         rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler");
-        rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler");
         rig.SettleAll();
-        rig.Received(Copy, stamp: 4, kind: ReceivedFrom.Created, mod: "loot-leveler", step: rig.StepNow);
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);                    // the copy, once; the swapped-out sword is gone
-        Assert.Contains(rig.Log, l => l.Contains("rule marks #19") && l.Contains("(auto loot, levelled)"));
+        Assert.Empty(rig.Marked);
         Assert.Contains(rig.Log, l => l.Contains($"gear {Looted} (auto loot) left before it settled"));
     }
 
@@ -512,141 +512,6 @@ public sealed class SalvageIntakeTests
         Assert.Empty(rig.Marked);
     }
 
-    // ---------------------------------------------------------------- 0.2.21 review: Loot Leveler's copies pair with looted gear
-
-    private const uint Copy2 = 502;
-
-    private static void LevelledCopy(Rig rig, uint entity = Copy, ulong stamp = 4) =>
-        rig.Received(entity, stamp, ReceivedFrom.Created, "loot-leveler");
-
-    [Fact]
-    public void Loot_Leveler_s_copy_of_the_player_s_own_gear_is_never_ruled()
-    {
-        // the player takes their own sword out of storage between two notes and Loot Leveler replaces it: its give
-        // says who gave the copy, not that the piece it replaced was world loot
-        var rig = new Rig();
-        rig.Note();
-        rig.Step(200);
-        rig.Reads.Put(Landed, Sword, Own);                         // out of their own chest: no world loot names it
-        rig.Step();
-        rig.Reads.Take(Own);
-        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4);
-        rig.Step();
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Empty(rig.Marked);
-        Assert.Contains(rig.Log, l => l.Contains($"gear {Copy} from Loot Leveler replaced no looted gear that left"));
-    }
-
-    [Fact]
-    public void A_copy_pairs_with_a_ground_pickup_it_replaced()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.Step();
-        rig.Received(Looted);                                      // picked up loose: world loot for sure
-        rig.Step(100);
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4);
-        rig.Step();
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);
-    }
-
-    [Fact]
-    public void A_copy_pairs_with_followed_world_loot_it_replaced()
-    {
-        var rig = new Rig();
-        rig.Loot(Chest, K(Looted));
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.Notice();                                              // found in the bag: world loot for sure
-        rig.Step(100);
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4);
-        rig.Step();
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);
-    }
-
-    [Fact]
-    public void A_copy_pairs_with_a_looted_piece_already_gone_when_its_move_result_is_read()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4);          // Loot Leveler swapped the sword before the result came
-        rig.MoveResult();                                          // it names sword 500 into this player: gone already
-        rig.Step();
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);
-    }
-
-    [Fact]
-    public void A_copy_given_before_its_piece_leaves_waits_for_it()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveResult();
-        rig.Step();
-        rig.Reads.Put(Other, NextSword, Copy, stamp: 4);
-        LevelledCopy(rig);                                         // the give first
-        rig.SettleFor(250);
-        Assert.Empty(rig.Marked);
-        rig.Reads.Take(Looted);                                    // the take a moment later
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);
-    }
-
-    [Fact]
-    public void Each_looted_piece_pairs_with_one_copy_only()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveResult();
-        rig.Step(100);
-        rig.Reads.Take(Looted);
-        rig.Reads.Put(Landed, NextSword, Copy, stamp: 4);
-        rig.Reads.Put(Other, NextSword, Copy2, stamp: 5);          // a second copy at the same time: of the player's own
-        rig.Step();
-        LevelledCopy(rig);
-        LevelledCopy(rig, Copy2, 5);
-        rig.SettleAll();
-        Assert.Equal([K(Copy, 4)], rig.Marked);
-        Assert.Contains(rig.Log, l => l.Contains($"gear {Copy2} from Loot Leveler replaced no looted gear"));
-    }
-
-    [Fact]
-    public void A_looted_piece_that_left_long_before_the_give_pairs_with_nothing()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveResult();
-        rig.Step(100);
-        rig.Reads.Take(Looted);                                    // the player moved it away
-        rig.SettleFor(SalvageReplacements.WindowMs + 500);
-        rig.Reads.Put(Other, NextSword, Copy, stamp: 4);           // much later, Loot Leveler's copy of something else
-        rig.Step();
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Empty(rig.Marked);
-    }
-
-    [Fact]
-    public void A_looted_piece_the_rules_took_never_pairs_with_a_copy()
-    {
-        var rig = new Rig();
-        rig.Reads.Put(Landed, Sword, Looted);
-        rig.MoveResult();
-        rig.SettleFor(SalvageSettle.SettleMs);                     // settled and marked
-        Assert.Equal([K(Looted)], rig.Marked);
-        rig.Reads.Take(Looted);                                    // then moved away, inside the pairing window
-        rig.Reads.Put(Other, NextSword, Copy, stamp: 4);
-        LevelledCopy(rig);
-        rig.SettleAll();
-        Assert.Equal([K(Looted)], rig.Marked);
-    }
-
     // ---------------------------------------------------------------- 0.2.21 review: a second source, history, reused ids
 
     [Fact]
@@ -675,7 +540,7 @@ public sealed class SalvageIntakeTests
         rig.Received(Own);
         rig.SettleAll();
         Assert.Empty(rig.Marked);
-        Assert.Equal(1, rig.Intake.Sightings);
+        Assert.Equal(1, rig.Intake.Remembered);
     }
 
     [Fact]
@@ -686,7 +551,7 @@ public sealed class SalvageIntakeTests
         rig.Reads.Put(Landed, Ring, 600);
         rig.Note();
         rig.Intake.Destroyed(K(Own));
-        Assert.Equal(1, rig.Intake.Sightings);
+        Assert.Equal(1, rig.Intake.Remembered);
     }
 
     [Fact]
@@ -699,6 +564,89 @@ public sealed class SalvageIntakeTests
         rig.Received(Looted, stamp: 1);                            // and so does a pickup event
         rig.SettleAll();
         Assert.Empty(rig.Marked);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review: once through, never again; bounded
+
+    [Fact]
+    public void A_ruled_piece_that_comes_back_through_world_loot_is_turned_away()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+        rig.Reads.Take(Looted);                                    // the player puts it into a world chest
+        rig.Loot(Chest, K(Looted));                                // and Auto Loot empties that chest again
+        rig.Reads.Put(Other, Sword, Looted);
+        rig.MoveResult(slot: Other);
+        rig.Notice();
+        Assert.False(rig.Settle.Waiting(Player, K(Looted)));       // turned away at the door
+        rig.SettleAll();
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Single(rig.Log, l => l.Contains("rule marks"));
+    }
+
+    [Fact]
+    public void A_piece_that_left_before_it_settled_never_comes_in_again()
+    {
+        var rig = new Rig();
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.MoveResult();
+        rig.Step(100);
+        rig.Reads.Take(Looted);                                    // moved away before it settled
+        rig.SettleAll();
+        rig.Reads.Put(Other, Sword, Looted);                       // and back through world loot later
+        rig.MoveResult(slot: Other);
+        Assert.False(rig.Settle.Waiting(Player, K(Looted)));       // turned away at the door
+        rig.SettleAll();
+        Assert.Empty(rig.Marked);
+    }
+
+    [Fact]
+    public void What_the_intake_remembers_stays_bounded_by_the_items_alive()
+    {
+        // ids handed out one after another, never again; every item but the player's own sword is destroyed outside
+        // Auto Loot (trashed by hand, eaten by another mod) or unloaded when its holder leaves
+        var rig = new Rig();
+        var alive = new HashSet<ItemKey> { K(Own) };
+        rig.Reads.AliveIs = k => alive.Contains(k);
+        rig.Reads.Put(Other, Sword, Own);
+        rig.Note();
+        uint next = 10_000;
+        var most = 0;
+        for (var round = 0; round < 300; round++)
+        {
+            var loot = next++;                                     // world loot: ruled, then trashed by hand
+            rig.Reads.Put(Landed, Sword, loot);
+            alive.Add(K(loot));
+            rig.MoveResult(loot);
+            rig.Step();
+            rig.Note();
+            rig.SettleFor(SalvageSettle.SettleMs);
+            rig.Reads.Take(loot);
+            alive.Remove(K(loot));
+            var visit = next++;                                    // gear carried during a visit, unloaded when they leave
+            rig.Reads.Put(0x3_0000_0700, Ring, visit);
+            alive.Add(K(visit));
+            rig.Step();
+            rig.Note();
+            rig.Reads.Take(visit);
+            alive.Remove(K(visit));
+            rig.Intake.Forget(Player);
+            rig.Intake.Sweep();
+            most = Math.Max(most, rig.Intake.Remembered);
+        }
+        rig.Intake.Sweep();
+        Assert.True(most <= 6, $"remembered up to {most}");
+        Assert.Equal(1, rig.Intake.Remembered);                    // the sword alive all along, never aged out
+        rig.Reads.Take(Own);
+        rig.Reads.Put(Landed, Sword, Own);
+        rig.Step();
+        rig.Received(Own);                                         // it still reads as theirs
+        rig.SettleAll();
+        Assert.Equal(300, rig.Marked.Count);
+        Assert.DoesNotContain(K(Own), rig.Marked);
     }
 }
 

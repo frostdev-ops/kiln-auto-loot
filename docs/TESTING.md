@@ -75,13 +75,12 @@ rules and what a dedicated server can show without a player. Everything below ne
       says `slot moves: like a pickup (items.move.pickup)`. Put an item on the skip list that a world chest or corpse
       holds next to some gear, so it stays and the rest moves stack by stack: the skipped item stays; the gear and
       every other stack that moves show the game's "+N" popup; Loot Leveler raises the gear to your level as it does
-      after the game's own loot-all. With a Salvage rule that takes that gear (kiln.log at the world's start:
-      `items received: on (items.received)`): the piece Loot Leveler replaced logs `left before it settled`, and its
-      levelled copy gets one `salvage: rule ...` line ending `(auto loot, levelled)`, also when its rarity changed; with
-      Loot Leveler off, one `salvage: rule ...` line per piece (`(auto loot)`). Gather focus still works: take one item
-      by hand, F11, only that item is collected. On Kiln 0.2.0-dev.32.10: `slot moves: plain (...)` and
-      `items received: off (...)`, no popup for those stacks, Loot Leveler's copies are never marked, everything else as
-      in 0.2.20.
+      after the game's own loot-all. With a Salvage rule that takes that gear: the piece Loot Leveler replaced logs
+      `left before it settled`, and its levelled copy is never marked, also when its rarity changed (Loot Leveler's
+      levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them exactly); with Loot
+      Leveler off, one `salvage: rule ...` line per piece (`(auto loot)`). Gather focus still works: take one item by
+      hand, F11, only that item is collected. On Kiln 0.2.0-dev.32.10: `slot moves: plain (...)`, no popup for those
+      stacks, everything else as in 0.2.20.
 
 ## 4. Plants and crops
 - [ ] Berry bushes, herbs, fibre and reeds are harvested, each once per visit.
@@ -199,15 +198,16 @@ Use a test world or a copy: salvaged gear is gone. Grep `kiln/logs/kiln.log` for
 - [ ] 0.2.21, items received (Kiln 0.2.0-dev.32.11 or newer; kiln.log at the world's start: `items received: on
       (items.received)`): with a rule on, pick up a loose weapon from the ground: one `rule marks ... (pickup)` line.
       An item you drop and pick up again counts as a new pickup (the game makes it anew at the pickup, as in 0.2.20),
-      and so does a weapon another player dropped: each gets a `(pickup)` line. With Loot Leveler: its copy of looted
-      gear gets one `(auto loot, levelled)` line, also when its rarity changed, never two; its copy of a weapon you take
-      out of your own chest stays unmarked (`replaced no looted gear that left`). Gear another mod gives you (its give
-      command) and gear out of your own chest stay unmarked. On Kiln
-      0.2.0-dev.32.10: `items received: off (Kiln 0.2.0-dev.32.11 or newer has the event)`, and ground pickups and
-      Loot Leveler's copies stay unmarked.
+      and so does a weapon another player dropped: each gets a `(pickup)` line. Loot Leveler's levelled copies don't
+      meet salvage rules yet (a future Kiln/Auto Loot release links them exactly): never marked. Gear another mod gives
+      you (its give command) and gear out of your own chest stay unmarked. A marked weapon you put into a world chest and
+      let Auto Loot take out again gets no second `rule` line. On Kiln 0.2.0-dev.32.10: `items received: off (Kiln
+      0.2.0-dev.32.11 or newer has the event)`, and ground pickups stay unmarked.
 - [ ] 0.2.21, salvage stops: mark ten pieces, salvage them, and switch "Salvage allowed" off in the World tab while
       it runs: the pieces not yet salvaged stay (`salvage stopped before its take: nothing was taken`), the tab says
-      the server switched it off, and runes already owed still arrive.
+      the server switched it off, and runes already owed still arrive. Then, with salvage on, confirm a salvage and hit
+      Keep on one of the items at once: if Keep lands before its turn, that item stays (`changed while its runes were
+      checked (Kept)`).
 - [ ] Key: give "Salvage marked gear" a key in Kiln's Keys page (no default): it opens the confirm.
 - [ ] Save and quit right after a salvage, load again: no item back, no runes twice; kiln.log shows no "open salvage"
       or says how they were settled.

@@ -164,6 +164,16 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         return rows.OrderByDescending(r => (r.Flags & SalvageRowFlags.Marked) != 0).ToArray();
     }
 
+    /// <summary>Whether this very item still exists: Kiln's EntityRef with the item's stamp (its serial) is alive while
+    /// the id still belongs to that item, and not once it is destroyed or the id names another one. Null when Kiln cannot
+    /// tell (no entity serials here, or not on the tick thread): the item is then kept as if alive.</summary>
+    public bool? Alive(ItemKey item)
+    {
+        if (item.Entity.IsNone) return false;
+        try { return new EntityRef(item.Entity, item.Stamp).IsAlive; }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { return null; }
+    }
+
     /// <summary>Every gear item the player carries (backpack, action bar, worn and held), each as one particular item
     /// (entity and stamp: InventorySlot.Ref).</summary>
     public IReadOnlyCollection<ItemKey> CarriedKeys(EntityId player) =>

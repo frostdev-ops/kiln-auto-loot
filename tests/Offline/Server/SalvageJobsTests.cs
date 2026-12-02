@@ -268,4 +268,59 @@ public sealed class SalvageJobsTests
         j.PayOwed(Player);
         Assert.Equal(4, w.Runes);
     }
+
+    [Fact]
+    public void An_item_kept_while_its_runes_are_checked_is_not_taken()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.DuringFits = () => w.Bag[a] = w.Bag[a] with { Block = SalvageBlock.Kept };   // the player hits Keep meanwhile
+        j.Enqueue(Player, [a], outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(0, w.Runes);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.False(w.Tickets.ContainsKey(a));
+        Assert.Equal(new SalvageOutcome(0, 0, 1, SalvageBlock.Kept), Assert.Single(outs));
+        Assert.Contains(w.Lines, l => l.Contains("changed while its runes were checked (Kept)"));
+    }
+
+    [Theory]
+    [InlineData("gem")]
+    [InlineData("worn")]
+    [InlineData("moved")]
+    [InlineData("other item")]
+    [InlineData("levelled")]
+    public void An_item_that_changes_while_its_runes_are_checked_is_not_taken(string change)
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.DuringFits = () => w.Bag[a] = change switch
+        {
+            "gem" => w.Bag[a] with { Block = SalvageBlock.Gem },
+            "worn" => w.Bag[a] with { Block = SalvageBlock.Equipped },
+            "moved" => w.Bag[a] with { Slot = 99 },
+            "other item" => w.Bag[a] with { Stamp = 2 },             // the id now names another item
+            _ => w.Bag[a] with { Runes = 30 },
+        };
+        j.Enqueue(Player, [a], outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(0, w.Runes);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.Equal(1, outs[0].Skipped);
+    }
+
+    [Fact]
+    public void A_rule_s_request_takes_only_the_very_item_it_named()
+    {
+        var (w, j, outs) = Rig();
+        var a = w.Add(10, 9);
+        w.Bag[a] = w.Bag[a] with { Stamp = 2 };                   // the ruled sword (stamp 1) is gone; id 10 is another item
+        j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(SalvageBlock.Changed, outs[0].Reason);
+        w.Bag[a] = w.Bag[a] with { Stamp = 1 };
+        j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
+        Assert.False(w.Bag.ContainsKey(a));
+    }
 }
+

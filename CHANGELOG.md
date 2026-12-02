@@ -19,30 +19,30 @@
   followed into your bag. Nothing is guessed any more from the slot a pickup landed in or from gear that appeared
   around then, so your own gear can never be taken for new loot (for example a sword of yours put into the slot where
   looted gear had been, or one taken out of your own chest at that moment).
-- **Changed: Loot Leveler's copies and gear from the ground meet the rules on Kiln 0.2.0-dev.32.11 or newer.** Since
-  0.2.10 the rules took Loot Leveler's new copy of looted gear by guessing which new item had replaced the looted one;
-  that guess is gone. On Kiln 0.2.0-dev.32.11 or newer Kiln tells the server about every item you receive, which item
-  it is and which mod handed it over. Loot Leveler's levelled copy meets the rules as that very item (`kiln.log`:
-  `(auto loot, levelled)`), also when its rarity changed, but only in place of a piece the server knows was world loot
-  (one Auto Loot moved, one followed out of a world chest or corpse, or one picked up from the ground) that left your
-  bag just then, one copy per piece: a copy of gear out of your own chest is left to you. Gear you pick up loose from
-  the ground meets the rules as in 0.2.20 (`(pickup)`): an item you drop and pick up again counts as a new pickup (the
-  game makes it anew when it is picked up), and so does one another player dropped. Gear any other mod gives you is
-  never touched, and an item the server saw anyone carry before is never taken for new loot. With an older Kiln
-  Loot Leveler's copies and ground pickups are left to you, as gear another mod replaces as it lands
-  (`left before it settled`): mark or salvage it in the Salvage tab. `kiln.log` says at each world's start which way
-  it goes (`items received: on` or `items received: off`, with the reason).
+- **Changed: Loot Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them
+  exactly.** Since 0.2.10 the rules took Loot Leveler's new copy of looted gear by guessing which new item had replaced
+  the looted one; that guess is gone, and a copy cannot be told apart from gear of your own for sure, so the rules leave
+  it, also when its rarity changed (`kiln.log`: `left before it settled`). Mark or salvage such gear in the Salvage tab.
+  Gear any other mod gives you is never touched either.
+- **Gear you pick up loose from the ground meets the rules again on Kiln 0.2.0-dev.32.11 or newer**, as in 0.2.20
+  (`(pickup)`), now as that very item: Kiln tells the server about every item you receive. An item you drop and pick
+  up again counts as a new pickup (the game makes it anew when it is picked up), and so does one another player
+  dropped; an item the server saw anyone carry before is never taken for new loot. With an older Kiln gear from the
+  ground is left to you. `kiln.log` says at each world's start which way it goes (`items received: on` or
+  `items received: off`, with the reason).
+- Each piece of gear meets the rules once: one that was ruled, or left your bag before it settled, is not taken in
+  again when it comes back through world loot later.
 - Salvage fixes: gear that arrives while the server switches salvage off (or the trash check finds a mismatch) is no
   longer marked or salvaged a moment later; a salvage you asked for that is still running stops before its next item
-  when the server switches salvage off, and takes nothing more (runes already owed are still paid); an item the game
-  gives the id of another one is never taken for it; and with an older Kiln, gear Auto Loot moved out of a corpse that
-  vanished right after still meets the rules.
+  when the server switches salvage off, and takes nothing more (runes already owed are still paid; a 0.2.20 game shows
+  the reason as `salvageBlock.Stopped`); an item you keep, socket a gem into, wear or move while its runes are being
+  checked is no longer salvaged; an item the game gives the id of another one is never taken for it; and with an older
+  Kiln, gear Auto Loot moved out of a corpse that vanished right after still meets the rules.
 - Gather focus (F11) learns the item you took by hand only from what you took: the same item arriving from a chest
   Auto Loot empties at that moment no longer counts as your pick, and two quick hand takes of the same item no longer
   lose the first.
 - Requires Kiln 0.2.0-dev.31.35 or later (unchanged). For Loot Leveler to see the gear, and for the salvage rules to
-  take Loot Leveler's copies and gear from the ground, the server needs Kiln 0.2.0-dev.32.11 or newer (your own game
-  when you host). The updated game needs 0.2.0-dev.32.8 or later in the game and
+  take gear from the ground, the server needs Kiln 0.2.0-dev.32.11 or newer (your own game when you host). The updated game needs 0.2.0-dev.32.8 or later in the game and
   0.2.0-dev.32.4 or later on a dedicated server (unchanged).
 
 ## 0.2.20
