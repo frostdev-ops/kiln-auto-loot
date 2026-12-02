@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (autoloot-perf)
+## 0.2.21
 - **Less work for the server step, and far less garbage.** Every 100 ms the scan looks at every loot candidate in the
   loaded world. It made a small object for each one, about 1.3 MB per scan in a big world (12,000 candidates), so the
   game had to clean up several times a second. That garbage is gone (about 27 KB per scan now), and the scan's own
@@ -23,8 +23,6 @@
   no answer. A check that Kiln refuses for this step's budget (`FrameBudget`) is asked again in the next step instead
   of counting as "no answer".
 - The counter log is written in batches, not one file write per line.
-
-## 0.2.21
 - **Loot Leveler now sees the gear Auto Loot takes out of chests and corpses.** When your skip or only list, a quest
   item, the rarity rule or a bag rule leaves something behind in a chest or corpse, Auto Loot moves the rest out stack
   by stack. Those moves came without the game's pickup notice, so Loot Leveler (and any other mod that reacts to what
