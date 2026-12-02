@@ -745,7 +745,14 @@ internal sealed class LootLoop
             foreach (var (e, at) in _index.Near(component))
             {
                 var d = at.DistanceTo(gp.Position);
-                if (d <= radius && !_playerIds.Contains(e) && seen.Add(e)) ordered.Enqueue((e, false), (1, d, order++));
+                if (d <= radius && !_playerIds.Contains(e) && seen.Add(e))
+                {
+                    // Discover every fallen source before any pickup is taken: a farther target may be the closer
+                    // boss to a drop. One candidate per turn keeps this inside the preparation step budget.
+                    if (s.CorpsesOnly && Classify(e) is { Rule: { } rule, Key: var key })
+                        RememberFallen(key, at, rule, rule.Group == Group.Enemy && _game.IsDead(e));
+                    ordered.Enqueue((e, false), (1, d, order++));
+                }
                 yield return true;
             }
         }
@@ -908,13 +915,18 @@ internal sealed class LootLoop
 
     // ---------------------------------------------------------------- container path
 
+    /// <summary>An enemy fell here: remember its source before looting can empty and remove the corpse.</summary>
+    private void RememberFallen(ulong key, WorldPosition at, TemplateRule rule, bool dead)
+    {
+        if (dead || (rule.Group == Group.Corpse && !Release.IsDrop(rule)))
+            _fallen.Seen(key, at, (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0, _clock.NowMs);
+    }
+
     private void ContainerTarget(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, float d2, WorldPosition at)
     {
         var s = p.Settings;
         var dead = rule.Group == Group.Enemy && _game.IsDead(e);
-        // an enemy fell here: what it dropped around it is its own (FallenEnemies), whatever happens to the corpse next
-        if (dead || (rule.Group == Group.Corpse && !Release.IsDrop(rule)))
-            _fallen.Seen(key, at, (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0, _clock.NowMs);
+        RememberFallen(key, at, rule, dead);
         if (rule.Group == Group.Enemy && !dead) return;   // a living enemy: never looted (gate step 3)
         if (!Release.ContainerReleased(rule, dead))
         {

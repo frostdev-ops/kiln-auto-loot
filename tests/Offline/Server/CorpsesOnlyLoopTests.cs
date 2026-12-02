@@ -119,6 +119,28 @@ public sealed class CorpsesOnlyLoopTests
         Assert.Equal(bosses, Taken(rig).Contains(drop.Id));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_nearer_boss_is_seen_before_any_shared_drop_is_taken(bool budgeted)
+    {
+        var rig = Rig(s => s.Bosses = false);
+        var normal = Corpse(rig, LoopRig.Corpse, 5);
+        var drop = rig.Game.Add(SharedDrop, 9, Pickup, pickupItem: 7);
+        var boss = Corpse(rig, LoopRig.EliteCorpse, 10);
+        // Target order is normal, drop, boss. The closest source to the drop is nevertheless the boss.
+        // Discovery must finish before any irreversible pickup, also when it spans server steps.
+        if (budgeted)
+        {
+            rig.Game.InspectCostMicros = 1500;
+            for (var i = 0; i < 100; i++) rig.StepAfter();
+        }
+        else rig.ScanAfter(100);
+        Assert.Contains(normal.Id, Taken(rig));
+        Assert.DoesNotContain(boss.Id, Taken(rig));
+        Assert.DoesNotContain(drop.Id, Taken(rig));
+    }
+
     [Fact]
     public void An_orb_only_enemies_drop_is_taken_with_no_corpse_in_sight()
     {
