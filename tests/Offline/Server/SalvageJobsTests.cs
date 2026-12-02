@@ -98,10 +98,11 @@ public sealed class SalvageJobsTests
 {
     private static readonly EntityId Player = new(1);
 
-    private static (FakeSalvageWorld W, SalvageJobs J, List<SalvageOutcome> Out) Rig()
+    /// <param name="auto">Automatic salvage on (a later release): a rule's request may take. Off: as 0.2.21 ships.</param>
+    private static (FakeSalvageWorld W, SalvageJobs J, List<SalvageOutcome> Out) Rig(bool auto = false)
     {
         var w = new FakeSalvageWorld();
-        return (w, new SalvageJobs(w, new SalvageLedger()), []);
+        return (w, new SalvageJobs(w, new SalvageLedger(), autoSalvage: auto || AutoSalvage.On), []);
     }
 
     [Fact]
@@ -344,7 +345,7 @@ public sealed class SalvageJobsTests
     [Fact]
     public void A_rule_s_request_takes_only_the_very_item_it_named()
     {
-        var (w, j, outs) = Rig();
+        var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         w.Bag[a] = w.Bag[a] with { Stamp = 2 };                   // the ruled sword (stamp 1) is gone; id 10 is another item
         j.Enqueue(Player, [new ItemKey(a, 1)], outs.Add);
@@ -422,7 +423,7 @@ public sealed class SalvageJobsTests
     public void A_rule_s_salvage_without_a_checked_take_takes_nothing()
     {
         // an older Kiln, or Kiln says checked takes do not run here: a rule's item stays (its rule marked it already)
-        var (w, j, outs) = Rig();
+        var (w, j, outs) = Rig(auto: true);
         w.CheckedTakes = false;
         var a = w.Add(10, 9);
         j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add);
@@ -450,7 +451,7 @@ public sealed class SalvageJobsTests
     [Fact]
     public void A_rule_s_item_that_is_no_longer_ground_loot_when_it_starts_is_not_taken()
     {
-        var (w, j, outs) = Rig();
+        var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, _ => false);   // it went through a chest since the rule ruled
         Assert.True(w.Bag.ContainsKey(a));
@@ -463,7 +464,7 @@ public sealed class SalvageJobsTests
     [Fact]
     public void A_rule_s_item_that_stops_being_ground_loot_while_its_runes_are_checked_is_not_taken()
     {
-        var (w, j, outs) = Rig();
+        var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         var ground = true;
         w.DuringFits = () => ground = false;                       // a chest round trip while the fit check is out
@@ -478,7 +479,7 @@ public sealed class SalvageJobsTests
     [Fact]
     public void A_rule_s_item_still_ground_loot_is_taken_by_a_checked_take()
     {
-        var (w, j, outs) = Rig();
+        var (w, j, outs) = Rig(auto: true);
         var a = w.Add(10, 9);
         var asked = new List<ItemKey>();
         j.Enqueue(Player, [new ItemKey(a, 0)], outs.Add, k => { asked.Add(k); return true; });
@@ -486,5 +487,25 @@ public sealed class SalvageJobsTests
         Assert.Equal([true], w.TakesAsked);
         Assert.Equal([new ItemKey(a, 0), new ItemKey(a, 0)], asked);   // as it starts and right before its take
         Assert.Equal(9, w.Runes);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 as shipped: no rule destroys gear
+
+    [Fact]
+    public void A_rule_s_request_never_reaches_a_take_while_automatic_salvage_is_off()
+    {
+        var (w, j, outs) = Rig();                                  // as 0.2.21 ships
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 5);
+        j.Enqueue(Player, [new ItemKey(a, 0), new ItemKey(b, 0)], outs.Add, _ => true);
+        Assert.Equal(2, w.Bag.Count);
+        Assert.Equal(0, w.FitsAsked);
+        Assert.Empty(w.TakesAsked);
+        Assert.Empty(j.Ledger.Entries);
+        Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.Stopped), Assert.Single(outs));
+        Assert.Contains(w.Lines, l => l.Contains("automatic salvage is off"));
+        j.Enqueue(Player, [a], outs.Add);                          // the player's own salvage still runs
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.Equal([false], w.TakesAsked);
     }
 }

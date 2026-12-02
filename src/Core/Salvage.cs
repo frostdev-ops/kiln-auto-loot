@@ -285,18 +285,35 @@ public enum SalvageOrigin
     Container,
     /// <summary>Picked up loose from the ground: Kiln's items-received event says the game made this very item at the
     /// pickup (Kind World, its own pickup). A loose item never carries an item of a player's (Enshrouded has no drop to
-    /// the ground; a player's death drop is a grave, an inventory), so a rule may salvage it.</summary>
+    /// the ground; a player's death drop is a grave, an inventory), so a rule could salvage it with automatic salvage on
+    /// (<see cref="AutoSalvage"/>, off in 0.2.21: every rule marks).</summary>
     Ground,
 }
 
-/// <summary>Who made the loose item a ground pickup came from (its source entity).</summary>
+/// <summary>The switch for automatic salvage: a salvage rule that destroys gear by itself, without the player's own
+/// action. OFF in 0.2.21 (owner: "Mark only, Kiln fixes next"), and not a setting: every rule only marks, ground loot
+/// included, and gear is destroyed only by a salvage the player starts. The ground loot machinery behind it (SalvageIntake's
+/// ground eligibility, ModSpawns, the rule's request in SalvageJobs, Kiln's checked take for it) stays and is tested, and
+/// is switched on in a later release, after review, once Kiln has (a) a take that checks at transaction time that the
+/// item is unchanged since it was ruled (Kiln's checked take reads slot, stamp and gem slot, not the item's history: an
+/// item that went A to B to A after the rule's last check still goes) and (b) an authoritative origin for the loose item of
+/// every spawn path (a loader outside Kiln, or Kiln's EMF adapter, spawns without Kiln's list).</summary>
+public static class AutoSalvage
+{
+    public static bool On => false;
+}
+
+/// <summary>Who made the loose item a ground pickup came from (its source entity). Only Kiln can say Game: nothing else
+/// proves a loose item is no mod's, so a source nothing names is Unknown, and Unknown is marked at most (fail closed).</summary>
 public enum LooseSource
 {
-    /// <summary>Nothing says (spawns cannot be followed here): a rule marks the pickup at most.</summary>
+    /// <summary>Nothing names its maker (every pickup until Kiln's event says who made the loose item): a rule marks the
+    /// pickup at most.</summary>
     Unknown,
-    /// <summary>Not one Kiln spawned for a mod: the game's own (a loot drop, a plant). A rule may salvage the pickup.</summary>
+    /// <summary>Kiln says the game made it (a loot drop, a plant). With automatic salvage on, a rule may salvage the
+    /// pickup.</summary>
     Game,
-    /// <summary>One a mod spawned through Kiln (Spawn.Item or any other Kiln spawn): it may hold gear a mod took from a
+    /// <summary>One a mod spawned (Kiln says so, or it is in <see cref="ModSpawns"/>): it may hold gear a mod took from a
     /// player and made loose again, so a rule marks the pickup at most.</summary>
     Mod,
 }
@@ -305,7 +322,9 @@ public enum LooseSource
 /// any mod, and Kiln's list of what it spawned, which outlives a restart). A ground pickup names the loose item it came
 /// from, usually gone by then: one of these is no proof of loot. An entity is forgotten only once it was gone for
 /// <see cref="KeepGoneMs"/> (the pickup's event comes a step after the pickup), so an id the game hands out again
-/// meanwhile is a mod's for that time (salvage then only marks). Spawns outside Kiln (another loader) are not seen.</summary>
+/// meanwhile is a mod's for that time. Only ever proof that a mod made one, never that the game did: spawns outside
+/// Kiln's managed spawns (another loader, Kiln's EMF adapter with NO_TRACK) are not here, nor is anything when Kiln's
+/// native spawn table is absent (Spawn.Tracked is then empty).</summary>
 public sealed class ModSpawns(IClock clock)
 {
     public const long KeepGoneMs = 60_000;
@@ -314,20 +333,16 @@ public sealed class ModSpawns(IClock clock)
     private readonly List<EntityId> _sweep = [];
     private int _sweepAt;
 
-    /// <summary>Spawns are followed here (the event is subscribed): false makes every source <see cref="LooseSource.Unknown"/>.</summary>
-    public bool Following { get; set; }
-
     public int Count => _spawned.Count;
 
     /// <summary>A mod spawned this entity through Kiln (or Kiln lists it as one of its spawns).</summary>
-    public void Spawned(EntityId entity)
+    public void Add(EntityId entity)
     {
         if (!entity.IsNone) _spawned[entity] = 0;
     }
 
-    /// <summary>Who made the loose item <paramref name="source"/>.</summary>
-    public LooseSource SourceOf(EntityId source) =>
-        !Following || source.IsNone ? LooseSource.Unknown : _spawned.ContainsKey(source) ? LooseSource.Mod : LooseSource.Game;
+    /// <summary>A mod spawned <paramref name="source"/> through Kiln, as far as this world followed it.</summary>
+    public bool Knows(EntityId source) => !source.IsNone && _spawned.ContainsKey(source);
 
     /// <summary>Checks up to <paramref name="budget"/> spawned entities, in turn: one Kiln says is gone (<paramref name="exists"/>
     /// false) is forgotten once it was gone for <see cref="KeepGoneMs"/>; true or null (unknown) keeps it.</summary>
@@ -592,7 +607,7 @@ public sealed class SalvageIdentities
     public bool SeenCarried(ItemKey item) => _items.TryGetValue(item, out var e) && e.Order != 0;
 
     /// <summary>This item came off the ground into <paramref name="player"/>'s inventories (Kiln's items-received event: the
-    /// game made it at that pickup, from a loose item no mod spawned): a rule may salvage it while nothing else happens to
+    /// game made it at that pickup, from a loose item Kiln says the game made): ground loot while nothing else happens to
     /// it. False when it lost that already (it is never ground loot again).</summary>
     public bool Ground(ItemKey item, EntityId player)
     {

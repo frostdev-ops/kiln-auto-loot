@@ -3,7 +3,8 @@
 // whoever put it there, with a piece of gear's item entity and stamp (Ref), where it came from (Kind: Inventory, World,
 // Created) and the id of the mod whose Kiln call put it there (Mod; "kiln" for Kiln's own work, null for the game). The
 // salvage rules take one arrival from it that nothing else names exactly: gear picked up loose from the ground (World,
-// the game's own pickup), the only gear a rule may salvage. Kiln sets World only for an item the commit created with a
+// the game's own pickup), the only gear a rule could ever salvage (with automatic salvage on, AutoSalvage: off in
+// 0.2.21, every rule marks). Kiln sets World only for an item the commit created with a
 // source entity named (a loose item or a plant): the game makes the item at the pickup (a loose item holds an item id,
 // level and rarity, never an item of a player's), and Enshrouded has no drop to the ground: a player's death drop is a
 // grave, an inventory (Inventory, like a chest, a corpse or another player), so neither a player's own gear nor another
@@ -12,13 +13,12 @@
 // piece).
 //
 // Mod is the mod of the inventory transaction, not of whoever made the loose item: a mod may have spawned it (from gear
-// it took off a player, say), and the game's own pickup of it is World with no mod. So a pickup is ground loot a rule may
-// salvage only when the loose item is not one a mod spawned through Kiln (SourceOf: ModSpawns follows Kiln's
-// EntitySpawnedEvent and its list of spawns); one a mod spawned, or one nothing can tell about, is marked at most. Kiln is
-// asked for the loose item's origin on the event itself; SourceOf is the one place that reads it once it is there.
-// What neither can see: a loose item spawned outside Kiln (another loader, a native mod), and one a mod spawned through
-// Kiln without Kiln's list (NoTrack) in an earlier session that still lies in the world: a pickup of one of those reads as
-// the game's.
+// it took off a player, say), and the game's own pickup of it is World with no mod. So a pickup is ground loot only when
+// Kiln says the game made the loose item (SourceOf: the origin Kiln is asked to put on the event, ReceivedItem.Origin),
+// and never when a mod spawned it through Kiln (ModSpawns). Until Kiln names the origin every source is Unknown and a
+// rule marks the pickup at most (fail closed): what ModSpawns does not know is no proof of the game's own loot (a loader
+// outside Kiln, Kiln's EMF adapter spawning with NO_TRACK, an absent native spawn table). Automatic salvage is off in
+// 0.2.21 anyway (AutoSalvage): the rules only mark.
 //
 // This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable,
 // so both are bound once by reflection (the event's shape checked property by property) and the handler is subscribed
@@ -44,9 +44,10 @@ public enum ReceivedFrom
 }
 
 /// <summary>One ItemsReceivedEvent as the salvage rules read it. <see cref="Item"/>: the gear's item entity and stamp
-/// (no entity for a plain stack, stamp 0 while item instances are off).</summary>
+/// (no entity for a plain stack, stamp 0 while item instances are off). <see cref="Origin"/>: Kiln's own word on who
+/// made the loose item <see cref="Source"/> (the field Kiln is asked for); Unknown until the event has it.</summary>
 internal readonly record struct ReceivedItem(EntityId Player, ItemKey Item, ReceivedFrom Kind, EntityId Source, bool Pickup,
-    string? Mod, ulong Step);
+    string? Mod, ulong Step, LooseSource Origin = LooseSource.Unknown);
 
 internal static class ReceivedEvents
 {
@@ -156,10 +157,13 @@ internal static class ReceivedEvents
         return r.Kind == ReceivedFrom.World && r.Pickup && !r.Source.IsNone ? Pickup : null;
     }
 
-    /// <summary>Who made the loose item this pickup came from (its Source): a mod through Kiln (<paramref name="spawns"/>),
-    /// the game, or unknown (spawns not followed). The seam for the origin Kiln is asked to put on the event: when it is
-    /// there, it answers here first.</summary>
-    internal static LooseSource SourceOf(ReceivedItem r, ModSpawns? spawns) => spawns?.SourceOf(r.Source) ?? LooseSource.Unknown;
+    /// <summary>Who made the loose item this pickup came from (its Source): a mod (one <paramref name="spawns"/> knows, or
+    /// Kiln says so), the game (only Kiln says so: <see cref="ReceivedItem.Origin"/>, the field Kiln is asked for), else
+    /// Unknown. Fails closed: no source, or nothing that names its maker, is never the game's.</summary>
+    internal static LooseSource SourceOf(ReceivedItem r, ModSpawns? spawns) =>
+        r.Source.IsNone ? LooseSource.Unknown
+        : spawns?.Knows(r.Source) == true ? LooseSource.Mod
+        : r.Origin;
 
     /// <summary>kiln.log's line at a world's start: whether the salvage rules see ground pickups.
     /// <paramref name="error"/>: why subscribing failed, if it did.</summary>

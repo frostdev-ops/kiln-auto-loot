@@ -43,8 +43,18 @@ internal static class SettingCatalog
 
     private static SettingSpec C(string key) => new(key, WidgetKind.Choice, SettingOwner.Personal);
 
-    /// <summary>Settings kept out of the window: they live only in the files.</summary>
-    public static readonly IReadOnlyList<string> FileOnly = ["language", "counterLog", "settingsVersion"];
+    /// <summary>Settings kept out of the window: they live only in the files. What a salvage rule does is one of them
+    /// while automatic salvage is off (Core.AutoSalvage, off in 0.2.21): every rule only marks, so there is no choice.</summary>
+    public static readonly IReadOnlyList<string> FileOnly = Core.AutoSalvage.On
+        ? ["language", "counterLog", "settingsVersion"]
+        : ["language", "counterLog", "settingsVersion", "salvageRuleAction"];
+
+    /// <summary>The salvage rules' group: what a rule does only while automatic salvage can run.</summary>
+    private static SettingSpec[] SalvageRuleSettings()
+    {
+        var rules = new SettingSpec("salvageRules", WidgetKind.SalvageRules, SettingOwner.Personal);
+        return Core.AutoSalvage.On ? [C("salvageRuleAction"), rules] : [rules];
+    }
 
     /// <summary>The settings "Loot corpses only" decides while it is on (LootRules.Decide, SmashSwitches.Of): the window
     /// shows them greyed out with the player's own values, which it keeps. Bosses, the corpse radius, openDelay and the
@@ -103,7 +113,7 @@ internal static class SettingCatalog
         // the gear list and its buttons come first (SettingsWindow draws SalvagePanel at the page's top)
         new("salvage", [
             new(null, [B("salvageConfirm")]),
-            new("salvageRulesHeading", [C("salvageRuleAction"), new("salvageRules", WidgetKind.SalvageRules, SettingOwner.Personal)]),
+            new("salvageRulesHeading", SalvageRuleSettings()),
         ]),
         // the world's owner sets these when hosting; a joined player reads what the server says
         new("world", [

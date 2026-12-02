@@ -4,11 +4,12 @@
 // A gem in it by then (socketed after the last read) is GemSocketed, another item or stamp SlotChanged, a gem slot
 // kiln.items cannot read Refused: in each case nothing is taken. Only Done took the item. Kiln's plain take (TakeSlot)
 // checks the slot and item entity only, so a gem socketed between the last read and the step the take ran in went with
-// the item; the salvage rules therefore salvage only with a checked take, and mark where there is none.
+// the item. Neither looks at the item's history (where it was since it was last read), so a rule never destroys gear by
+// itself in 0.2.21 (AutoSalvage): the take serves the salvage a player starts.
 //
 // This build stays on the published 0.2.0-dev.31.35 SDK, which has neither Items.TakeChecked nor
 // Items.CheckedTakesAvailable, so both are bound once by reflection (the shape checked). On an older Kiln they are not
-// there (Installed false): the rules only mark, and a salvage a player asks for takes as in 0.2.20.
+// there (Installed false): a salvage a player starts takes as in 0.2.20.
 using System.Reflection;
 using Kiln;
 
@@ -77,7 +78,7 @@ internal static class CheckedTakes
     /// <summary>kiln.log's line at a world's start: how salvage takes gear here.</summary>
     internal static string Line(bool installed, bool available) => available
         ? "salvage takes: checked (Items.TakeChecked): Kiln reads the gem slot inside the take, so an item with a gem in " +
-          "it is never taken; rules may salvage ground loot at once"
+          "it is never taken"
         : $"salvage takes: plain ({(installed ? "Kiln says checked takes do not run here" : $"Kiln {KilnVersion} or newer has them")}): " +
-          "the salvage rules only mark; a salvage you ask for takes as in 0.2.20";
+          "a salvage a player starts takes as in 0.2.20 (a gem put in during the step before the take goes with the item)";
 }

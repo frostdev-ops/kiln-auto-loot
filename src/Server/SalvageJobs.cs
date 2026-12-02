@@ -8,10 +8,10 @@
 // runs the take when it gets to it, later behind a backlog, and checks the slot and entity, not Keep), so SalvageServer
 // refuses marks and Keep on it in that window. A gem socketed in that window is caught by Kiln's checked take
 // (CheckedTakes, Kiln 0.2.0-dev.32.11), which reads the gem slot inside the take itself and takes nothing then; Kiln's
-// plain take does not look at it. A rule's request (Auto) is taken only by a checked take (none here: nothing is taken,
-// the rule has marked the item already), and each of its items only while it is still one a rule may salvage (its
-// predicate, asked as the item starts and again right before its take). A request a player makes takes with the
-// checked take where Kiln has it, else with the plain take as in 0.2.20.
+// plain take does not look at it. A request a player makes (their Salvage tab) takes with the checked take where Kiln
+// has it, else with the plain take as in 0.2.20. A rule's request (Auto) runs only with automatic salvage on (AutoSalvage,
+// off in 0.2.21: such a request takes nothing, and none is made), only by a checked take, and each of its items only
+// while it is still one a rule may salvage (its predicate, asked as the item starts and again right before its take).
 // Runes that do not fit after the take stay owed in the ledger and are paid later (PayOwed). Every Kiln call goes
 // through ISalvageWorld, so tests/Offline drives the whole flow with a fake. Tick thread.
 using Kiln;
@@ -49,7 +49,10 @@ internal interface ISalvageWorld
 
 /// <param name="ready">Salvage runs right now (SalvageServer.Ready, read live); null: always.</param>
 /// <param name="destroyed">An item was taken (destroyed) for its runes.</param>
-internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Func<bool>? ready = null, Action<SalvageItem>? destroyed = null)
+/// <param name="autoSalvage">Automatic salvage runs (AutoSalvage.On): a rule's request may take anything. Off: a rule's
+/// request ends untouched, and only a request the player makes destroys gear.</param>
+internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Func<bool>? ready = null, Action<SalvageItem>? destroyed = null,
+    bool autoSalvage = false)
 {
     /// <summary>One item of a request: its entity, and its stamp when the request named it (a rule); else the stamp
     /// its first read finds is the one it keeps.</summary>
@@ -149,6 +152,14 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
     private void Start(Batch b, Wanted wanted)
     {
         if (Stopped(b)) return;
+        if (b.Auto && !autoSalvage)
+        {
+            // no rule destroys gear by itself: only the player's own salvage does
+            b.Skip(SalvageBlock.Stopped);
+            while (b.Items.TryDequeue(out _)) b.Skip(SalvageBlock.Stopped);
+            world.Log($"salvage: automatic salvage is off: player {b.Player}'s gear {wanted.Entity} is not taken by a rule");
+            return;
+        }
         if (wanted.Stamp is { } named && NoLonger(b, new ItemKey(wanted.Entity, named))) return;
         if (world.Read(b.Player, wanted.Entity) is not { } item || (wanted.Stamp is { } stamp && item.Stamp != stamp))
         {

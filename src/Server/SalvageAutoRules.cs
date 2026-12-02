@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
-// The automatic salvage rules on settled world gear (SalvageIntake.Settled): mark it, or mark it and queue its salvage.
-// Only gear picked up loose from the ground (SalvageOrigin.Ground), and only where Kiln has its checked take (CheckedTakes:
-// the take itself refuses an item with a gem in it), is ever salvaged by a rule; gear out of a chest or corpse, or any
-// gear where Kiln has no checked take, is marked at most, whatever the rule's action, and the player salvages it by hand.
-// A rule that salvages marks the item first, so whatever stops its take (a gem socketed meanwhile, the item gone through
-// a chest, salvage switched off) leaves it marked. Salvage's readiness is asked again
+// The automatic salvage rules on settled world gear (SalvageIntake.Settled): mark it. In 0.2.21 a rule only ever marks
+// (AutoSalvage is off): the player salvages marked gear in the Salvage tab, the only way gear is destroyed. With automatic
+// salvage on (a later release, once Kiln can prove an item's history) a rule may also queue the salvage of gear picked
+// up loose from the ground (SalvageOrigin.Ground) where Kiln has its checked take (CheckedTakes); gear out of a chest or
+// corpse is marked at most, whatever the rule's action. A rule that salvages marks the item first, so whatever stops its
+// take leaves it marked. Salvage's readiness is asked again
 // for every piece right before anything happens to it: the server may have switched salvage off, or the calibration
 // found a mismatch, while the piece settled. The Kiln calls (marks, the salvage queue,
 // readiness) come in as delegates, so tests/Offline drives this with fakes. Tick thread.
@@ -31,11 +31,11 @@ internal enum RuleStep
 internal static class SalvageRuling
 {
     /// <summary>The rules' step for <paramref name="item"/> as it is now; salvage's readiness is asked first, as it may
-    /// have changed since the item arrived. Salvage only for gear from the ground (<paramref name="origin"/>) and with
-    /// Kiln's checked take (<paramref name="checkedTakes"/>): gear out of a chest or corpse, or any gear without a checked
-    /// take, is marked, also when the rule's action is Salvage.</summary>
+    /// have changed since the item arrived. Salvage only while automatic salvage runs (<paramref name="autoSalvage"/>:
+    /// AutoSalvage.On and Kiln's checked take, <see cref="SalvageAutoRules.Off"/>) and only for gear from the ground
+    /// (<paramref name="origin"/>): anything else is marked, also when the rule's action is Salvage.</summary>
     public static RuleStep Decide(SalvageReady ready, SalvageItem item, IReadOnlyList<SalvageRule> rules, SalvageKind kind,
-        SalvageAction action, SalvageOrigin origin, bool checkedTakes)
+        SalvageAction action, SalvageOrigin origin, bool autoSalvage)
     {
         if (ready != SalvageReady.Ready) return RuleStep.NotReady;
         // the action bar (Elsewhere): new weapons land there when a bar slot is free
@@ -43,7 +43,7 @@ internal static class SalvageRuling
         if (item.Block != SalvageBlock.None && !onBar) return RuleStep.Blocked;
         if (SalvageRules.FirstMatch(rules, kind, item.Rarity, item.Level) is null) return RuleStep.NoRule;
         if (onBar) return RuleStep.MarkOnBar;
-        return action == SalvageAction.Salvage && origin == SalvageOrigin.Ground && checkedTakes ? RuleStep.Salvage : RuleStep.Mark;
+        return action == SalvageAction.Salvage && origin == SalvageOrigin.Ground && autoSalvage ? RuleStep.Salvage : RuleStep.Mark;
     }
 }
 
@@ -51,11 +51,24 @@ internal static class SalvageRuling
 /// <param name="kindOf">The kind a rule names for an item.</param>
 /// <param name="mark">Marks the player's item (SalvageMark.Marked unless kept).</param>
 /// <param name="salvage">Queues the salvage of the player's item (SalvageJobs.Enqueue, a rule's request).</param>
-/// <param name="checkedTakes">Kiln's checked take runs here now (CheckedTakes.Available, read live).</param>
+/// <param name="autoOff">Why automatic salvage does not run now (<see cref="Off"/>, read live); null: it runs.</param>
 internal sealed class SalvageAutoRules(SalvageIntake intake, Func<SalvageReady> ready, Func<EntityId, PersonalSettings> settingsOf,
-    Func<uint, SalvageKind> kindOf, Action<EntityId, SalvageItem> mark, Action<EntityId, SalvageItem> salvage, Func<bool> checkedTakes,
+    Func<uint, SalvageKind> kindOf, Action<EntityId, SalvageItem> mark, Action<EntityId, SalvageItem> salvage, Func<string?> autoOff,
     Action<string> log)
 {
+    /// <summary>Why a rule may not salvage by itself now: automatic salvage is off (<paramref name="on"/>: AutoSalvage.On,
+    /// off in 0.2.21), or Kiln has no checked take here (<paramref name="checkedTakes"/>); null: it may.</summary>
+    internal static string? Off(bool on, bool checkedTakes) =>
+        !on ? "automatic salvage is off until Kiln can prove an item's history: marked, salvage it yourself"
+        : !checkedTakes ? $"Kiln has no checked take here (needs {CheckedTakes.KilnVersion} or newer): marked, never salvaged by a rule"
+        : null;
+
+    /// <summary>kiln.log's line at a world's start: what the rules do here.</summary>
+    internal static string Line(bool on) => on
+        ? "salvage rules: mark, and salvage ground loot at once where a rule says so"
+        : "salvage rules: mark only (automatic salvage is off until Kiln can prove an item's history); players salvage " +
+          "marked gear themselves";
+
     /// <summary>The settled world gear goes through the player's rules.</summary>
     public void Settle()
     {
@@ -67,8 +80,8 @@ internal sealed class SalvageAutoRules(SalvageIntake intake, Func<SalvageReady> 
         var s = settingsOf(player);
         var kind = kindOf(item.Item);
         var now = ready();
-        var atomic = checkedTakes();
-        var step = SalvageRuling.Decide(now, item, SalvageRules.Parse(s.SalvageRules), kind, s.SalvageRuleAction, origin, atomic);
+        var off = autoOff();
+        var step = SalvageRuling.Decide(now, item, SalvageRules.Parse(s.SalvageRules), kind, s.SalvageRuleAction, origin, off is null);
         if (step == RuleStep.NotReady)
         {
             log($"salvage: rules leave {item.Name} for player {player} ({how}): salvage is {now} now");
@@ -95,8 +108,8 @@ internal sealed class SalvageAutoRules(SalvageIntake intake, Func<SalvageReady> 
                 log($"salvage: rule marks {item.Name} (level {item.Level}, rarity {item.Rarity}) for player {player} ({how})" +
                     (step == RuleStep.MarkOnBar ? "; it is on the action bar, salvage it once it is in the backpack"
                         : s.SalvageRuleAction != SalvageAction.Salvage ? ""
+                        : off is not null ? $"; {off}"
                         : origin == SalvageOrigin.Container ? "; out of a chest or corpse: marked, never salvaged by a rule"
-                        : !atomic ? $"; Kiln has no checked take here (needs {CheckedTakes.KilnVersion} or newer): marked, never salvaged by a rule"
                         : ""));
                 break;
         }

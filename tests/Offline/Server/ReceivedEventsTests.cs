@@ -217,36 +217,41 @@ public sealed class ReceivedEventsTests
     // ---------------------------------------------------------------- who made the loose item
 
     [Fact]
-    public void A_loose_item_a_mod_spawned_through_Kiln_is_told_from_the_game_s()
+    public void Only_Kiln_names_a_loose_item_the_game_s_and_a_mod_s_spawn_never_is()
     {
-        var spawns = new ModSpawns(new FakeClock()) { Following = true };
-        Assert.Equal(LooseSource.Game, ReceivedEvents.SourceOf(Item(), spawns));
-        spawns.Spawned(Loose);                                                                          // EntitySpawnedEvent
+        var spawns = new ModSpawns(new FakeClock());
+        var kilnSaysGame = Item() with { Origin = LooseSource.Game };                                    // the field Kiln is asked for
+        Assert.Equal(LooseSource.Game, ReceivedEvents.SourceOf(kilnSaysGame, spawns));
+        spawns.Add(Loose);                                                                              // EntitySpawnedEvent
+        Assert.Equal(LooseSource.Mod, ReceivedEvents.SourceOf(kilnSaysGame, spawns));
         Assert.Equal(LooseSource.Mod, ReceivedEvents.SourceOf(Item(), spawns));
-        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item() with { Source = EntityId.None }, spawns));
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(kilnSaysGame with { Source = EntityId.None }, spawns));
     }
 
     [Fact]
-    public void Without_spawns_followed_no_loose_item_is_the_game_s()
+    public void A_loose_item_nothing_names_the_maker_of_is_never_the_game_s()
     {
+        // 32.11's event has no origin: what Kiln's spawns do not list (another loader, Kiln's EMF adapter spawning with
+        // NO_TRACK, Kiln's native spawn table absent and Spawn.Tracked empty) is unknown, never the game's
         Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item(), null));
-        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item(), new ModSpawns(new FakeClock())));   // not subscribed
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.SourceOf(Item(), new ModSpawns(new FakeClock())));
+        Assert.Equal(LooseSource.Unknown, ReceivedEvents.Bind(typeof(StandInItemsReceivedEvent), typeof(StandInItems))!.Read(Event()).Origin);
     }
 
     [Fact]
     public void A_spawn_is_forgotten_only_once_it_was_gone_for_a_while()
     {
         var clock = new FakeClock { NowMs = 1_000 };
-        var spawns = new ModSpawns(clock) { Following = true };
-        spawns.Spawned(Loose);
+        var spawns = new ModSpawns(clock);
+        spawns.Add(Loose);
         var exists = (bool?)true;
         spawns.Sweep(_ => exists, 8);
-        Assert.Equal(LooseSource.Mod, spawns.SourceOf(Loose));
+        Assert.True(spawns.Knows(Loose));
         exists = false;                                                                                 // picked up: gone
         spawns.Sweep(_ => exists, 8);
         clock.NowMs += ModSpawns.KeepGoneMs - 1;
         spawns.Sweep(_ => exists, 8);
-        Assert.Equal(LooseSource.Mod, spawns.SourceOf(Loose));                                          // its pickup's event may come late
+        Assert.True(spawns.Knows(Loose));                                          // its pickup's event may come late
         exists = null;                                                                                  // Kiln cannot tell: kept
         clock.NowMs += 10;
         spawns.Sweep(_ => exists, 8);
@@ -256,6 +261,6 @@ public sealed class ReceivedEventsTests
         clock.NowMs += ModSpawns.KeepGoneMs;
         spawns.Sweep(_ => exists, 8);
         Assert.Equal(0, spawns.Count);
-        Assert.Equal(LooseSource.Game, spawns.SourceOf(Loose));
+        Assert.False(spawns.Knows(Loose));
     }
 }

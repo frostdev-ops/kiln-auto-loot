@@ -89,10 +89,14 @@ internal sealed class LootServer(Data data)
         _subscriptions.Add(Events.On<LootEvent>(OnLoot));
         _subscriptions.Add(Events.On<ItemPickupEvent>(OnItemPickup));
         _subscriptions.Add(Events.On<ItemTossEvent>(e => Salvage(s => s.Tossed(e))));
-        // loose items mods spawn through Kiln: a ground pickup from one is never salvaged by a rule
-        _spawnError = null;
-        try { _subscriptions.Add(Events.On<EntitySpawnedEvent>(e => Salvage(s => s.Spawned(e.Entity)))); }
-        catch (Exception e) { _spawnError = e.Message; }
+        // loose items mods spawn through Kiln: a ground pickup from one is never ground loot; followed only with automatic
+        // salvage on (off in 0.2.21: the rules only mark, and nothing is subscribed)
+        _spawnError = AutoSalvage.On ? null : "automatic salvage is off";
+        if (AutoSalvage.On)
+        {
+            try { _subscriptions.Add(Events.On<EntitySpawnedEvent>(e => Salvage(s => s.Spawned(e.Entity)))); }
+            catch (Exception e) { _spawnError = e.Message; }
+        }
         // a player opening a chest's screen: gear taken out of world loot by hand comes with no pickup note
         _subscriptions.Add(Events.On<InteractEvent>(e =>
         {
@@ -282,7 +286,7 @@ internal sealed class LootServer(Data data)
         KeyLine(ReceivedEvents.Line(ReceivedEvents.Installed, received, _receivedError));   // 0.2.21: ground pickups
         Salvage(s => s.ReceivedEventsOn = received);
         Salvage(s => s.SpawnsFollowed = _spawnError is null);
-        KeyLine(SalvageServer.SpawnsLine(_spawnError));                                 // 0.2.21: mod-spawned loose items
+        KeyLine(SalvageAutoRules.Line(AutoSalvage.On));                                 // 0.2.21: the rules only mark
         KeyLine(CheckedTakes.Line(CheckedTakes.Installed, CheckedTakes.Available));   // 0.2.21: how salvage takes gear
         loop.Moved = move => Salvage(s => s.MovedIn(move));
         loop.SalvageMark = () => _salvage?.HistoryMark;

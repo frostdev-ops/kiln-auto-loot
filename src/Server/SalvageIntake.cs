@@ -6,12 +6,14 @@
 // loot-all, a chest's screen), whose gear is noted item by item before it moves (SalvageHandTakes) and found again among
 // what the player carries. A rule only ever marks such gear: a player may have put it in there, and salvage destroys
 // items. The game's pickup notice names no item entity: it only makes the intake look now. With Kiln 0.2.0-dev.32.11 or
-// newer, gear picked up loose from the ground (SalvageOrigin.Ground): Kiln's items-received event (ReceivedEvents) says
-// the game made that very item at the pickup, and from a loose item no mod spawned through Kiln (ModSpawns), so it was
-// nobody's before, and a rule may salvage it, but only while nothing else happens to that very item: any other arrival
-// of it, a sighting in world loot or another player's hands, or a look at its player's inventories without it ends that
-// for good (SalvageIdentities.NotGround), before anything else is asked, and a queued salvage asks again before its take
-// (MaySalvage). A pickup from a loose item a mod spawned, or whose source nothing can tell, is marked at most. Gear a mod
+// newer, gear picked up loose from the ground: Kiln's items-received event (ReceivedEvents) says the game made that very
+// item at the pickup. It is ground loot (SalvageOrigin.Ground) only when Kiln also says the game made the loose item it
+// came from (LooseSource.Game; until Kiln's event says so every pickup is Unknown and marked at most, as is one from a
+// loose item a mod spawned), and only while nothing else happens to that very item: any other arrival of it, a sighting
+// in world loot or another player's hands, or a look at its player's inventories without it ends that for good
+// (SalvageIdentities.NotGround), before anything else is asked, and a queued salvage asks again before its take
+// (MaySalvage). Only ground loot could ever be salvaged by a rule, and only with automatic salvage on (AutoSalvage, off
+// in 0.2.21: every rule marks). Gear a mod
 // hands over (Loot Leveler's levelled copy of looted gear) is not ruled: its give does not say which looted piece it
 // replaced. Every way in asks the items' history (SalvageIdentities, this session's, in memory) at its own moment of
 // capture, so the marks stay sensible: an item someone was seen carrying before that is theirs, also when it comes back
@@ -150,11 +152,11 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
         Arrived(player, [item]);
     }
 
-    /// <summary>A piece picked up loose from the ground in sim step <paramref name="step"/>: the game made it at that pickup,
-    /// so a rule may salvage it when no mod spawned the loose item (<paramref name="source"/> Game). Never one anyone was
+    /// <summary>A piece picked up loose from the ground in sim step <paramref name="step"/>: the game made it at that pickup;
+    /// ground loot when Kiln says the game made the loose item too (<paramref name="source"/> Game). Never one anyone was
     /// seen carrying in that step or before (a fresh item cannot have been: if Kiln ever said otherwise, the rules leave
-    /// it), nor one that lost its ground eligibility once. From a loose item a mod spawned, or one nothing can tell about,
-    /// it is marked at most. True: it is ground loot a rule may salvage.</summary>
+    /// it), nor one that lost its ground eligibility once. From a loose item a mod spawned, or one nothing names the maker
+    /// of, it is marked at most. True: it is ground loot.</summary>
     private bool Pickup(EntityId player, ItemKey item, ulong step, string how, LooseSource source)
     {
         if (_items.HeldBefore(item, step))
@@ -164,8 +166,9 @@ internal sealed class SalvageIntake(ISalvageReads reads, SalvageSettle settle, S
         }
         if (source != LooseSource.Game)
         {
-            log($"salvage: player {player}'s gear {item.Entity} ({how}) came from a loose item " +
-                (source == LooseSource.Mod ? "a mod spawned" : "nothing can tell about") + "; the rules mark it at most");
+            // a mod's loose item, or one nothing names the maker of (every pickup until Kiln's event says): marked at most
+            if (source == LooseSource.Mod)
+                log($"salvage: player {player}'s gear {item.Entity} ({how}) came from a loose item a mod spawned; the rules mark it at most");
             Admit(player, item, how, SalvageOrigin.Container);
             return false;
         }

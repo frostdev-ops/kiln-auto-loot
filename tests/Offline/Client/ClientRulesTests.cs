@@ -262,8 +262,21 @@ public class CatalogTests
         Assert.Equal(["heightAbove", "heightBelow", "visibleOnly", "fillCarriedStacks", "keepFreeSlots", "carryLimits"], On("where"));
         Assert.Equal(["groundRadius", "collectiblesRadius", "plantsRadius", "cropsRadius", "corpsesRadius", "chestsRadius",
                       "enemyPause", "enemyDistance"], On("ranges"));
-        Assert.Equal(["salvageConfirm", "salvageRuleAction", "salvageRules"], On("salvage"));
+        Assert.Equal(["salvageConfirm", "salvageRules"], On("salvage"));   // no rule action while automatic salvage is off
         Assert.Equal(["maxStack", "backpackCheat", "enabled", "maxRadius", "allowSmash", "allowFelling", "allowHives", "allowSalvage"], On("world"));
+    }
+
+    [Fact]
+    public void With_automatic_salvage_off_the_window_offers_no_rule_action_and_says_rules_mark()
+    {
+        // 0.2.21: every rule only marks; the stored choice stays in the file for a later release
+        Assert.False(AutoSalvage.On);
+        Assert.Contains("salvageRuleAction", SettingCatalog.FileOnly);
+        Assert.Equal("file", KilnAutoLoot.Core.Texts.SectionOf("salvageRuleAction"));
+        Assert.DoesNotContain(SettingCatalog.All, s => s.Key == "salvageRuleAction");
+        Assert.Contains("A rule only marks it: you salvage marked gear here yourself", KilnAutoLoot.Core.Texts.Help("salvageRules", false));
+        Assert.Contains("comes back once Kiln can prove an item's history", KilnAutoLoot.Core.Texts.Help("salvageRules", false));
+        Assert.Contains("Eine Regel markiert sie nur", KilnAutoLoot.Core.Texts.Help("salvageRules", true));
     }
 
     [Fact]

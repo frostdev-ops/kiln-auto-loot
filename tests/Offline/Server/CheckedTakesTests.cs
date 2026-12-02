@@ -4,6 +4,7 @@
 // Items.CheckedTakesAvailable). The binding is checked against a stand-in with 32.11's exact shape; on an older Kiln (this
 // test host's) there is none: a rule's take is refused (Unavailable, the item stays marked) and kiln.log says so.
 using Kiln;
+using KilnAutoLoot.Core;
 using KilnAutoLoot.Server;
 using Xunit;
 
@@ -93,17 +94,17 @@ public sealed class CheckedTakesTests
         Assert.False(CheckedTakes.Installed);
         Assert.False(CheckedTakes.Available);
         Assert.Throws<InvalidOperationException>(() => { _ = CheckedTakes.Take(Player, Slot()); });
-        Assert.Equal(TakeWay.None, KilnSalvageWorld.WayOf(checkedOnly: true, available: false));       // a rule's: no take
-        Assert.Equal(TakeWay.Plain, KilnSalvageWorld.WayOf(checkedOnly: false, available: false));     // the player's: as in 0.2.20
-        Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(checkedOnly: true, available: true));
-        Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(checkedOnly: false, available: true));
+        Assert.Equal(TakeWay.None, KilnSalvageWorld.WayOf(rule: true, available: false, autoSalvage: true));     // a rule's: no take
+        Assert.Equal(TakeWay.Plain, KilnSalvageWorld.WayOf(rule: false, available: false, autoSalvage: false));  // the player's: as in 0.2.20
+        Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(rule: true, available: true, autoSalvage: true));
+        Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(rule: false, available: true, autoSalvage: false));
         var none = KilnSalvageWorld.NoCheckedTake(Player, Slot());
         Assert.Equal(ItemsStatus.Unavailable, none.Status);
         Assert.Equal(0, none.Done);
         Assert.False(KilnSalvageWorld.Took(none));
         var off = CheckedTakes.Line(false, false);
         Assert.StartsWith("salvage takes: plain (Kiln 0.2.0-dev.32.11 or newer has them)", off);
-        Assert.Contains("the salvage rules only mark", off);
+        Assert.Contains("a salvage a player starts takes as in 0.2.20", off);
         Assert.Contains("Kiln says checked takes do not run here", CheckedTakes.Line(true, false));
         Assert.StartsWith("salvage takes: checked (Items.TakeChecked)", CheckedTakes.Line(true, true));
     }
@@ -128,5 +129,12 @@ public sealed class CheckedTakesTests
         var slot = Slot();
         var r = new ItemsResult(status, Player, slot.Item, 1, took ? 1 : 0, [], "", 0, 1, false);
         Assert.Equal(took, KilnSalvageWorld.Took(r));
+    }
+
+    [Fact]
+    public void A_rule_s_take_never_runs_while_automatic_salvage_is_off()
+    {
+        Assert.Equal(TakeWay.None, KilnSalvageWorld.WayOf(rule: true, available: true, autoSalvage: AutoSalvage.On));
+        Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(rule: false, available: true, autoSalvage: AutoSalvage.On));
     }
 }

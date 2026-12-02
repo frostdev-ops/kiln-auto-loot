@@ -302,28 +302,30 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
     /// take, which reads the gem slot again inside the take and takes nothing when a gem is in it or it cannot read it.
     /// Without it a rule's take (<paramref name="checkedOnly"/>) is refused here (Unavailable: the item stays, marked by
     /// its rule), and a player's own salvage runs Kiln's plain take as in 0.2.20, which does not look at the gem slot (a
-    /// gem socketed in the step before it goes with the item).</summary>
+    /// gem socketed in the step before it goes with the item). A rule's take is refused as well while automatic salvage
+    /// is off (AutoSalvage, off in 0.2.21).</summary>
     private static Task<ItemsResult> TakeCall(EntityId holder, InventorySlot slot, bool checkedOnly, bool available) =>
-        WayOf(checkedOnly, available) switch
+        WayOf(checkedOnly, available, AutoSalvage.On) switch
         {
             TakeWay.Checked => CheckedTakes.Take(holder, slot),
             TakeWay.Plain => Items.TakeSlot(holder, slot),
             _ => Task.FromResult(NoCheckedTake(holder, slot)),
         };
 
-    /// <summary>How a take runs (<see cref="TakeCall"/>): checked where Kiln has it, else plain for a player's own salvage
-    /// and none for a rule's.</summary>
-    internal static TakeWay WayOf(bool checkedOnly, bool available) =>
-        available ? TakeWay.Checked : checkedOnly ? TakeWay.None : TakeWay.Plain;
+    /// <summary>How a take runs (<see cref="TakeCall"/>): a player's own salvage checked where Kiln has it, else plain;
+    /// a rule's (<paramref name="rule"/>) never while automatic salvage is off (<paramref name="autoSalvage"/>, off in
+    /// 0.2.21), and only checked.</summary>
+    internal static TakeWay WayOf(bool rule, bool available, bool autoSalvage) =>
+        rule && (!autoSalvage || !available) ? TakeWay.None : available ? TakeWay.Checked : TakeWay.Plain;
 
     /// <summary>Whether a take took the item: only Done. GemSocketed (a gem in it), SlotChanged (another item or place),
     /// Refused (a gem slot Kiln cannot read, the game's refusal), Unavailable and anything else: the item stays.</summary>
     internal static bool Took(ItemsResult r) => r.Status == ItemsStatus.Done;
 
-    /// <summary>A rule's take where Kiln has no checked take: Unavailable, nothing taken.</summary>
+    /// <summary>A rule's take that may not run (automatic salvage off, or no checked take): Unavailable, nothing taken.</summary>
     internal static ItemsResult NoCheckedTake(EntityId holder, InventorySlot slot) =>
         new(ItemsStatus.Unavailable, holder, slot.Item, (int)slot.Count, 0, [],
-            $"no checked take (needs Kiln {CheckedTakes.KilnVersion} or newer): a rule only marks", 0, 0, false);
+            "a rule takes nothing (automatic salvage off, or no checked take): it only marks", 0, 0, false);
 
     public void Give(EntityId holder, uint item, int count, Action<bool> done) => _ = GiveAsync(holder, item, count, done);
 

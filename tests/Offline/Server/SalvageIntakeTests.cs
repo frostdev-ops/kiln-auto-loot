@@ -5,8 +5,10 @@
 // replaced as it landed (Loot Leveler's copy) is left to the player; Kiln 0.2.0-dev.32.11's items-received event adds
 // gear picked up loose from the ground, never gear a mod gives. The rules see each piece once, after it settled, and
 // only while salvage still runs; a piece that went through once never comes in again. Gear out of a chest or corpse is
-// only ever marked; only gear the game made at a pickup from the ground, from a loose item no mod spawned, may be
-// salvaged by a rule, only where Kiln has its checked take, and only while nothing else happened to that very piece.
+// only ever marked. In 0.2.21 every rule only marks (AutoSalvage is off): nothing is destroyed without the player's own
+// salvage. The ground loot machinery behind the switch is tested with it on (Rig future: what Kiln is to add): only gear
+// the game made at a pickup from the ground, from a loose item Kiln says the game made, could be salvaged by a rule,
+// only with Kiln's checked take, and only while nothing else happened to that very piece.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -83,6 +85,8 @@ public sealed class SalvageIntakeTests
         public readonly List<ItemKey> Marked = [], Salvaged = [];
         public readonly List<string> Calls = [];                   // "mark 500", "salvage 500" in the order the rules ran them
         public bool Atomic = true;                                 // Kiln's checked take runs here (CheckedTakes.Available)
+        public bool Auto;                                          // automatic salvage (AutoSalvage.On: off in 0.2.21)
+        public LooseSource KilnSays;                               // Kiln's word on who made a pickup's loose item
         public readonly ModSpawns Spawns;                          // what mods spawned through Kiln
         public readonly SalvageSettle Settle;
         public readonly SalvageIntake Intake;
@@ -92,12 +96,17 @@ public sealed class SalvageIntakeTests
         private long _nextLookMs;
 
         /// <param name="world">The world of an earlier session (after FakeReads.Restart): its items as they lie.</param>
-        public Rig(FakeReads? world = null)
+        /// <param name="future">Automatic salvage on, and Kiln names the game as the maker of a pickup's loose item: the
+        /// ground loot machinery as a later release may switch it on. Off: as 0.2.21 ships (every rule marks, every
+        /// pickup's loose item is of unknown origin).</param>
+        public Rig(FakeReads? world = null, bool future = false)
         {
+            Auto = future ? true : AutoSalvage.On;
+            KilnSays = future ? LooseSource.Game : LooseSource.Unknown;
             Reads = world ?? new FakeReads();
             Settle = new SalvageSettle(Clock);
             Intake = new SalvageIntake(Reads, Settle, new SalvageHandTakes(Clock), Log.Add);
-            Spawns = new ModSpawns(Clock) { Following = true };
+            Spawns = new ModSpawns(Clock);
             Rules = new SalvageAutoRules(Intake, () => Ready, _ => Settings, i => i == Ring ? SalvageKind.Rings : SalvageKind.Weapons,
                 (_, item) =>
                 {
@@ -108,7 +117,7 @@ public sealed class SalvageIntakeTests
                 {
                     Salvaged.Add(item.Key);
                     Calls.Add($"salvage {item.ItemEntity.Value}");
-                }, () => Atomic, Log.Add);
+                }, () => SalvageAutoRules.Off(Auto, Atomic), Log.Add);
         }
 
         /// <summary>The loop sends a move: the history's mark it carries (GearMove.Before).</summary>
@@ -140,9 +149,10 @@ public sealed class SalvageIntakeTests
         /// this one (it is posted in the next step's Pre), as SalvageServer.Received passes it on. The loose item a pickup
         /// came from is <see cref="Loose"/> unless the test names another.</summary>
         public void Received(uint entity, ulong stamp = 1, ReceivedFrom kind = ReceivedFrom.World, string? mod = null, ulong? step = null,
-            EntityId? who = null, EntityId? source = null)
+            EntityId? who = null, EntityId? source = null, LooseSource? origin = null)
         {
-            var r = new ReceivedItem(who ?? Player, K(entity, stamp), kind, source ?? Loose, true, mod, step ?? StepNow - 1);
+            var r = new ReceivedItem(who ?? Player, K(entity, stamp), kind, source ?? Loose, true, mod, step ?? StepNow - 1,
+                origin ?? KilnSays);
             Intake.Receive(r.Player, r.Item, r.Step, ReceivedEvents.How(r), ReceivedEvents.SourceOf(r, Spawns));
         }
 
@@ -338,7 +348,7 @@ public sealed class SalvageIntakeTests
     [InlineData(SalvageAction.Salvage)]
     public void Salvage_stopping_while_gear_settles_marks_nothing_and_queues_no_salvage(SalvageAction action)
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = action;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.MoveResult();                                          // arrived while salvage runs
@@ -357,7 +367,7 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void While_salvage_runs_the_rule_s_action_is_taken()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
@@ -449,7 +459,7 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void A_ground_pickup_meets_the_rule_s_salvage_action_too()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
@@ -796,7 +806,7 @@ public sealed class SalvageIntakeTests
     {
         // Enshrouded has no drop to the ground: a death drop is a grave (an inventory), and gear changes hands through
         // inventories only; none of it is world loot
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Own);
         rig.Step();
@@ -810,7 +820,7 @@ public sealed class SalvageIntakeTests
     public void A_pickup_that_names_no_loose_item_is_no_ground_pickup()
     {
         // Kiln says World only with the entity the game made the item from: without one it is not taken for a pickup
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
@@ -955,7 +965,7 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void Gear_Auto_Loot_moves_out_of_a_chest_or_corpse_is_only_marked_when_the_rule_salvages()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);                           // also with automatic salvage on
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.MoveResult();
@@ -968,7 +978,7 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void Gear_taken_out_of_world_loot_by_hand_is_only_marked_when_the_rule_salvages()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Loot(Chest, K(Looted));                                // the player's E, Auto Loot's loot-all, a chest's screen
         rig.Reads.Put(Landed, Sword, Looted);
@@ -985,7 +995,7 @@ public sealed class SalvageIntakeTests
     [InlineData(false)]
     public void A_piece_named_out_of_a_chest_and_as_a_ground_pickup_is_only_marked(bool eventFirst)
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
@@ -1002,13 +1012,13 @@ public sealed class SalvageIntakeTests
     {
         // the sword was put into a world chest and the server restarted before anything could be saved: the new session
         // knows nothing of it, so it may be marked as loot, never salvaged
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Reads.Put(Other, Sword, Own);
         rig.Note();
         rig.Reads.Take(Own);
         rig.Reads.Containers[Chest] = [K(Own)];
         rig.Reads.Restart();
-        var after = new Rig(rig.Reads);
+        var after = new Rig(rig.Reads, future: true);
         after.Settings.SalvageRuleAction = SalvageAction.Salvage;
         var sent = after.Send();
         after.Step();
@@ -1016,7 +1026,7 @@ public sealed class SalvageIntakeTests
         after.MoveResult(Own, stamp: 101, sent: sent);
         after.SettleAll();
         Assert.Empty(after.Salvaged);
-        var again = new Rig(after.Reads);                          // and once more, by hand, after another restart
+        var again = new Rig(after.Reads, future: true);                          // and once more, by hand, after another restart
         again.Settings.SalvageRuleAction = SalvageAction.Salvage;
         again.Reads.Take(Own);
         again.Loot(Chest, K(Own, 101));
@@ -1031,7 +1041,7 @@ public sealed class SalvageIntakeTests
     {
         // B joins carrying a sword (a character's inventory loads with no event) and puts it into world loot before the
         // first note sees it; A takes it out by hand or Auto Loot moves it to A
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Other, Sword, Own, who: Second);
         rig.Reads.Take(Own, who: Second);
@@ -1049,7 +1059,7 @@ public sealed class SalvageIntakeTests
     public void Gear_another_player_took_and_returned_while_a_move_was_out_is_never_salvaged()
     {
         // A's move is sent and waits; B takes the sword (Kiln's event) and puts it back; then A's move commits
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         var sent = rig.Send();
         rig.Step();
@@ -1068,7 +1078,7 @@ public sealed class SalvageIntakeTests
     /// <summary>A sword picked up loose from the ground: ground loot a rule may salvage.</summary>
     private static Rig PickedUp(SalvageAction action = SalvageAction.Salvage)
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = action;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
@@ -1187,7 +1197,7 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void A_late_pickup_event_for_a_piece_seen_out_of_a_chest_never_makes_it_ground_loot()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
         rig.Reads.Put(Landed, Sword, Looted);
         rig.MoveResult();                                          // out of a chest
@@ -1203,9 +1213,9 @@ public sealed class SalvageIntakeTests
     [Fact]
     public void A_pickup_of_a_loose_item_a_mod_spawned_is_only_marked()
     {
-        var rig = new Rig();
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
-        rig.Spawns.Spawned(Loose);                                 // a mod dropped it (from gear it took off a player, say)
+        rig.Spawns.Add(Loose);                                     // a mod dropped it (from gear it took off a player, say)
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
         rig.Received(Looted);                                      // the game's own pickup: World, no mod
@@ -1217,18 +1227,19 @@ public sealed class SalvageIntakeTests
     }
 
     [Fact]
-    public void A_pickup_whose_loose_item_nothing_can_tell_about_is_only_marked()
+    public void A_pickup_whose_loose_item_nothing_names_the_maker_of_is_only_marked()
     {
-        var rig = new Rig();
+        // automatic salvage on, but Kiln does not say who made the loose item (no origin on its event, a loader outside
+        // Kiln, Kiln's EMF adapter spawning with NO_TRACK): fail closed
+        var rig = new Rig(future: true);
         rig.Settings.SalvageRuleAction = SalvageAction.Salvage;
-        rig.Spawns.Following = false;                              // Kiln's spawns are not followed here
         rig.Reads.Put(Landed, Sword, Looted);
         rig.Step();
-        rig.Received(Looted);
+        rig.Received(Looted, origin: LooseSource.Unknown);
+        Assert.False(rig.MaySalvage());
         rig.SettleAll();
         Assert.Empty(rig.Salvaged);
         Assert.Equal([K(Looted)], rig.Marked);
-        Assert.Contains(rig.Log, l => l.Contains("came from a loose item nothing can tell about"));
     }
 
     // ---------------------------------------------------------------- Kiln's checked take
@@ -1251,5 +1262,40 @@ public sealed class SalvageIntakeTests
         var item = new SalvageItem(Player, Landed, new EntityId(Looted), Sword, 5, 2, SalvageBlock.None, 10, "#9", 1);
         Assert.Equal(RuleStep.Salvage, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, SalvageOrigin.Ground, true));
         Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, SalvageOrigin.Ground, false));
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 as shipped: every rule only marks
+
+    [Fact]
+    public void Automatic_salvage_is_off_in_this_release()
+    {
+        Assert.False(AutoSalvage.On);
+        Assert.Contains("automatic salvage is off", SalvageAutoRules.Off(AutoSalvage.On, checkedTakes: true));
+        Assert.StartsWith("salvage rules: mark only", SalvageAutoRules.Line(AutoSalvage.On));
+    }
+
+    [Theory]
+    [InlineData(LooseSource.Game)]      // even should Kiln name the game as the loose item's maker
+    [InlineData(LooseSource.Unknown)]   // as every pickup reads in 0.2.21
+    public void A_rule_that_salvages_never_salvages_ground_loot_it_only_marks(LooseSource origin)
+    {
+        var rig = new Rig();
+        rig.Settings.SalvageRuleAction = SalvageAction.Salvage;   // a 0.2.20 setting, or one in the file
+        rig.Reads.Put(Landed, Sword, Looted);
+        rig.Step();
+        rig.Received(Looted, origin: origin);
+        rig.SettleAll();
+        Assert.Empty(rig.Salvaged);
+        Assert.Equal([K(Looted)], rig.Marked);
+        Assert.Contains(rig.Log, l => l.Contains("rule marks #9") && l.Contains("automatic salvage is off"));
+    }
+
+    [Fact]
+    public void A_rule_that_salvages_only_marks_with_automatic_salvage_off()
+    {
+        var rules = SalvageRules.Parse("weapons:rare");
+        var item = new SalvageItem(Player, Landed, new EntityId(Looted), Sword, 5, 2, SalvageBlock.None, 10, "#9", 1);
+        var auto = SalvageAutoRules.Off(AutoSalvage.On, checkedTakes: true) is null;
+        Assert.Equal(RuleStep.Mark, SalvageRuling.Decide(SalvageReady.Ready, item, rules, SalvageKind.Weapons, SalvageAction.Salvage, SalvageOrigin.Ground, auto));
     }
 }

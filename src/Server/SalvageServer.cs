@@ -59,8 +59,10 @@ internal sealed class SalvageServer
     /// the world's start): the rules also take ground pickups (<see cref="Received"/>).</summary>
     public bool ReceivedEventsOn { get; set; }
 
-    /// <summary>Kiln's EntitySpawnedEvent is subscribed (<see cref="Spawned"/>): ground pickups can be told from loose
-    /// items mods spawned. Without it every pickup's source is unknown and the rules only mark.</summary>
+    /// <summary>Kiln's EntitySpawnedEvent is subscribed (<see cref="Spawned"/>, only with automatic salvage on): loose
+    /// items mods spawned through Kiln are followed, and a ground pickup from one is never ground loot. Off (0.2.21:
+    /// AutoSalvage is off) nothing is followed and no Kiln call is made for it; every pickup's source is unknown anyway
+    /// until Kiln names it (fail closed).</summary>
     public bool SpawnsFollowed { get; set; }
 
     /// <summary>Spawns checked against the world per tick (ModSpawns.Sweep).</summary>
@@ -92,7 +94,7 @@ internal sealed class SalvageServer
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
             (player, item) => _jobs?.Enqueue(player, [item.Key], outcome => _last[player] = outcome,
                 k => _intake?.MaySalvage(player, k) == true),
-            () => CheckedTakes.Available, _log);
+            () => SalvageAutoRules.Off(AutoSalvage.On, CheckedTakes.Available), _log);
         var b = _world.Balancing;
         _log(b is null ? "salvage: the game's BalancingTable could not be read: salvage is off in this world"
             : $"salvage: yield data seed {b.Seed}, creep {b.Creep}, trash {b.TrashStart}..{b.TrashEnd}, factors {b.WeaponsShield}/{b.Armor}/{b.Rings}, rune item {_world.RuneItem}");
@@ -101,7 +103,7 @@ internal sealed class SalvageServer
     /// <summary>The salvage queue: it asks whether salvage still runs before each take, and a salvaged item's history
     /// ends with it.</summary>
     private SalvageJobs Jobs(SalvageLedger ledger) =>
-        new(_world!, ledger, () => Ready() == SalvageReady.Ready, item => _intake?.Destroyed(item.Key));
+        new(_world!, ledger, () => Ready() == SalvageReady.Ready, item => _intake?.Destroyed(item.Key), AutoSalvage.On);
 
     public void StopWorld()
     {
@@ -180,39 +182,27 @@ internal sealed class SalvageServer
     }
 
     /// <summary>A mod spawned this entity through Kiln (EntitySpawnedEvent).</summary>
-    public void Spawned(EntityId entity) => _spawns?.Spawned(entity);
+    public void Spawned(EntityId entity) => _spawns?.Add(entity);
 
     /// <summary>What mods spawned through Kiln: its own list now and then (spawns of earlier sessions, found again after a
     /// restart), and the ones gone for long enough forgotten.</summary>
     private void FollowSpawns()
     {
-        if (_spawns is null) return;
+        if (_spawns is null || !SpawnsFollowed) return;
         if (_clock.NowMs >= _nextTrackedMs)
         {
             _nextTrackedMs = _clock.NowMs + TrackedEveryMs;
-            bool read;
+            // empty when Kiln's native spawn table is absent: nothing is then known as a mod's, and nothing becomes the
+            // game's either (only Kiln's own word on a pickup's origin does)
             try
             {
                 foreach (var t in Spawn.Tracked)
-                    if (t.IsLive) _spawns.Spawned(t.Entity);
-                read = true;
+                    if (t.IsLive) _spawns.Add(t.Entity);
             }
-            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
-            {
-                if (_spawns.Following) _log($"salvage: Kiln's list of spawns does not read ({e.Message}); the rules only mark ground pickups");
-                read = false;
-            }
-            _spawns.Following = SpawnsFollowed && read;
+            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException) { }
         }
         _spawns.Sweep(Exists, SpawnSweepBudget);
     }
-
-    /// <summary>kiln.log's line at a world's start: whether ground pickups can be told from loose items mods spawned.
-    /// <paramref name="error"/>: why subscribing to EntitySpawnedEvent failed, if it did.</summary>
-    internal static string SpawnsLine(string? error) => error is null
-        ? "salvage spawns: followed (EntitySpawnedEvent, Spawn.Tracked): a pickup from a loose item a mod spawned through " +
-          "Kiln is only marked; loose items spawned outside Kiln cannot be told from the game's"
-        : $"salvage spawns: not followed (could not subscribe: {error}): the salvage rules only mark ground pickups";
 
     private static bool? Exists(EntityId entity)
     {
@@ -363,7 +353,8 @@ internal sealed class SalvageServer
 
     /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
     /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup") goes to the rules once it
-    /// settled, as ground loot a rule may salvage when no mod spawned the loose item (ReceivedEvents.SourceOf). Anything
+    /// settled (marked: AutoSalvage is off; ground loot only when Kiln names the game as the loose item's maker,
+    /// ReceivedEvents.SourceOf). Anything
     /// else is left: gear out of another inventory (Auto Loot's move results and the followed world loot cover world chests
     /// and corpses), crafting, and gear any mod gives (Loot Leveler's copies included). Every piece any player receives,
     /// however, is in the items' history from then on, and any arrival but its own pickup ends its ground eligibility: put
