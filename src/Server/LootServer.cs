@@ -263,6 +263,7 @@ internal sealed class LootServer(Data data)
         WorldData.Apply(s);
         _smash.Start();
         _smash.Notice = (player, notice) => SendNotice(player, NoticeMsg.ForSmash(notice));   // 0.2.17, any counterLog
+        _smash.FirstUnknown = reason => KeyLine(SmashUnknownLine(reason));   // 0.2.22, once per world
         _looting = MissingCapability() is null;
         if (!_looting)
         {
@@ -526,6 +527,12 @@ internal sealed class LootServer(Data data)
         }
     }
 
+    /// <summary>kiln.log, once per world: smashing's first look that line of sight could not answer (the loop has its
+    /// own line, KilnGame.SightUnknownLine). The counter log's smashSight= counts them all.</summary>
+    internal static string SmashUnknownLine(string? reason) =>
+        $"smash: line of sight did not answer ({reason ?? "no reason given"}) for a target in reach: with Only what I " +
+        $"can see on it is left, and asked again after {Smash.SightRetryMs / 1000} s (counter log: smashSight=visible/hidden/unknown/later)";
+
     /// <summary>counterLog: one line per smash hit, with the switches the server used for that player.</summary>
     private void SmashLine(EntityId player, SmashTarget t, SmashKind kind, SmashSwitches sw) =>
         _diag?.Write($"smash: player {player} hit {Spawn.Template(t.Template)?.Name ?? t.Template.ToString()} as " +
@@ -594,8 +601,8 @@ internal sealed class LootServer(Data data)
         var c = _loop.Counters;
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
-        _diag?.Write(c.CountersLine());
-        _diag?.Write(c.TimingLine());
+        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text());
+        _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
 
     /// <summary>"/autoloot near" (tick thread): arms a NearReport for the player's surroundings; the next whole scan

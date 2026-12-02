@@ -28,6 +28,9 @@ internal interface ISmashWorld
     /// <summary>Queries.VoxelLineOfSight from the player's eye to the point <paramref name="toHeight"/> metres above the
     /// target's origin.</summary>
     Sight LineOfSight(EntityId player, EntityId target, double toHeight);
+    /// <summary>Why the last <see cref="LineOfSight"/> that answered Unknown had no answer (the check's own reason:
+    /// NotLoaded, OutOfGrid, ...); null when not known.</summary>
+    string? LastSightRefusal => null;
     /// <summary>Who placed the target (0.2.17): a player (the game's UsedItem component) or the world. Unknown when the
     /// server cannot tell (no kiln.build): the template decides then, as in 0.2.16.</summary>
     PropOrigin Origin(EntityId entity) => PropOrigin.Unknown;
@@ -42,14 +45,23 @@ internal sealed class KilnSmashWorld : ISmashWorld
     public const string TargetComponent = "CheckPlayerInRange";
     public const string ExtraComponent = "RandomLootOnDestroy";
 
+    // the union of the two lists, kept from run to run (0.2.22: a new set and array each time); Smash keeps the
+    // answer only until its next Candidates call, and Within copies what it keeps
+    private readonly HashSet<EntityId> _union = [];
+    private readonly List<EntityId> _all = [];
+
     public IReadOnlyList<EntityId> Candidates()
     {
         var main = World.Find(TargetComponent);
         var extra = World.Find(ExtraComponent);
         if (extra.Count == 0) return main;
-        var all = new HashSet<EntityId>(main);
-        all.UnionWith(extra);
-        return [.. all];
+        _union.Clear();
+        _all.Clear();
+        foreach (var e in main)
+            if (_union.Add(e)) _all.Add(e);
+        foreach (var e in extra)
+            if (_union.Add(e)) _all.Add(e);
+        return _all;
     }
 
     public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) =>
@@ -107,7 +119,11 @@ internal sealed class KilnSmashWorld : ISmashWorld
             SightTo[toHeight] = options = new VoxelSightOptions { ToOffset = new WorldPosition(0, toHeight, 0) };
         var r = Queries.VoxelLineOfSight(player, target, options);
         if (r is { Ok: true }) return r.Visible ? Sight.Visible : Sight.Hidden;
-        return r?.Reason == "BudgetExceeded" ? Sight.Later : Sight.Unknown;
+        if (KilnGame.AskNextStep(r?.Reason)) return Sight.Later;
+        LastSightRefusal = r?.Reason;
+        return Sight.Unknown;
     }
+
+    public string? LastSightRefusal { get; private set; }
 #pragma warning restore KILN121
 }

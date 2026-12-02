@@ -393,16 +393,18 @@ public sealed class LootLoopTests
     }
 
     [Fact]
-    public void Line_of_sight_hides_a_target_when_required_and_unknown_counts_as_visible()
+    public void Line_of_sight_hides_a_target_when_required_and_unknown_leaves_it_too()
     {
         var rig = new LoopRig(s => s.VisibleOnly = true);
         var hidden = rig.Game.Add(LoopRig.Twig, 2, Pickup, pickupItem: 1);
         hidden.Sight = Sight.Hidden;
         var unknown = rig.Game.Add(LoopRig.Twig, 3, Pickup, pickupItem: 1);
         unknown.Sight = Sight.Unknown;
+        var seen = rig.Game.Add(LoopRig.Twig, 4, Pickup, pickupItem: 1);
         rig.ScanAfter(100);
         Assert.DoesNotContain(rig.Game.Loots, l => l.Host == hidden.Id);
-        Assert.Contains(rig.Game.Loots, l => l.Host == unknown.Id);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == unknown.Id);   // 0.2.22: not known is not "visible"
+        Assert.Contains(rig.Game.Loots, l => l.Host == seen.Id);
     }
 
     [Fact]

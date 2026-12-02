@@ -10,6 +10,7 @@ internal sealed class DiagLog : IDisposable
 {
     public const long MaxBytes = 4L * 1024 * 1024;
     private const int MaxQueued = 4096;
+    private const int MaxBatch = 256;   // lines in one append
 
     private readonly string _path;
     private readonly BlockingCollection<string> _queue = new(MaxQueued);
@@ -35,13 +36,18 @@ internal sealed class DiagLog : IDisposable
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            var batch = new System.Text.StringBuilder();
             foreach (var line in _queue.GetConsumingEnumerable())
             {
+                // the lines waiting go out in one append (0.2.22: one open, write and close per line before; a disk a
+                // virus scanner watches pays for every one)
+                batch.Clear().Append(line).Append(Environment.NewLine);
+                for (var n = 1; n < MaxBatch && _queue.TryTake(out var more); n++) batch.Append(more).Append(Environment.NewLine);
                 try
                 {
                     var info = new FileInfo(_path);
                     if (info.Exists && info.Length > MaxBytes) File.Move(_path, _path + ".old", overwrite: true);
-                    File.AppendAllText(_path, line + Environment.NewLine);
+                    File.AppendAllText(_path, batch.ToString());
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }

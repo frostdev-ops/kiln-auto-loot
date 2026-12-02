@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased (autoloot-perf)
+- **Less work for the server step, and far less garbage.** Every 100 ms the scan looks at every loot candidate in the
+  loaded world. It made a small object for each one, about 1.3 MB per scan in a big world (12,000 candidates), so the
+  game had to clean up several times a second. That garbage is gone (about 27 KB per scan now), and the scan's own
+  work per candidate is about half what it was. What is looted, and when, is unchanged: every candidate is still looked
+  at fresh in every scan. Thanks to HadToRegister for the detailed reports.
+- **F9 no longer waits for the profile file.** The profiles are now saved in the background. On a slow or busy disk,
+  that save used to hold the hosted game's server step (129 ms in one report). The settings file itself is still
+  written by Kiln at once.
+- **A slow game call is named.** When one server step of the scan takes over 50 ms, the "slow scan" line in `kiln.log`
+  now names the slowest game call among the targets and its entity, with the time per kind of call. The counter log's
+  timing line lists the targets' calls of each 5 s.
+- **Fixed: "Only what I can see" let things through when line of sight had no answer.** When the check could not
+  answer for a target (part of the world not loaded yet, for example), the height window decided instead, and its
+  default is no limit. Now that target is left alone until a check answers, for looting and for smashing. Without a
+  line-of-sight check on the server, the height window still decides. The height defaults are unchanged. Line of sight
+  only sees terrain and building voxels, not doors or other props, so a closed door does not hide what is behind it.
+  Thanks to HadToRegister for the report.
+- **Line-of-sight checks without an answer are counted.** The counter log shows `sightUnknown=` for looting and
+  `smashSight=visible/hidden/unknown/later` for smashing, and `kiln.log` says once per world when smashing first gets
+  no answer. A check that Kiln refuses for this step's budget (`FrameBudget`) is asked again in the next step instead
+  of counting as "no answer".
+- The counter log is written in batches, not one file write per line.
+
 ## 0.2.21
 - **Loot Leveler now sees the gear Auto Loot takes out of chests and corpses.** When your skip or only list, a quest
   item, the rarity rule or a bag rule leaves something behind in a chest or corpse, Auto Loot moves the rest out stack

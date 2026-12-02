@@ -455,6 +455,44 @@ public sealed class SmashRunTests
         Assert.Empty(_world.Hits);
     }
 
+    // 0.2.22, HadToRegister's Necropolis report (2026-12-02): "Only what I can see" on, props behind a closed door and on
+    // the floor below were hit. A look line of sight could not answer went to the height window, whose default is no
+    // limit. Now such a target is left until a check answers; every fresh look is counted, and the first without an
+    // answer is said once per world.
+    [Fact]
+    public void A_target_whose_sight_check_does_not_answer_is_not_hit_with_the_default_height_window()
+    {
+        var below = _world.Add(TSmash, 2, y: -6);
+        var seen = _world.Add(TSmash, 3);
+        _world.SightOf[below] = Sight.Unknown;
+        var said = new List<string?>();
+        _smash.FirstUnknown = said.Add;
+        Run(S());                                   // the default height window: no limit
+        Assert.Equal([seen], _world.Hits.Select(h => h.Target));
+        Assert.Equal((1L, 0L, 1L, 0L), (_smash.Sights.Visible, _smash.Sights.Hidden, _smash.Sights.Unknown, _smash.Sights.Later));
+        Assert.Equal([null], said);                 // the fake world gives no reason
+        _now += 6000;                               // past the unanswered look's 5 s: asked again
+        _world.SightOf[below] = Sight.Visible;
+        Run(S());
+        Assert.Contains(_world.Hits, h => h.Target == below);
+        Assert.Single(said);                        // once per world
+        Assert.Equal("smashSight=3/0/1/0", _smash.Sights.Text());
+        _smash.Stop();
+        Assert.Equal(0, _smash.Sights.Unknown);
+    }
+
+    [Fact]
+    public void Without_a_line_of_sight_check_the_height_window_still_decides()
+    {
+        _world.SightOn = false;
+        _world.Add(TSmash, 2, y: -6);
+        Run(S());
+        Assert.Single(_world.Hits);                 // 0 = no limit
+        _now += 6000;
+        Run(S(s => s.HeightBelow = 4));
+        Assert.Single(_world.Hits);                 // 6 m below a window of 4 m
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

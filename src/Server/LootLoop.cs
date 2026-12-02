@@ -93,6 +93,12 @@ internal sealed class LootLoop
     private long _sightUnknownUntil;   // line of sight answered "not known" (not loaded yet): the height window decides until then
     private readonly Func<long> _micros;
     private readonly CandidateIndex _index;   // this scan's candidate lists and shared positions
+    private readonly GameCalls _calls;        // the target phase's game calls, timed one by one (the "slow scan" line)
+    // kept from scan to scan (0.2.22: a scan allocated these per player, and a closure per candidate)
+    private readonly List<(WorldPosition At, double Reach)> _reachOf = [];
+    private readonly PriorityQueue<(EntityId Id, bool Spot), (int Kind, double Distance, int Order)> _ordered = new();
+    private readonly HashSet<EntityId> _seen = [];
+    private string[] _lists = [];
     // the scan in progress: every (player, target) to look at, and how far it got; Spot: a fishing spot for its kiln.log
     // line (FishingSpot), else a target; FallenReady: this player's preparation observed the fallen sources
     private readonly List<(PlayerLoot P, GamePlayer Gp, EntityId E, bool Spot, bool FallenReady)> _work = [];
@@ -138,7 +144,8 @@ internal sealed class LootLoop
     {
         _micros = micros ?? StopwatchMicros;
         _index = new CandidateIndex(game, _micros);
-        _game = game;
+        _calls = new GameCalls(game, _micros);
+        _game = _calls;
         _clock = clock;
         _data = data;
         _notice = notice;
@@ -549,7 +556,9 @@ internal sealed class LootLoop
             Join(gp.Entity);
             yield return true;
         }
-        _index.Begin(players.Select(gp => (gp.Position, Reach(Join(gp.Entity).Settings))));
+        _reachOf.Clear();
+        foreach (var gp in players) _reachOf.Add((gp.Position, Reach(Join(gp.Entity).Settings)));
+        _index.Begin(_reachOf);
         _step.Players = players.Count;
         // Lazy per-player discovery below avoids searching at all while everybody is paused/off.
         for (var i = 0; i < players.Count; i++)
@@ -567,19 +576,23 @@ internal sealed class LootLoop
         _scanSteps++;
         _stepEnd = budget == long.MaxValue ? long.MaxValue : stepStart + budget;
         _index.Step();
+        _calls.BeginStep();
         var t0 = _micros();
         _livePlayers = _game.Players();
         _step.PlayerMicros = _micros() - t0;
         _step.Players = _livePlayers.Count;
         _step.StartMicros += _step.PlayerMicros;
         var turns = 0;
-        while (_preparing is not null && (turns == 0 || _micros() - stepStart < budget))
+        // one clock read per turn: the end of one turn is the start of the next (0.2.22; three before)
+        var now = _micros();
+        while (_preparing is not null && (turns == 0 || now - stepStart < budget))
         {
-            t0 = _micros();
+            t0 = now;
             var inspectBefore = _step.InspectMicros;
             var enemyBefore = _step.EnemyMicros;
             var more = _preparing.MoveNext();
-            _step.StartMicros += _micros() - t0 - (_step.InspectMicros - inspectBefore) - (_step.EnemyMicros - enemyBefore);
+            now = _micros();
+            _step.StartMicros += now - t0 - (_step.InspectMicros - inspectBefore) - (_step.EnemyMicros - enemyBefore);
             turns++;
             if (!more)
             {
@@ -597,6 +610,7 @@ internal sealed class LootLoop
         _step.InReach = _work.Count;
         var targetsStart = _micros();
         var inspected = _step.InspectMicros;
+        _calls.On = true;   // each game call of the targets is timed: a slow one is named in the "slow scan" line
         while (_preparing is null && _workAt < _work.Count && _micros() - stepStart < budget)
         {
             var (p, _, e, spot, fallenReady) = _work[_workAt++];
@@ -604,7 +618,7 @@ internal sealed class LootLoop
             _workSightRetries = 0;
             _retrySightNextStep = false;
             if (!_players.TryGetValue(p.Entity, out var current) || !ReferenceEquals(current, p)) continue;
-            var gp = _livePlayers.FirstOrDefault(g => g.Entity == p.Entity);
+            var gp = LivePlayer(p.Entity);
             if (gp.Entity.IsNone)
             {
                 ProbeTrace.Note(p.Entity, "player: no longer alive and in the world");
@@ -626,6 +640,7 @@ internal sealed class LootLoop
                 break;
             }
         }
+        _calls.On = false;
         _step.TargetMicros = _micros() - targetsStart - (_step.InspectMicros - inspected);
         _scanMicros += _micros() - stepStart;
         if (_preparing is not null || _workAt < _work.Count)
@@ -644,6 +659,17 @@ internal sealed class LootLoop
         Counters.ScanCount++;
         if (_scanMicros > Counters.ScanMaxMicros) Counters.ScanMaxMicros = _scanMicros;
         if (_scanSteps > Counters.ScanStepsMax) Counters.ScanStepsMax = _scanSteps;
+    }
+
+    /// <summary>The counter log's timing line ends with the targets' game calls since the last line (GameCalls).</summary>
+    internal string CallsText() => _calls.WindowText();
+
+    /// <summary>The player in this step's live list, or default (no longer alive and in the world).</summary>
+    private GamePlayer LivePlayer(EntityId player)
+    {
+        for (var i = 0; i < _livePlayers.Count; i++)
+            if (_livePlayers[i].Entity == player) return _livePlayers[i];
+        return default;
     }
 
     /// <summary>The "slow scan" key line: the step's time, the phase that took most of it, and the counts.</summary>
@@ -665,7 +691,7 @@ internal sealed class LootLoop
                  $"start {Ms(w.StartMicros)} ms: {w.Players} player(s), Players {Ms(w.PlayerMicros)} ms, {w.Finds} World.Find ({Ms(w.FindMicros)} ms, slowest call {Ms(w.SlowestFind)} ms), " +
                  $"{w.Candidates} candidates in the lists, {w.Reads} positions read ({Ms(w.ReadMicros)} ms, slowest call {Ms(w.SlowestRead)} ms), {w.InReach} in reach; " +
                  $"enemy check {Ms(w.EnemyMicros)} ms; Spawn.Inspect {Ms(w.InspectMicros)} ms: {w.New} new, slowest call {Ms(w.SlowestInspect)} ms" +
-                 $"{(w.New > 0 ? $" (entity {w.SlowestEntity.Value})" : "")}; targets {Ms(w.TargetMicros)} ms: {w.Targets} looked at; " +
+                 $"{(w.New > 0 ? $" (entity {w.SlowestEntity.Value})" : "")}; targets {Ms(w.TargetMicros)} ms: {w.Targets} looked at{_calls.StepText()}; " +
                  $"scan step {_scanSteps}, {left}");
     }
 
@@ -741,8 +767,14 @@ internal sealed class LootLoop
         }
         ProbeTrace.Note(gp.Entity, "player: looked around");
         Counters.PlayersLooting++;
-        var ordered = new PriorityQueue<(EntityId Id, bool Spot), (int Kind, double Distance, int Order)>();
+        // one player's preparation at a time (Prepare runs them in turn), so the queue and the set are the loop's own,
+        // emptied here (one left over by a scan that ended early holds nothing of this one)
+        var ordered = _ordered;
+        var seen = _seen;
+        ordered.Clear();
+        seen.Clear();
         var order = 0;
+        var cheap = 0;
         if (s.Fish && !s.CorpsesOnly && _spotsDue)
         {
             foreach (var turn in _index.Prepare(FishingSpotComponent)) yield return turn;
@@ -750,33 +782,47 @@ internal sealed class LootLoop
             {
                 var d = at.DistanceTo(gp.Position);
                 if (d <= s.Radius && !_spotsSaid.Contains(e)) ordered.Enqueue((e, true), (0, d, order++));
-                yield return true;
+                if (++cheap % CandidateIndex.CheapTurn == 0) yield return true;
             }
         }
         var radius = LootRules.SearchRadius(s);
-        var seen = new HashSet<EntityId>();
-        foreach (var component in new[] { _game.PickupComponent, OfferComponent, InventoryComponent, LootMarkerComponent })
+        foreach (var component in Lists())
         {
             foreach (var turn in _index.Prepare(component)) yield return turn;
             foreach (var (e, at) in _index.Near(component))
             {
                 var d = at.DistanceTo(gp.Position);
+                var classified = false;
                 if (d <= radius && !_playerIds.Contains(e) && seen.Add(e))
                 {
                     // Discover every fallen source before any pickup is taken: a farther target may be the closer
                     // boss to a drop. One candidate per turn keeps this inside the preparation step budget.
-                    if (s.CorpsesOnly && Classify(e) is { Rule: { } rule, Key: var key })
-                        RememberFallen(key, at, rule, rule.Group == Group.Enemy && _game.IsDead(e));
+                    if (s.CorpsesOnly)
+                    {
+                        classified = true;
+                        if (Classify(e) is { Rule: { } rule, Key: var key })
+                            RememberFallen(key, at, rule, rule.Group == Group.Enemy && _game.IsDead(e));
+                    }
                     ordered.Enqueue((e, false), (1, d, order++));
                 }
-                yield return true;
+                // a turn after each game call (Classify), else after CheapTurn candidates (a few microseconds)
+                if (classified || ++cheap % CandidateIndex.CheapTurn == 0) yield return true;
             }
         }
         while (ordered.TryDequeue(out var next, out _))
         {
             _work.Add((p, gp, next.Id, next.Spot, s.CorpsesOnly));
-            yield return true;
+            if (++cheap % CandidateIndex.CheapTurn == 0) yield return true;
         }
+    }
+
+    /// <summary>The component lists a player's targets come from, the build's pickup component first.</summary>
+    private string[] Lists()
+    {
+        var pickup = _game.PickupComponent;
+        if (_lists.Length == 0 || _lists[0] != pickup)
+            _lists = [pickup, OfferComponent, InventoryComponent, LootMarkerComponent];
+        return _lists;
     }
 
     private void Target(PlayerLoot p, GamePlayer gp, EntityId e)
@@ -1704,8 +1750,8 @@ internal sealed class LootLoop
     private bool SightDecides(PlayerLoot p) =>
         p.Settings.VisibleOnly && _game.SightAvailable && _clock.NowMs >= _sightUnknownUntil;
 
-    /// <summary>Line of sight: only with visibleOnly; cached about 1 s per target; "not known" = visible, and the height
-    /// window stands in for <see cref="SightRetryMs"/> (or until a check answers again).</summary>
+    /// <summary>Line of sight: only with visibleOnly; cached about 1 s per target. "Not known" where the server has the
+    /// check = not visible (0.2.22), asked again after about 1 s; where it has none, the height window decides.</summary>
     private bool InSight(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, WorldPosition targetAt, bool bodyCorpse = false)
     {
         if (!p.Settings.VisibleOnly)
@@ -1750,7 +1796,17 @@ internal sealed class LootLoop
                 Counters.SightBlocked++;
                 Remember(false);
                 return false;
+            case Sight.Unknown when _game.SightAvailable:
+                // the check did not answer: "Only what I can see" leaves the target until one does (0.2.22; before, the
+                // height window decided, and with its default of 0 = no limit anything went, HadToRegister's report of
+                // 2026-12-02). Asked again after SightCacheMs.
+                _sightUnknownUntil = now + SightRetryMs;
+                Counters.SightUnknown++;
+                ProbeTrace.Note(e, "sight: no answer; left until one comes (Only what I can see)");
+                Remember(false);
+                return false;
             case Sight.Unknown:
+                // no line-of-sight check on this server: the height window decides, as documented
                 _sightUnknownUntil = now + SightRetryMs;
                 Remember(true);
                 return HeightAllows(p, gp, e, rule, key, targetAt);
@@ -1900,10 +1956,9 @@ internal sealed class LootLoop
     /// <summary>Entities no player saw in this scan are inspected again when they come back (their id may be reused).</summary>
     private void ForgetUnseenTemplates()
     {
-        List<EntityId>? gone = null;
+        // removing while enumerating is allowed for Dictionary (since .NET Core 3.0); no list a scan
         foreach (var (e, c) in _templates)
-            if (c.Scan != _scanNumber) (gone ??= []).Add(e);
-        if (gone is not null) foreach (var e in gone) _templates.Remove(e);
+            if (c.Scan != _scanNumber) _templates.Remove(e);
     }
 
     internal static ulong KeyOf(EntityId e, ulong serial) => e.Value | ((serial & 0xffffffffUL) << 32);

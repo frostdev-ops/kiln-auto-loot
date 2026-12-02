@@ -228,17 +228,22 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
     internal static SightAnswer ReadSight(VoxelSightResult? r) => r is { Ok: true }
         ? new(r.Visible ? Sight.Visible : Sight.Hidden,
             r.Obstruction is { } h ? new SightHit(h.Position, h.Distance, h.Material, h.Voxel) : null)
-        : new(r?.Reason == "BudgetExceeded" ? Sight.Later : Sight.Unknown, Reason: r?.Reason);
+        : new(AskNextStep(r?.Reason) ? Sight.Later : Sight.Unknown, Reason: r?.Reason);
+
+    /// <summary>The refusals Kiln answers with "ask again in the next step": the step's shared ray budget
+    /// (BudgetExceeded) and, since 0.2.22, the mod's own strict frame budget (FrameBudget, Kiln dev.32). Before 0.2.22 a
+    /// FrameBudget refusal counted as "not known", so the height window (0 = no limit) decided the target.</summary>
+    internal static bool AskNextStep(string? reason) => reason is "BudgetExceeded" or "FrameBudget";
 
     /// <summary>kiln.log's line (once a world) for line of sight without an answer: <paramref name="reason"/> is the
     /// check's own (NotLoaded while a world loads, ...), null when the server has no check (<paramref name="why"/>
-    /// says why). Either way a target counts as visible, and the height window decides what is in reach (0.2.8).</summary>
+    /// says why). Without the check a target counts as visible, and the height window decides what is in reach (0.2.8);
+    /// a check that did not answer leaves the target (0.2.22).</summary>
     internal static string SightUnknownLine(string? reason, string why) => reason is null
         ? $"line of sight is not available here ({why}): every target counts as visible, and the height window " +
           "(heightAbove, heightBelow; 0 = no limit) decides what is in reach"
-        : $"line of sight did not answer ({reason}): until it answers, a target counts as visible, " +
-          $"and the height window (heightAbove, heightBelow; 0 = no limit) decides what is in reach for up to " +
-          $"{LootLoop.SightRetryMs / 1000} s at a time";
+        : $"line of sight did not answer ({reason}): with Only what I can see on, a target is left until a check " +
+          "answers (counter log: sightUnknown=)";
 
     public void Interact(EntityId guest, EntityId host, uint offerId) => Gameplay.Inject.Interact(guest, host, offerId);
 

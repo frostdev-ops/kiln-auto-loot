@@ -258,7 +258,7 @@ public sealed class SmashPaceTests
     //      such answer turned line of sight off for every prop for 5 s, and props behind walls and under floors broke)
 
     [Fact]
-    public void One_check_that_does_not_answer_lets_the_height_window_judge_that_prop_only_never_the_ones_out_of_sight()
+    public void One_check_that_does_not_answer_leaves_that_prop_only_never_the_ones_in_sight()
     {
         _world.RaysPerStep = 64;
         var unknown = _world.Add(TSmash, 1.0, sight: Sight.Unknown);          // its ray does not answer (NotLoaded)
@@ -266,7 +266,9 @@ public sealed class SmashPaceTests
         var seen = Enumerable.Range(0, 4).Select(i => _world.Add(TSmash, 6 + i * 0.3)).ToList();
         ServerSteps(6, S());
         Assert.DoesNotContain(_world.Hits, h => hidden.Contains(h.Target));   // never through walls
-        Assert.Contains(_world.Hits, h => h.Target == unknown);               // the height window (no limit) lets it be hit
+        // 0.2.22: left until a check answers (before, the height window, no limit by default, let it be hit:
+        // HadToRegister's Necropolis report, 2026-12-02)
+        Assert.DoesNotContain(_world.Hits, h => h.Target == unknown);
         Assert.All(seen, e => Assert.DoesNotContain(e, _world.Entities.Keys));
     }
 
