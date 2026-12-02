@@ -16,6 +16,8 @@ public sealed class PersonalSettings
 {
     // Looting
     [Comment("Pick things up by walking past them (F9). false = only what you take yourself with E, and nothing is smashed.")] public bool Looting { get; set; } = true;
+    [Comment("Loot corpses only: empty defeated enemies and take what they drop (bosses and elites as bosses says); nothing else is picked up, harvested, opened, smashed or cut down. The other switches keep their values and count again when this is false.")]
+    public bool CorpsesOnly { get; set; }
     [Comment("How far around you the mod reaches, in meters (also how far smashing reaches)."), Range(1, 50)] public float Radius { get; set; } = 15f;
     [Comment("Take things where they lie. false = the game's short pull range; mushrooms and other fixed pickups need to be within reach.")] public bool TakeInPlace { get; set; } = true;
     [Comment("Only take what is in plain view from where you stand. Where the game or server can check line of sight, this decides what is in reach; elsewhere heightAbove and heightBelow do.")] public bool VisibleOnly { get; set; } = true;

@@ -36,6 +36,7 @@ internal static class GameRules
                 twins.Add(TemplateRules.TwinKey(t.Name));
 
         bool Usable(TemplateFacts t) => TemplateRules.IsWorkable(t.Name);
+        var (enemyOnly, sharedEnemy) = TemplateRules.EnemyDrops(facts.Templates);
         var context = new TemplateRules.Context
         {
             Items = items,
@@ -46,6 +47,8 @@ internal static class GameRules
             IsQuestItem = ItemRules.IsQuestItem,
             BossCorpse = TemplateRules.BossCorpses(facts.Templates),
             BuildableTwins = twins,
+            EnemyOnlyDrops = enemyOnly,
+            SharedEnemyDrops = sharedEnemy,
         };
 
         var rules = new List<TemplateRule>();

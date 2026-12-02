@@ -5,7 +5,9 @@
 // number field, the skip-list and only-list editors (the list that does not decide is folded away), the carry-limits
 // editor; tooltips are the help texts. Personal settings are this
 // game's; the World page is editable when this game hosts and read-only (from the server's answer) when joined. Under
-// a personal setting the server applies differently, it says what the server uses.
+// a personal setting the server applies differently, it says what the server uses. While "Loot corpses only" is on, the
+// settings it decides (SettingCatalog.CorpsesOnlyDecides) are greyed out under a short note, showing the player's own
+// values, which stay saved and cannot be changed until it is off again.
 // Render thread (Draw); Open/Close from the key handlers (main thread).
 using System.Globalization;
 using Kiln;
@@ -137,9 +139,18 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
                     {
                         ui.Spacing();
                         if (group.Heading is { } heading) ui.Separator(Texts.Section(heading, _german));
+                        var noted = false;   // the "Loot corpses only" note, once per group above its first greyed entry
                         foreach (var spec in group.Settings)
                             using (ui.Id(spec.Key))
-                                if (DrawEntry(ui, spec, fs, line, effective)) restartPending = true;
+                            {
+                                var resting = SettingCatalog.RestsWhileCorpsesOnly(spec.Key, _edit);
+                                if (resting && !noted)
+                                {
+                                    noted = true;
+                                    Muted(ui, T("corpsesOnlyRests"));
+                                }
+                                if (DrawEntry(ui, spec, fs, line, effective, resting)) restartPending = true;
+                            }
                     }
                 }
                 ui.EndTab();
@@ -193,11 +204,17 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         ui.TextDisabled(T("defaultsNote"));
     }
 
-    /// <summary>One setting. Returns true while a restart is pending for it (the `*`).</summary>
-    private bool DrawEntry(UiDraw ui, SettingSpec spec, float fs, float line, PersonalSettings? effective)
+    /// <summary>One setting. Returns true while a restart is pending for it (the `*`). <paramref name="resting"/>: "Loot
+    /// corpses only" decides it now, so it is shown greyed out with the player's own value and cannot be changed.</summary>
+    private bool DrawEntry(UiDraw ui, SettingSpec spec, float fs, float line, PersonalSettings? effective, bool resting = false)
     {
         var label = Texts.Label(spec.Key, _german);
         var help = Texts.Help(spec.Key, _german);
+        if (spec.Owner == SettingOwner.Personal && resting)
+        {
+            DrawResting(ui, spec, fs, label, T("corpsesOnlyRestsHelp") + "\n\n" + help);
+            return false;
+        }
         if (spec.Owner == SettingOwner.Personal)
         {
             DrawPersonal(ui, spec, fs, line, label, help);
@@ -213,6 +230,41 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     }
 
     // ---------------------------------------------------------------- personal
+
+    /// <summary>A setting "Loot corpses only" decides now: its check box or slider in the look's muted colour, showing the
+    /// player's own value, which nothing here changes (a click or a drag is dropped; the next frame shows the saved value
+    /// again). The tooltip says why.</summary>
+    private void DrawResting(UiDraw ui, SettingSpec spec, float fs, string label, string tip)
+    {
+        var muted = ui.Palette.TextMuted;
+        using (ui.PushColor(UiColorSlot.Text, muted))
+        using (ui.PushColor(UiColorSlot.CheckMark, muted))
+        using (ui.PushColor(UiColorSlot.SliderGrab, muted))
+        {
+            switch (spec.Kind)
+            {
+                case WidgetKind.Bool:
+                    var b = SettingValues.GetBool(_edit, spec.Key);
+                    ui.Checkbox(label, ref b);   // shown, never saved
+                    ui.Tooltip(tip);
+                    break;
+                case WidgetKind.Meters or WidgetKind.Seconds:
+                    var v = SettingValues.GetFloat(_edit, spec.Key);
+                    FormattedSlider(ui, spec, fs, ref v, label, tip);   // shown, never saved
+                    break;
+                default:
+                    ui.TextDisabled(label);
+                    ui.Tooltip(tip);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>A note in the look's muted colour, wrapped to the window's width.</summary>
+    private static void Muted(UiDraw ui, string text)
+    {
+        using (ui.PushColor(UiColorSlot.Text, ui.Palette.TextMuted)) ui.TextWrapped(text);
+    }
 
     private void DrawPersonal(UiDraw ui, SettingSpec spec, float fs, float line, string label, string help)
     {

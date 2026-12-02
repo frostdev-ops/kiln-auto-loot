@@ -36,9 +36,15 @@ public static class LootRules
     /// yield check, as its contents cannot always be read. <paramref name="inBase"/>: the player is in or near a base (GamePlayer.NearBase): ripe crops
     /// follow cropsInBase there (fields in a base may be decoration), crops elsewhere. A plant or ground template flagged
     /// grown (a world plant a planted crop grows into: algae, wheat, pumpkins) counts as a crop in a base (cropsInBase,
-    /// the crop radius) and as what it is elsewhere.</summary>
+    /// the crop radius) and as what it is elsewhere.
+    /// <para>"Loot corpses only" (<see cref="PersonalSettings.CorpsesOnly"/>): only the corpse path, whatever the other
+    /// switches say (they keep their values). Corpses (a dead enemy, an enemy's corpse, the parts and bones a creature
+    /// leaves) are taken, also with corpses off; a boss, mini boss or elite one as bosses says. A pickup that
+    /// <paramref name="drop"/> says a defeated enemy dropped (<see cref="DropSourceOf"/>) is judged as that enemy's
+    /// corpse: the corpse radius, the bosses switch for a boss's. Everything else is <see cref="Verdict.GroupOff"/>.
+    /// Without it <paramref name="drop"/> changes nothing: an enemy's drop on the ground is ground loot, as before.</para></summary>
     public static Verdict Decide(TemplateRule? rule, bool released, float distanceSquared, PersonalSettings s, ItemFilter filter,
-        out uint noticeItem, bool inBase = false)
+        out uint noticeItem, bool inBase = false, DropSource drop = DropSource.None)
     {
         var ignore = filter.Skip;
         noticeItem = 0;
@@ -46,7 +52,14 @@ public static class LootRules
         var group = EffectiveGroup(rule, released);
         if (inBase && (rule.Flags & TemplateFlags.Grown) != 0 && group is Group.Plant or Group.Ground) group = Group.Farm;
         bool bossCorpse = group == Group.Corpse && (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0;
-        bool off = group switch
+        if (s.CorpsesOnly && group != Group.Corpse)
+        {
+            // what a defeated enemy dropped on the ground goes with its corpse; nothing else is looted
+            if (released || drop == DropSource.None || group is not (Group.Ground or Group.Collectible)) return Verdict.GroupOff;
+            group = Group.Corpse;
+            bossCorpse = drop == DropSource.Boss;
+        }
+        bool off = s.CorpsesOnly ? bossCorpse && !s.Bosses : group switch
         {
             Group.Ground => !s.GroundLoot || ((rule.Flags & TemplateFlags.Stone) != 0 && !s.Stones) ||
                             ((rule.Flags & TemplateFlags.Decor) != 0 && !s.OldBooks),
@@ -110,9 +123,19 @@ public static class LootRules
         return r > 0 ? r : s.Radius;
     }
 
-    /// <summary>max(radius, every group radius).</summary>
+    /// <summary>Whether a pickup is what a defeated enemy dropped, for "Loot corpses only": one only enemies drop
+    /// (from-enemy) always is; one other things drop too (maybe-from-enemy) is when <paramref name="whereEnemiesFell"/>
+    /// says an enemy fell near it (asked only then); anything else is not.</summary>
+    public static DropSource DropSourceOf(TemplateFlags flags, Func<DropSource> whereEnemiesFell) =>
+        (flags & TemplateFlags.FromEnemy) != 0 ? DropSource.Enemy
+        : (flags & TemplateFlags.MaybeFromEnemy) != 0 ? whereEnemiesFell()
+        : DropSource.None;
+
+    /// <summary>max(radius, every group radius); with "Loot corpses only" the corpse radius alone (nothing else is
+    /// looted, and an enemy's drop is judged by its corpse's radius).</summary>
     public static float SearchRadius(PersonalSettings s)
     {
+        if (s.CorpsesOnly) return GroupRadius(Group.Corpse, s);
         float r = s.Radius;
         foreach (var g in new[] { s.GroundRadius, s.CollectiblesRadius, s.PlantsRadius, s.CropsRadius, s.CorpsesRadius, s.ChestsRadius })
             if (g > r) r = g;

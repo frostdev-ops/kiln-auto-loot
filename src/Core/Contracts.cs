@@ -25,9 +25,22 @@ public enum Group { Unknown, Ground, Collectible, Plant, Farm, Corpse, Chest, Bo
 /// furniture (the books of villages and ruins) that players can also build: taken only with oldBooks on, and then not
 /// while the player is in or near a base, where it may be part of the décor. <see cref="Grown"/>: a plant or ground
 /// template a planted crop grows into (the world's algae, wheat, pumpkins, ...): a crop while the player is in or near a
-/// base (cropsInBase, the crop radius), what it is elsewhere.</summary>
+/// base (cropsInBase, the crop radius), what it is elsewhere. <see cref="FromEnemy"/>: a pickup only enemies drop when
+/// they die (the Archaic Essence orbs of the fog nest drones): always what a defeated enemy dropped.
+/// <see cref="MaybeFromEnemy"/>: a pickup enemies drop when they die and other things drop too (the generic drop the
+/// Shroud's heavies, monstrosities and critter queens leave, which trees, plants and barrels drop as well): what a
+/// defeated enemy dropped only where one fell (LootRules.DropSourceOf). Both count only for "Loot corpses only".</summary>
 [Flags]
-public enum TemplateFlags { None = 0, Stone = 1, Swarm = 2, Boss = 4, Elite = 8, Animal = 16, Drop = 32, Generic = 64, Decor = 128, Grown = 256 }
+public enum TemplateFlags
+{
+    None = 0, Stone = 1, Swarm = 2, Boss = 4, Elite = 8, Animal = 16, Drop = 32, Generic = 64, Decor = 128, Grown = 256,
+    FromEnemy = 512, MaybeFromEnemy = 1024,
+}
+
+/// <summary>Whether a pickup is what a defeated enemy dropped ("Loot corpses only" takes those with the corpses):
+/// <see cref="None"/> no (or not known), <see cref="Enemy"/> yes, <see cref="Boss"/> yes, a boss, mini boss or elite
+/// enemy's (the bosses switch decides, as for its corpse).</summary>
+public enum DropSource { None, Enemy, Boss }
 
 /// <summary>A template the mod may take. <paramref name="YieldMax"/>: per yield item, the most its default inventory can
 /// give before the world's Loot Amount scales it (the stacks' countMax added up; null or missing = not known).</summary>

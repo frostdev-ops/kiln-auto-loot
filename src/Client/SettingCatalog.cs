@@ -46,10 +46,24 @@ internal static class SettingCatalog
     /// <summary>Settings kept out of the window: they live only in the files.</summary>
     public static readonly IReadOnlyList<string> FileOnly = ["language", "counterLog", "settingsVersion"];
 
+    /// <summary>The settings "Loot corpses only" decides while it is on (LootRules.Decide, SmashSwitches.Of): the window
+    /// shows them greyed out with the player's own values, which it keeps. Bosses, the corpse radius, openDelay and the
+    /// filters still count.</summary>
+    public static readonly IReadOnlySet<string> CorpsesOnlyDecides = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "groundLoot", "stones", "oldBooks", "collectibles", "plants", "critters", "crops", "cropsInBase", "animalProduce", "fish",
+        "corpses", "chests",
+        "smash", "smashBuildables", "fellTrees", "smashHives",
+        "groundRadius", "collectiblesRadius", "plantsRadius", "cropsRadius", "chestsRadius",
+    };
+
+    /// <summary>Whether the window shows <paramref name="key"/> greyed out, as "Loot corpses only" decides it now.</summary>
+    public static bool RestsWhileCorpsesOnly(string key, Core.PersonalSettings edit) => edit.CorpsesOnly && CorpsesOnlyDecides.Contains(key);
+
     public static readonly IReadOnlyList<PageSpec> Pages =
     [
         new("looting", [
-            new(null, [B("looting"), M("radius", 1, 50), B("takeInPlace")]),
+            new(null, [B("looting"), B("corpsesOnly"), M("radius", 1, 50), B("takeInPlace")]),
             new("pickUp", [B("groundLoot"), B("stones"), B("oldBooks"), B("collectibles"), B("plants"), B("critters"), B("crops"), B("cropsInBase"), B("animalProduce"), B("fish")]),
         ]),
         new("containers", [

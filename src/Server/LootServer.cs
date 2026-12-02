@@ -233,7 +233,7 @@ internal sealed class LootServer(Data data)
         var d = _loop.SettingsOf(default);
         KeyLine($"Kiln Auto Loot {AutoLootMod.Version}: world up ({why}); enabled={s.Enabled} " +
                 $"maxStack={s.MaxStack} backpackCheat={s.BackpackCheat} counterLog={s.CounterLog} maxRadius={s.Limits.MaxRadius}");
-        KeyLine($"defaults for players without the mod: radius={d.Radius:0.0} looting={B(d.Looting)} corpses={B(d.Corpses)} " +
+        KeyLine($"defaults for players without the mod: radius={d.Radius:0.0} looting={B(d.Looting)} corpsesOnly={B(d.CorpsesOnly)} corpses={B(d.Corpses)} " +
                 $"takeInPlace={B(d.TakeInPlace)} visibleOnly={B(d.VisibleOnly)}");
         KeyLine($"data: {Data.Templates.Count} templates, {Data.Items.All.Count} items, {Data.Quest.Count} quest items");
         ProbeTrace.WorldUp(this, _loop, Data, _context);   // the probe build only
@@ -515,7 +515,7 @@ internal sealed class LootServer(Data data)
     {
         if (_config?.Value.CounterLog != true || _loop is null) return;
         var s = _loop.SettingsOf(player);
-        _diag?.Write($"settings: player {player} ({how}): looting {B(s.Looting)}, groundLoot {B(s.GroundLoot)}, stones {B(s.Stones)}, oldBooks {B(s.OldBooks)}, " +
+        _diag?.Write($"settings: player {player} ({how}): looting {B(s.Looting)}, corpsesOnly {B(s.CorpsesOnly)}, groundLoot {B(s.GroundLoot)}, stones {B(s.Stones)}, oldBooks {B(s.OldBooks)}, " +
                      $"collectibles {B(s.Collectibles)}, plants {B(s.Plants)}, critters {B(s.Critters)}, crops {B(s.Crops)}, " +
                      $"cropsInBase {B(s.CropsInBase)}, animalProduce {B(s.AnimalProduce)}, fish {B(s.Fish)}, " +
                      $"corpses {B(s.Corpses)}, bosses {B(s.Bosses)}, chests {B(s.Chests)}, " +

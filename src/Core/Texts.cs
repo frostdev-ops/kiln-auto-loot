@@ -74,6 +74,9 @@ public static class Texts
         new("looting", "looting", "Auto loot", "Auto-Loot",
             "Picks up what is around you as you move, no need to hold E. Off: only what you take yourself, and nothing is smashed.",
             "Sammelt auf, was um dich herum liegt, ganz ohne E zu halten. Aus: nur, was du selbst nimmst, und nichts wird zertrümmert."),
+        new("corpsesOnly", "looting", "Loot corpses only", "Nur Leichen plündern",
+            "Empties defeated enemies and takes what they drop; leaves everything else. Nothing else from the ground, no plants, crops, critters, fish, farm animals or chests, and nothing is smashed or cut down. Bosses and elites follow Bosses and elites. Your other switches keep their settings and count again when you turn this off.",
+            "Leert besiegte Gegner und nimmt, was sie fallen lassen; alles andere bleibt. Sonst nichts vom Boden, keine Pflanzen, Ernte, Krabbeltiere, Fische, Nutztiere oder Truhen, und nichts wird zertrümmert oder umgelegt. Für Bosse und Elitegegner gilt „Bosse und Elitegegner“. Deine anderen Schalter behalten ihre Einstellung und gelten wieder, sobald du das hier ausschaltest."),
         new("radius", "looting", "Radius", "Radius",
             "How far the mod reaches around you, in meters. Smashing uses the same distance. A group can get its own range on the Ranges page.",
             "Wie weit die Mod um dich herum greift, in Metern. Beim Zertrümmern gilt derselbe Abstand. Eigene Reichweiten je Gruppe stellst du unter „Reichweiten“ ein."),
@@ -358,6 +361,11 @@ public static class Texts
             "Zeigt rote Strahlen und markiert Voxeltreffer, wenn „Nur, was ich sehe“ im Einzelspieler oder in deiner gehosteten Welt aktiv ist. Ändert nicht, was geplündert wird."),
         ["heightFallbackOnly"] = ("Not used here: line of sight decides what is in reach (Only what I can see). These limits apply only where it can't be checked.",
             "Hier nicht verwendet: die Sichtlinie entscheidet, was in Reichweite ist (Nur, was ich sehe). Diese Grenzen gelten nur, wo sie nicht geprüft werden kann."),
+        // "Loot corpses only" on: the switches it decides are greyed out, with this note above them
+        ["corpsesOnlyRests"] = ("Not used while Loot corpses only is on. Your choices here stay saved.",
+            "Gilt nicht, solange „Nur Leichen plündern“ an ist. Deine Auswahl hier bleibt gespeichert."),
+        ["corpsesOnlyRestsHelp"] = ("Loot corpses only decides this while it is on (Looting page). Turn it off and your own choice counts again.",
+            "Solange „Nur Leichen plündern“ an ist (Seite Aufsammeln), entscheidet das. Schaltest du es aus, gilt wieder deine eigene Wahl."),
         // the carry-limits editor
         ["carrySearchHint"] = ("Add an item (3+ letters)", "Gegenstand hinzufügen (ab 3 Zeichen)"),
         ["carryAddGroup"] = ("Add a limit for this group", "Grenze für diese Gruppe"),

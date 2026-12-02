@@ -69,6 +69,9 @@ internal sealed class LootLoop
     private readonly CritterWatch _left = new("loot", "\"left\"");
     // corpses in reach the loop does not look into, and why (height window, radius, sight, a switch): one line per corpse
     private readonly CritterWatch _unread = new("loot", "\"not looked into\"");
+    // where enemies fell (a dead enemy, an enemy's corpse, as the loop looks at them): a drop other things drop too that
+    // lies near one is that enemy's, for "Loot corpses only" (FallenEnemies)
+    private readonly FallenEnemies _fallen = new();
     private NearReport? _near;   // "/autoloot near": the notes of the next whole scan for one player's surroundings
     private readonly HashSet<EntityId> _spotsSaid = [];
     private bool _spotsDue;   // this scan looks for fishing spots (every BlinkMs)
@@ -375,6 +378,7 @@ internal sealed class LootLoop
         _skipLeftCapSaid = false;
         _unread.Reset();
         _spotsSaid.Clear();
+        _fallen.Clear();
         if (_near is { } near) StopNear(near);
         _lastScan = long.MinValue;
         _work.Clear();
@@ -503,6 +507,7 @@ internal sealed class LootLoop
         _work.Clear();
         _workAt = _workSightRetries = 0;
         _budget = MaxInjectsPerScan;
+        _fallen.Forget(now);
         Counters.Scans++;
         if (_near is { Scan: 0 } near) near.Scan = _scanNumber;
         _spotsDue = now - _lastBlink >= BlinkMs;
@@ -722,7 +727,7 @@ internal sealed class LootLoop
         Counters.PlayersLooting++;
         var ordered = new PriorityQueue<(EntityId Id, bool Spot), (int Kind, double Distance, int Order)>();
         var order = 0;
-        if (s.Fish && _spotsDue)
+        if (s.Fish && !s.CorpsesOnly && _spotsDue)
         {
             foreach (var turn in _index.Prepare(FishingSpotComponent)) yield return turn;
             foreach (var (e, at) in _index.Near(FishingSpotComponent))
@@ -841,11 +846,11 @@ internal sealed class LootLoop
     // ---------------------------------------------------------------- critter and fish lines
 
     /// <summary>The kiln.log watch of a target: critters always; fish only while the player's Fish switch is on (it is
-    /// off by default: no line for every fish a player swims past); null = no lines.</summary>
+    /// off by default: no line for every fish a player swims past) and "Loot corpses only" is not; null = no lines.</summary>
     private CritterWatch? WatchOf(PlayerLoot p, TemplateRule rule) => rule.Group switch
     {
         Group.Critter => _critters,
-        Group.Fish when p.Settings.Fish => _fish,
+        Group.Fish when p.Settings.Fish && !p.Settings.CorpsesOnly => _fish,
         _ => null,
     };
 
@@ -892,6 +897,7 @@ internal sealed class LootLoop
 
     private static string RefusalText(Verdict v, PersonalSettings s, TemplateRule rule) => v switch
     {
+        Verdict.GroupOff when s.CorpsesOnly => "Loot corpses only is on",
         Verdict.GroupOff => rule.Group == Group.Fish ? "Fish is off" : "Critters is off",
         Verdict.RadiusOut => $"beyond the main radius ({s.Radius:0} m)",
         Verdict.YieldIgnored => $"the {Thing(rule)} is on the skip list",
@@ -906,6 +912,9 @@ internal sealed class LootLoop
     {
         var s = p.Settings;
         var dead = rule.Group == Group.Enemy && _game.IsDead(e);
+        // an enemy fell here: what it dropped around it is its own (FallenEnemies), whatever happens to the corpse next
+        if (dead || (rule.Group == Group.Corpse && !Release.IsDrop(rule)))
+            _fallen.Seen(key, at, (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0, _clock.NowMs);
         if (rule.Group == Group.Enemy && !dead) return;   // a living enemy: never looted (gate step 3)
         if (!Release.ContainerReleased(rule, dead))
         {
@@ -1370,7 +1379,7 @@ internal sealed class LootLoop
 
     private static string CorpseRefusal(Verdict v, TemplateRule rule, PersonalSettings s) => v switch
     {
-        Verdict.GroupOff when (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0 && s.Corpses =>
+        Verdict.GroupOff when (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0 && (s.Corpses || s.CorpsesOnly) =>
             "it is a boss, mini boss or elite corpse, and Bosses is off",
         Verdict.GroupOff => "Corpses is off",
         Verdict.RadiusOut => $"it is beyond the corpse radius ({LootRules.GroupRadius(Group.Corpse, s):0} m)",
@@ -1442,8 +1451,11 @@ internal sealed class LootLoop
         var watch = WatchOf(p, rule);   // critters, and fish while Fish is on: one kiln.log line each
         string? why = null;   // a watched target's lasting reason to stay (its kiln.log line)
         var withInventory = _game.HasInventory(e);
+        // "Loot corpses only": a drop only enemies leave is a defeated enemy's; one other things drop too is when an
+        // enemy fell near it
+        var drop = s.CorpsesOnly ? LootRules.DropSourceOf(rule.Flags, () => _fallen.Near(at)) : DropSource.None;
         var verdict = LootRules.Decide(JudgedBy(rule, liveItem, withInventory), released: false, d2, s, p.Filter, out var noticeItem,
-            gp.NearBase);
+            gp.NearBase, drop);
         var wanted = verdict == Verdict.Allowed;
         if (!wanted)
         {

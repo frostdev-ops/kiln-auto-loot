@@ -33,6 +33,8 @@
 //   5. Things the player empties or harvests (an offer and a default inventory): boss loot is never taken; enemy remains
 //      are corpses; world chests and heaps are chests (the player's own storage, locked chests and the
 //      ones an item places are not); bushes (twig bushes too), reeds and harvest trees are plants; fog-nest resources are ground.
+//   Ground loot and collectibles that enemies drop when they die (an enemy's Drops) are flagged from-enemy or, when
+//   other templates drop them too, maybe-from-enemy: "Loot corpses only" takes them with the corpses (EnemyDrops).
 namespace KilnAutoLoot.Core;
 
 public static class TemplateRules
@@ -71,7 +73,38 @@ public static class TemplateRules
         /// <summary>The <see cref="TwinKey"/> of every template some item places or the game keeps as a built piece
         /// (<see cref="IsBuiltPiece"/>): a pickup with the same key is the world's copy of furniture (decor).</summary>
         public ISet<string> BuildableTwins { get; init; } = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Templates only enemies drop when they die (<see cref="EnemyDrops"/>): flagged from-enemy.</summary>
+        public ISet<Guid> EnemyOnlyDrops { get; init; } = new HashSet<Guid>();
+        /// <summary>Templates enemies drop when they die and other templates drop too: flagged maybe-from-enemy.</summary>
+        public ISet<Guid> SharedEnemyDrops { get; init; } = new HashSet<Guid>();
     }
+
+    /// <summary>Which dropped templates (<see cref="TemplateFacts.Drops"/>) enemies drop when they die: the ones only
+    /// enemies drop, and the ones other templates (trees, plants, barrels, nodes) drop too. An enemy is a creature
+    /// <see cref="IsEnemy"/> says is one; development templates (rule 1) drop nothing here, as the world never places
+    /// them. In the game data of 0.2.0-dev.31.2: the fog nest drones drop their Archaic Essence orbs
+    /// (LootPickup_Gravity_FogNestResource_T1..T7, only enemies), and the Shroud's heavies, mages, monstrosities,
+    /// cyclopes and critter queens each drop one Base_LootPickup_Generic_Gravity, which 460-odd props drop too.</summary>
+    public static (HashSet<Guid> EnemyOnly, HashSet<Guid> Shared) EnemyDrops(IEnumerable<TemplateFacts> templates)
+    {
+        var byEnemy = new HashSet<Guid>();
+        var byOther = new HashSet<Guid>();
+        foreach (var t in templates)
+        {
+            if (t.Drops.Count == 0 || !IsWorkable(t.Name)) continue;
+            var into = IsEnemy(t) ? byEnemy : byOther;
+            foreach (var g in t.Drops) into.Add(g);
+        }
+        var shared = new HashSet<Guid>(byEnemy);
+        shared.IntersectWith(byOther);
+        byEnemy.ExceptWith(byOther);
+        return (byEnemy, shared);
+    }
+
+    /// <summary>A creature that fights the player (rule 2's enemy group, a base template included): its corpse is a
+    /// corpse, and what it drops when it dies is an enemy drop.</summary>
+    public static bool IsEnemy(TemplateFacts t) =>
+        t.Has("Actor") && t.Has("Health") && Creature(t, t.Name.ToLowerInvariant()) is { Group: Group.Enemy };
 
     /// <summary>A template the game keeps as the built form of a piece ("_DONOTPLACE_..._crafted"), whether or not
     /// an item places it today.</summary>
@@ -119,13 +152,20 @@ public static class TemplateRules
     public static bool IsWorkable(string name) => !AnyWord(name.ToLowerInvariant(), DevelopmentWords);
 
     /// <summary>The rule for one template, or null when the mod leaves it alone. A plant or ground template a planted crop
-    /// grows into is flagged grown: in a base it counts as a crop (LootRules.Decide).</summary>
+    /// grows into is flagged grown: in a base it counts as a crop (LootRules.Decide). Ground loot and collectibles that
+    /// enemies drop when they die are flagged from-enemy (only enemies drop it) or maybe-from-enemy (other things drop it
+    /// too): "Loot corpses only" takes those with the corpses (LootRules.DropSourceOf).</summary>
     public static TemplateRule? Classify(TemplateFacts t, Context c)
     {
         var r = RuleOf(t, c);
-        return r is { Group: Group.Plant or Group.Ground } && c.GrownStages.Contains(t.Guid)
-            ? r with { Flags = r.Flags | TemplateFlags.Grown }
-            : r;
+        if (r is { Group: Group.Plant or Group.Ground } && c.GrownStages.Contains(t.Guid))
+            r = r with { Flags = r.Flags | TemplateFlags.Grown };
+        if (r is { Group: Group.Ground or Group.Collectible })
+        {
+            if (c.EnemyOnlyDrops.Contains(t.Guid)) r = r with { Flags = r.Flags | TemplateFlags.FromEnemy };
+            else if (c.SharedEnemyDrops.Contains(t.Guid)) r = r with { Flags = r.Flags | TemplateFlags.MaybeFromEnemy };
+        }
+        return r;
     }
 
     private static TemplateRule? RuleOf(TemplateFacts t, Context c)

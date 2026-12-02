@@ -72,6 +72,8 @@ public sealed class TemplateTable
             if (flagText.Contains("generic", StringComparison.Ordinal)) flags |= TemplateFlags.Generic;
             if (flagText.Contains("decor", StringComparison.Ordinal)) flags |= TemplateFlags.Decor;
             if (flagText.Contains("grown", StringComparison.Ordinal)) flags |= TemplateFlags.Grown;
+            if (flagText.Contains("fromenemy", StringComparison.Ordinal)) flags |= TemplateFlags.FromEnemy;
+            if (flagText.Contains("maybeenemy", StringComparison.Ordinal)) flags |= TemplateFlags.MaybeFromEnemy;
             var yield = new List<uint>();
             Dictionary<uint, int>? most = null;
             foreach (var part in cols[4].Split(','))
