@@ -27,6 +27,7 @@
     <Compile Include="../../src/Server/LootLoop.cs" Link="Mod/LootLoop.cs" />
     <Compile Include="../../src/Server/KilnGame.cs" Link="Mod/KilnGame.cs" />
     <Compile Include="../../src/Server/IGame.cs" Link="Mod/IGame.cs" />
+    <Compile Include="../../src/Server/PickupMoves.cs" Link="Mod/PickupMoves.cs" />
     <Compile Include="../../src/Server/Release.cs" Link="Mod/Release.cs" />
     <Compile Include="../../src/Server/CandidateIndex.cs" Link="Mod/CandidateIndex.cs" />
     <Compile Include="../../src/Server/PlayerLoot.cs" Link="Mod/PlayerLoot.cs" />

@@ -500,7 +500,7 @@ internal sealed class ProbeConsole
         foreach (var s in slots)
         {
             var what = $"{ItemName(s.Item)} x{s.Count}";
-            _game.Move(e, s.Id, p.Entity, 0, outcome => Say($"take #{e.Value}: {what} -> {outcome}"));
+            _game.Move(e, s.Id, p.Entity, 0, _game.PickupMovesAvailable, outcome => Say($"take #{e.Value}: {what} -> {outcome}"));
         }
         Say($"take #{e.Value}: {slots.Count} move(s) sent");
     }

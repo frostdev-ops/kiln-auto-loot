@@ -252,6 +252,7 @@ internal sealed class LootServer(Data data)
             KeyLine($"looting is off in this world: {MissingCapability()}");
             return;
         }
+        KeyLine(PickupMoves.Line(game.PickupMovesAvailable));   // 0.2.21: whether pickup handlers see the slot moves
         SightRays?.SetHosted(true);
 #pragma warning disable KILN121 // kiln.players is in Needed, checked above
         Kiln.Players.Joined += OnJoined;
@@ -454,7 +455,7 @@ internal sealed class LootServer(Data data)
     private void OnItemPickup(ItemPickupEvent e)
     {
         if (!_running || !_looting || _loop is null) return;
-        _loop.ItemReceived(e.Receiver, e.ItemId);
+        _loop.ItemReceived(e.Receiver, e.ItemId, e.Source);
         if (_enabled) Salvage(s => s.Arrived(e));
     }
 

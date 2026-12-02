@@ -64,8 +64,9 @@ internal sealed class PlayerLoot
     /// <summary>The item the player last took by hand (a single pickup), 0 = none yet.</summary>
     public uint HandItem { get; set; }
 
-    /// <summary>A single pickup the player asked for by hand, not yet seen arriving: the item and until when.</summary>
-    public (uint Item, long Until)? HandPending { get; set; }
+    /// <summary>A single pickup the player asked for by hand, not yet seen arriving: the item, until when, and what the
+    /// player took it from (the pickup or critter the game names as the arrival's source).</summary>
+    public (uint Item, long Until, EntityId Host)? HandPending { get; set; }
 
     /// <summary>The command budget: the start of the current second and the commands in it.</summary>
     public long? CommandWindowStart { get; set; }

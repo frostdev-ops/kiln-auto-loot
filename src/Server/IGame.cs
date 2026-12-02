@@ -59,6 +59,11 @@ internal readonly record struct MoveAnswer(MoveOutcome Outcome, int Confirmed = 
     public static implicit operator MoveAnswer(MoveOutcome outcome) => new(outcome);
 }
 
+/// <summary>One piece of gear a slot move brought (its ledger): the item entity, the item, and the player's slot it
+/// landed in (Kiln's SlotId value: the 8-slot inventory entity, the index in the high 32 bits). Gear keeps its item
+/// entity through a move; another mod may swap it in that slot right after (Loot Leveler).</summary>
+internal readonly record struct MovedGear(EntityId Entity, uint Item, ulong Slot);
+
 internal interface IGame
 {
     /// <summary>Players in game, alive, with a position (Players.All).</summary>
@@ -143,9 +148,14 @@ internal interface IGame
     /// <summary>Gameplay.Inject.Loot with lootAll and bypassInteraction ("loot-all").</summary>
     void Loot(EntityId guest, EntityId host);
 
+    /// <summary>Kiln's moves like a pickup work here (MoveOptions.AsPickup, Kiln 0.2.0-dev.32.11 or newer; PickupMoves):
+    /// a slot move into a player then commits with the game's pickup notice, as the game's own loot-all does.</summary>
+    bool PickupMovesAvailable { get; }
+
     /// <summary>Items.Move of a slot into the player's inventory, <paramref name="count"/> of it (0 = the whole slot);
+    /// <paramref name="asPickup"/>: like a pickup (only where <see cref="PickupMovesAvailable"/>, only into a player);
     /// <paramref name="done"/> runs on the tick thread when the game answered; <paramref name="moved"/> (optional) gets
-    /// the item entities the move brought (gear), before done.</summary>
-    void Move(EntityId from, ulong slot, EntityId to, int count, Action<MoveAnswer> done,
-        Action<IReadOnlyList<EntityId>>? moved = null);
+    /// the gear the move brought, before done.</summary>
+    void Move(EntityId from, ulong slot, EntityId to, int count, bool asPickup, Action<MoveAnswer> done,
+        Action<IReadOnlyList<MovedGear>>? moved = null);
 }

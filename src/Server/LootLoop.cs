@@ -18,9 +18,10 @@ internal readonly record struct CommandResult(uint Focus, bool Reply);
 
 internal sealed class LootLoop
 {
-    /// <summary>A slot move of the loop brought these item entities (gear) from this container into this player's bag:
-    /// they arrive with no pickup event, so salvage rules learn of them here. Tick thread.</summary>
-    public Action<EntityId, EntityId, IReadOnlyList<EntityId>>? Moved { get; set; }
+    /// <summary>A slot move of the loop brought this gear from this container into this player's bag. A plain move
+    /// raises no pickup event, so salvage rules learn of it here; a move like a pickup (0.2.21, Kiln 0.2.0-dev.32.11 or
+    /// newer) raises one as well, and salvage counts each piece once. Tick thread.</summary>
+    public Action<EntityId, EntityId, IReadOnlyList<MovedGear>>? Moved { get; set; }
 
     public const long ScanEveryMs = 100;           // each player every 100 ms
     public const int MaxInjectsPerScan = 64;       // for the whole mod
@@ -307,17 +308,20 @@ internal sealed class LootLoop
 
     /// <summary>The player's own loot request (not injected, not canceled by the game or another mod): a single
     /// pickup is remembered as pending; it becomes the hand item only when the same item arrives in the player's
-    /// inventory (<see cref="ItemReceived"/>) within <see cref="HandTakeWindowMs"/>. A refused take (a full bag, a zone,
-    /// another mod) never arrives and changes nothing.</summary>
+    /// inventory from the same place (<see cref="ItemReceived"/>) within <see cref="HandTakeWindowMs"/>. A refused take
+    /// (a full bag, a zone, another mod) never arrives and changes nothing.</summary>
     public void HandLoot(EntityId guest, EntityId host, bool lootAll)
     {
         if (lootAll || !_players.TryGetValue(guest, out var p) || HandPickupItem(host) is not { } item) return;
-        p.HandPending = (item, _clock.NowMs + HandTakeWindowMs);
+        p.HandPending = (item, _clock.NowMs + HandTakeWindowMs, host);
     }
 
-    /// <summary>Items arrived in an inventory (the game's ItemPickupEvent): confirms a pending hand take of that item.
-    /// The mod's own takes leave nothing pending, so they never set the hand item.</summary>
-    public void ItemReceived(EntityId receiver, uint item)
+    /// <summary>Items arrived in an inventory (the game's ItemPickupEvent, <paramref name="source"/> where they came
+    /// from): confirms a pending hand take of that item from that host. The mod's own takes leave nothing pending, so
+    /// they never set the hand item; and the same item from somewhere else while a hand take is pending (a chest or
+    /// corpse the mod empties: its loot-all, and since 0.2.21 its slot moves like a pickup, name the container as the
+    /// source) is not that take. A source of none (the game named none) counts as before.</summary>
+    public void ItemReceived(EntityId receiver, uint item, EntityId source)
     {
         if (!_players.TryGetValue(receiver, out var p) || p.HandPending is not { } pending) return;
         if (_clock.NowMs > pending.Until)
@@ -325,7 +329,7 @@ internal sealed class LootLoop
             p.HandPending = null;
             return;
         }
-        if (pending.Item != item) return;
+        if (pending.Item != item || (!source.IsNone && source != pending.Host)) return;
         p.HandItem = item;
         p.HandPending = null;
     }
@@ -1185,6 +1189,11 @@ internal sealed class LootLoop
             return;
         }
 
+        // 0.2.21: where Kiln has moves like a pickup (0.2.0-dev.32.11 or newer) every stack let through goes like one,
+        // gear or not, as the game's own loot-all of the same stacks would: other mods' pickup handlers (Loot Leveler)
+        // see it, with the game's "+N" popup and item knowledge. Otherwise a plain move, as before. What moves and how
+        // much was decided above either way.
+        var asPickup = _game.PickupMovesAvailable;
         var sent = 0;
         foreach (var (slot, count) in take)
         {
@@ -1205,15 +1214,15 @@ internal sealed class LootLoop
             ProbeTrace.Note(e, $"send: move slot {slot.Id} ({item} x{moving})");
             var player = gp.Entity;
             var replied = false;
-            _game.Move(e, slot.Id, gp.Entity, count, answer =>
+            _game.Move(e, slot.Id, gp.Entity, count, asPickup, answer =>
                 {
                     if (replied) return;  // a duplicate callback cannot release another queued move's reservation
                     replied = true;
                     MoveAnswered(p, key, e, rule, slot.Id, answer, item, moving);
                 },
-                entities =>
+                gear =>
                 {
-                    if (entities.Count > 0) Moved?.Invoke(player, e, entities);
+                    if (gear.Count > 0) Moved?.Invoke(player, e, gear);
                 });
         }
         if (sent > 0)

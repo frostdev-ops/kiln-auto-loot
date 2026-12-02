@@ -245,8 +245,10 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
     public void Loot(EntityId guest, EntityId host) =>
         Gameplay.Inject.Loot(guest, host, 0, lootAll: true, bypassInteraction: true);
 
-    public void Move(EntityId from, ulong slot, EntityId to, int count, Action<MoveAnswer> done,
-        Action<IReadOnlyList<EntityId>>? moved = null)
+    public bool PickupMovesAvailable => PickupMoves.Available;
+
+    public void Move(EntityId from, ulong slot, EntityId to, int count, bool asPickup, Action<MoveAnswer> done,
+        Action<IReadOnlyList<MovedGear>>? moved = null)
     {
         var scheduler = AutoLootMod.Scheduler;
         if (!_moves || scheduler is null)
@@ -255,7 +257,7 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
             return;
         }
         Task<MoveResult> task;
-        try { task = Items.Move(from, new SlotId(slot), to, Math.Max(0, count)); }
+        try { task = Items.Move(from, new SlotId(slot), to, Math.Max(0, count), PickupMoves.Options(asPickup, to)); }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             done(new(MoveOutcome.Failed, 0, ex.GetType().Name, ex.Message, 0));
@@ -265,16 +267,26 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         {
             var answer = t.IsCompletedSuccessfully ? Answer(t.Result, slot)
                 : new MoveAnswer(MoveOutcome.Failed, 0, t.IsCanceled ? "Canceled" : "Faulted", t.Exception?.GetBaseException().Message ?? "task canceled", 0);
-            // gear keeps its item entity through a committed move (never salvage a planned/rolled-back one)
-            var entities = t.IsCompletedSuccessfully && t.Result.Succeeded && !t.Result.DryRun
-                ? t.Result.Changes.Where(c => c.Amount > 0).Select(c => c.ItemEntity).Where(x => !x.IsNone).Distinct().ToList()
-                : new List<EntityId>();
+            var gear = t.IsCompletedSuccessfully ? GearOf(t.Result) : [];
             scheduler.Post(() =>
             {
-                moved?.Invoke(entities);
+                moved?.Invoke(gear);
                 done(answer);
             });
         }, TaskScheduler.Default);
+    }
+
+    /// <summary>The gear a move brought, from its ledger: gear keeps its item entity through a committed move (never
+    /// salvage a planned or rolled-back one), each with the slot it landed in, read again there when another mod swapped
+    /// it right after (Loot Leveler, which a move like a pickup now tells).</summary>
+    internal static IReadOnlyList<MovedGear> GearOf(MoveResult result)
+    {
+        if (!result.Succeeded || result.DryRun) return [];
+        var gear = new List<MovedGear>();
+        foreach (var c in result.Changes)
+            if (c.Amount > 0 && !c.ItemEntity.IsNone && !gear.Any(g => g.Entity == c.ItemEntity))
+                gear.Add(new MovedGear(c.ItemEntity, c.Item.Value, c.To.Value));
+        return gear;
     }
 
     internal static MoveAnswer Answer(MoveResult result, ulong slot)

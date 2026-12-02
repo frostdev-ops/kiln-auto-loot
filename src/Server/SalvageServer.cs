@@ -32,7 +32,7 @@ internal sealed class SalvageServer
     private readonly SalvageHandTakes _hand;
     private readonly SalvageSettle _settle;
     private long _nextSettleMs;
-    private readonly HashSet<EntityId> _ruled = [];   // item entities the rules already handled this world
+    private SalvageIntake? _intake;   // the rules see each piece of world gear once (and the item entities they had)
     private long _nextHandMs;
     private readonly IClock _clock;
     private readonly Dictionary<EntityId, SalvageOutcome> _last = new();
@@ -67,8 +67,8 @@ internal sealed class SalvageServer
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
-        _ruled.Clear();
         _settle.Clear();
+        _intake = new SalvageIntake(_world, _settle, _log);
         var b = _world.Balancing;
         _log(b is null ? "salvage: the game's BalancingTable could not be read: salvage is off in this world"
             : $"salvage: yield data seed {b.Seed}, creep {b.Creep}, trash {b.TrashStart}..{b.TrashEnd}, factors {b.WeaponsShield}/{b.Armor}/{b.Rings}, rune item {_world.RuneItem}");
@@ -80,6 +80,7 @@ internal sealed class SalvageServer
         _jobs?.Reset();
         _jobs = null;
         _world = null;
+        _intake = null;
     }
 
     private SalvageReady Ready()
@@ -165,7 +166,7 @@ internal sealed class SalvageServer
         {
             if (!_hand.Watching(p.Entity)) continue;
             foreach (var entity in _hand.Backpack(p.Entity, _world.BackpackEntities(p.Entity)))
-                if (_world.Read(p.Entity, entity) is { } item) Fresh(p.Entity, item, "by hand");
+                if (_world.Read(p.Entity, entity) is { } item) _intake?.Fresh(p.Entity, item, "by hand");
         }
     }
 
@@ -243,22 +244,17 @@ internal sealed class SalvageServer
         Spawn.Inspect(entity) is { Template: { } t } && _data.Templates.IsWorldLoot(t);
 
     /// <summary>Items arrived with the game's pickup note (a loot-all, a take from a chest's screen, a hand take, a
-    /// walk-over pickup): gear from the world a player's rules may mark or salvage. The source is judged by
-    /// SalvageSources.Judge: never crafting output, a trade, a tombstone or a built chest.</summary>
+    /// walk-over pickup, and since 0.2.21 Auto Loot's own slot moves where Kiln moves like a pickup): gear from the world
+    /// a player's rules may mark or salvage. The source is judged by SalvageSources.Judge: never crafting output, a
+    /// trade, a tombstone or a built chest. A piece the move's ledger brings as well counts once (SalvageIntake).</summary>
     public void Arrived(ItemPickupEvent e)
     {
-        if (_world is null || _jobs is null || !e.Receiver.IsPlayer || Ready() != SalvageReady.Ready) return;
+        if (_world is null || _jobs is null || _intake is null || !e.Receiver.IsPlayer || Ready() != SalvageReady.Ready) return;
         if (!_data.Items.TryGet(e.ItemId, out var row) || !GearRules.IsGear(row)) return;
         if (SalvageRules.Parse(_settingsOf(e.Receiver).SalvageRules).Count == 0) return;
-        if (_world.AtSlot(e.Receiver, e.SlotInventory, e.SlotIndex) is not { } item) return;
-        if (item.Item != e.ItemId)
-        {
-            // another mod already swapped the pickup for a new item (Loot Leveler's next tier): the same kind of gear in
-            // the very slot the pickup landed in is that copy; anything else is not this pickup
-            if (!_ruled.Contains(item.ItemEntity) && KindOf(item.Item) == KindOf(e.ItemId) && _data.Items.TryGet(item.Item, out var now) && GearRules.IsGear(now))
-                _log($"salvage: the slot of player {e.Receiver}'s pickup {e.ItemId} holds {item.Name} now: another mod replaced it; the rules take the new item");
-            else return;
-        }
+        // read in the very slot the pickup landed in: another mod may have swapped it for a new item already (Loot
+        // Leveler's next tier), and the same kind of gear there is that copy
+        if (_intake.Landed(e.Receiver, e.ItemId, KilnSalvageWorld.SlotOf(e.SlotInventory, e.SlotIndex)) is not { } item) return;
         if (item.Block == SalvageBlock.NoPerks) return;   // grenades and other "weapons" without upgrades: nothing to say
         var verdict = _sources.Judge(e.Receiver, e.Source, e.Source.IsPlayer && e.Source != e.Receiver, LiveWorld(e.Source));
         if (verdict != SourceVerdict.World)
@@ -272,34 +268,14 @@ internal sealed class SalvageServer
             }} ({e.Source})");
             return;
         }
-        Fresh(e.Receiver, item, "pickup");
-    }
-
-    private SalvageKind KindOf(uint item) => SalvageFormula.KindOf(_world?.SlotTypeOf(item));
-
-    /// <summary>World gear for the rules, once it settled (SalvageSettle: another mod may still swap it for a copy).</summary>
-    private void Fresh(EntityId player, SalvageItem item, string how)
-    {
-        if (_world is null || _ruled.Contains(item.ItemEntity)) return;
-        _settle.Arrived(player, item.ItemEntity, KindOf(item.Item), item.Rarity, how, _world.CarriedEntities(player));
+        _intake.Fresh(e.Receiver, item, "pickup");
     }
 
     private void Settle()
     {
-        if (_world is null || _clock.NowMs < _nextSettleMs) return;
+        if (_intake is null || _clock.NowMs < _nextSettleMs) return;
         _nextSettleMs = _clock.NowMs + 250;
-        foreach (var player in _settle.Players)
-        {
-            var carried = _world.CarriedEntities(player);
-            var due = _settle.Poll(player, carried, e => _world.Read(player, e) is { } x ? (KindOf(x.Item), x.Rarity) : null);
-            foreach (var d in due)
-            {
-                if (_world.Read(player, d.Item) is not { } item) continue;
-                if (d.Replaced)
-                    _log($"salvage: player {player}'s new world gear was replaced by {item.Name} (another mod, e.g. Loot Leveler); the rules take the new item");
-                ApplyRules(player, item, d.Replaced ? d.How + ", replaced" : d.How);
-            }
-        }
+        foreach (var (player, item, how) in _intake.Settled()) ApplyRules(player, item, how);
     }
 
     /// <summary>The source still exists: is it world loot Auto Loot's tables know (true) or something else (false)?
@@ -317,19 +293,19 @@ internal sealed class SalvageServer
         catch (Exception) { return false; }
     }
 
-    /// <summary>Auto Loot's own slot moves out of a corpse or chest: no pickup note comes for them (0.2.0 missed every
-    /// such gear), so the loop names the item entities it brought.</summary>
-    public void MovedIn(EntityId player, EntityId from, IReadOnlyList<EntityId> items)
+    /// <summary>Auto Loot's own slot moves out of a corpse or chest: a plain move brings no pickup note (0.2.0 missed
+    /// every such gear), so the loop names the gear it brought and where it landed. A move like a pickup (0.2.21, Kiln
+    /// 0.2.0-dev.32.11 or newer) brings the note as well; SalvageIntake counts each piece once.</summary>
+    public void MovedIn(EntityId player, EntityId from, IReadOnlyList<MovedGear> items)
     {
-        if (_world is null || _jobs is null || !player.IsPlayer || Ready() != SalvageReady.Ready) return;
+        if (_world is null || _jobs is null || _intake is null || !player.IsPlayer || Ready() != SalvageReady.Ready) return;
         if (SalvageRules.Parse(_settingsOf(player).SalvageRules).Count == 0 || !IsWorldSource(from)) return;
-        foreach (var entity in items)
-            if (_world.Read(player, entity) is { } item) Fresh(player, item, "auto loot");
+        foreach (var gear in items) _intake.Moved(player, gear, "auto loot");
     }
 
     private void ApplyRules(EntityId player, SalvageItem item, string how)
     {
-        if (_world is null || _jobs is null || !_ruled.Add(item.ItemEntity)) return;   // once per item
+        if (_world is null || _jobs is null || _intake is null || !_intake.Rule(item.ItemEntity)) return;   // once per item
         // the action bar (Elsewhere): new weapons land there when a bar slot is free. Marked, never salvaged there: the
         // mark shows once the player moves it into the backpack
         var onBar = item.Block == SalvageBlock.Elsewhere;

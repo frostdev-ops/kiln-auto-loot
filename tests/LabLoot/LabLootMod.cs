@@ -258,10 +258,13 @@ public sealed class Probe
             inner.Loot(guest, host);
         }
 
-        public void Move(EntityId from, ulong slot, EntityId to, int count, Action<MoveAnswer> done, Action<IReadOnlyList<EntityId>>? moved = null)
+        public bool PickupMovesAvailable => inner.PickupMovesAvailable;
+
+        public void Move(EntityId from, ulong slot, EntityId to, int count, bool asPickup, Action<MoveAnswer> done,
+            Action<IReadOnlyList<MovedGear>>? moved = null)
         {
             Moves[from] = Moves.GetValueOrDefault(from) + 1;
-            inner.Move(from, slot, to, count, done, moved);
+            inner.Move(from, slot, to, count, asPickup, done, moved);
         }
     }
 

@@ -467,14 +467,14 @@ public sealed class RulesWaveTests
         var rig = Rig(_ => { });
         var twig = rig.Game.Add(LoopRig.Twig, 1, Pickup, pickupItem: Twigs);
         rig.Loop.HandLoot(rig.Player, twig.Id, lootAll: false);
-        rig.Loop.ItemReceived(rig.Player, Twigs);              // the twigs arrived
+        rig.Loop.ItemReceived(rig.Player, Twigs, twig.Id);     // the twigs arrived
         Assert.Equal(Twigs, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
         rig.Loop.Command(rig.Player, CommandKind.ClearFocus);
 
         var sword = rig.Game.Add(LoopRig.Twig, 1, Pickup, pickupItem: Sword);
         rig.Loop.HandLoot(rig.Player, sword.Id, lootAll: false);   // refused: a full bag, a zone; nothing arrives
         rig.Clock.NowMs += LootLoop.HandTakeWindowMs + 1;
-        rig.Loop.ItemReceived(rig.Player, Sword);              // too late to belong to that take
+        rig.Loop.ItemReceived(rig.Player, Sword, sword.Id);    // too late to belong to that take
         Assert.Equal(Twigs, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
     }
 
@@ -483,16 +483,16 @@ public sealed class RulesWaveTests
     {
         var rig = Rig(_ => { });
         var stone = rig.Game.Add(LoopRig.Twig, 1, Pickup, pickupItem: Stone);
-        rig.Loop.ItemReceived(rig.Player, Stone);              // the mod's own take: nothing pending
+        rig.Loop.ItemReceived(rig.Player, Stone, stone.Id);    // the mod's own take: nothing pending
         rig.Loop.HandLoot(rig.Player, stone.Id, lootAll: true);   // a loot-all by hand: not a single pickup
-        rig.Loop.ItemReceived(rig.Player, Stone);
+        rig.Loop.ItemReceived(rig.Player, Stone, stone.Id);
         var other = rig.Game.AddPlayer(2, 0, 0);
         rig.Loop.Join(other);
         rig.Loop.HandLoot(rig.Player, stone.Id, lootAll: false);
-        rig.Loop.ItemReceived(other, Stone);                   // another player's inventory
-        rig.Loop.ItemReceived(rig.Player, Apple);              // a different item
+        rig.Loop.ItemReceived(other, Stone, stone.Id);         // another player's inventory
+        rig.Loop.ItemReceived(rig.Player, Apple, stone.Id);    // a different item
         Assert.Equal(0u, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
-        rig.Loop.ItemReceived(rig.Player, Stone);              // now it arrives
+        rig.Loop.ItemReceived(rig.Player, Stone, stone.Id);    // now it arrives
         Assert.Equal(Stone, rig.Loop.Command(rig.Player, CommandKind.ToggleFocus).Focus);
     }
 

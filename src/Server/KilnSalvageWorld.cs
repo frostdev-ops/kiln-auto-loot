@@ -9,7 +9,7 @@ using KilnAutoLoot.Server.GameData;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, Action<string> log) : ISalvageWorld
+internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<SalvageMark>? key, Action<string> log) : ISalvageWorld, ISalvageReads
 {
     private const string LedgerKey = "salvage-ledger";
     private const ushort GemSlotBit = 1 << 8;   // ItemStateFlag.HasWeaponGemSlot
@@ -20,6 +20,12 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
     public SalvageBalancing? Balancing => _game.Balancing;
     public uint RuneItem => _game.RuneItem;
     public string? SlotTypeOf(uint item) => _game.SlotTypeOf(item, data.Items);
+    public SalvageKind KindOf(uint item) => SalvageFormula.KindOf(SlotTypeOf(item));
+    public bool IsGear(uint item) => data.Items.TryGet(item, out var row) && GearRules.IsGear(row);
+
+    /// <summary>Kiln's SlotId value of a slot: the 8-slot inventory entity, the index in the high 32 bits (the game's
+    /// pickup notice names the two apart; a move's ledger gives the value).</summary>
+    public static ulong SlotOf(EntityId inventory, int index) => (ulong)inventory.Value | ((ulong)(uint)index << 32);
 
     /// <summary>The ledger's owner of a player (SalvageOwner): Steam id, account id, or the host.</summary>
     public ulong SteamIdOf(EntityId player)
@@ -145,13 +151,12 @@ internal sealed class KilnSalvageWorld(Data data, IClock clock, InstanceKey<Salv
         return null;
     }
 
-    public SalvageItem? AtSlot(EntityId player, EntityId inventory, int index)
+    public SalvageItem? AtSlot(EntityId player, ulong slot)
     {
         if (Inv(player) is not { } inv) return null;
-        var want = (ulong)inventory.Value | ((ulong)(uint)index << 32);
         var bar = ActionBar(player);
         foreach (var s in BackpackGear(inv))
-            if (s.Slot.Value == want) return Facts(player, s, bar);
+            if (s.Slot.Value == slot) return Facts(player, s, bar);
         return null;
     }
 

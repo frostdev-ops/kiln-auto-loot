@@ -416,6 +416,9 @@ public sealed class SalvageSettle(IClock clock)
 
     public bool Pending(EntityId player) => _fresh.TryGetValue(player, out var l) && l.Count > 0;
 
+    /// <summary>This item arrived and waits to settle (or for its replacement).</summary>
+    public bool Waiting(EntityId player, EntityId item) => _fresh.TryGetValue(player, out var l) && l.Any(f => f.Item == item);
+
     public IEnumerable<EntityId> Players => _fresh.Where(p => p.Value.Count > 0).Select(p => p.Key).ToList();
 
     /// <summary>World gear arrived. <paramref name="carriedNow"/>: every gear item the player carries now (backpack and

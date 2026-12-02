@@ -36,9 +36,14 @@ internal sealed class FakeGame : IGame
     public readonly List<GamePlayer> PlayerList = [];
     public readonly List<(EntityId Guest, EntityId Host, uint Offer)> Interacts = [];
     public readonly List<(EntityId Guest, EntityId Host)> Loots = [];
-    public readonly List<(EntityId From, ulong Slot, EntityId To, Action<MoveAnswer> Done, Action<IReadOnlyList<EntityId>>? Moved)> Moves = [];
+    public readonly List<(EntityId From, ulong Slot, EntityId To, Action<MoveAnswer> Done, Action<IReadOnlyList<MovedGear>>? Moved)> Moves = [];
     /// <summary>The count of each move (0 = the whole slot), in the order of <see cref="Moves"/>.</summary>
     public readonly List<int> MoveCounts = [];
+    /// <summary>Whether each move asked to go like a pickup, in the order of <see cref="Moves"/>.</summary>
+    public readonly List<bool> MovePickups = [];
+    /// <summary>Kiln's moves like a pickup (MoveOptions.AsPickup, Kiln 0.2.0-dev.32.11 or newer); off, as on an older
+    /// Kiln, unless a test turns it on.</summary>
+    public bool PickupMoves;
     /// <summary>The players' inventories (null = cannot be read); the free slots are <see cref="FreeSlotCount"/>.</summary>
     public List<BagSlot>? BagSlots = [];
     public int BagReads;
@@ -102,6 +107,7 @@ internal sealed class FakeGame : IGame
         Loots.Clear();
         Moves.Clear();
         MoveCounts.Clear();
+        MovePickups.Clear();
     }
 
     public IReadOnlyList<GamePlayer> Players()
@@ -218,11 +224,14 @@ internal sealed class FakeGame : IGame
 
     public void Loot(EntityId guest, EntityId host) => Loots.Add((guest, host));
 
-    public void Move(EntityId from, ulong slot, EntityId to, int count, Action<MoveAnswer> done,
-        Action<IReadOnlyList<EntityId>>? moved = null)
+    public bool PickupMovesAvailable => PickupMoves;
+
+    public void Move(EntityId from, ulong slot, EntityId to, int count, bool asPickup, Action<MoveAnswer> done,
+        Action<IReadOnlyList<MovedGear>>? moved = null)
     {
         Moves.Add((from, slot, to, done, moved));
         MoveCounts.Add(count);
+        MovePickups.Add(asPickup);
     }
 }
 
