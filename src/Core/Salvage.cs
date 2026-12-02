@@ -157,7 +157,7 @@ public static class SalvageRules
 public enum SalvagePlace { Backpack, SalvageChest, Elsewhere }
 
 /// <summary>Why an item may not be salvaged; None = it may.</summary>
-public enum SalvageBlock : byte { None, Equipped, Kept, Quest, Gem, NoPerks, Elsewhere, NoYield, Changed, NoRoom, NoAccount }
+public enum SalvageBlock : byte { None, Equipped, Kept, Quest, Gem, NoPerks, Elsewhere, NoYield, Changed, NoRoom, NoAccount, Stopped }
 
 /// <summary>Whose runes a ledger entry owes: the player's Steam id when the game logged one, else their account id
 /// (top bit set, so it never equals a Steam id), else the hosting game's own player (Host): a host is no network peer,
@@ -387,25 +387,131 @@ public sealed class SalvageSettle(IClock clock)
     public void Clear() => _fresh.Clear();
 }
 
-/// <summary>The gear each player was seen carrying, each item with the first sim step it was seen in. Kiln's
-/// items-received event names an item as it enters a player's inventories; one the player already carried in an earlier
-/// step (it left and came back) is their own, never new world gear. A step's reads happen after the commits of earlier
-/// steps, so only a sighting from an earlier step than the event's says so.</summary>
+/// <summary>The gear players were seen carrying, each item (entity and stamp) with the first sim step it was seen in.
+/// Kiln's items-received event names an item as it enters a player's inventories; one a player already carried in that
+/// step or an earlier one (it left and came back) is never new world gear. A step's sighting may come after the commit
+/// it names, so a sighting in the event's own step rejects it too: missing a new piece is acceptable, ruling an owned
+/// one is not. History lasts as long as the item: it ends only when the item is known to be gone (salvaged here, or its
+/// entity id now names a newer item), never because it got old, so missing history is never read as new loot.</summary>
 public sealed class SalvageSightings
 {
-    private readonly Dictionary<EntityId, Dictionary<ItemKey, ulong>> _seen = new();
+    private readonly Dictionary<EntityId, (ulong Stamp, ulong First)> _seen = new();   // by item entity: the live item's
 
-    /// <summary>The player carries these items in this step.</summary>
-    public void Saw(EntityId player, IEnumerable<ItemKey> carried, ulong step)
+    /// <summary>How many items are remembered.</summary>
+    public int Count => _seen.Count;
+
+    /// <summary>Someone carries these items in this step.</summary>
+    public void Saw(IEnumerable<ItemKey> carried, ulong step)
     {
-        if (!_seen.TryGetValue(player, out var seen)) _seen[player] = seen = new Dictionary<ItemKey, ulong>();
         foreach (var k in carried)
-            if (!k.Entity.IsNone) seen.TryAdd(k, step);
+        {
+            if (k.Entity.IsNone) continue;
+            if (_seen.TryGetValue(k.Entity, out var s) && s.Stamp == k.Stamp) continue;
+            _seen[k.Entity] = (k.Stamp, step);   // first seen; a new stamp on the id: the item it named before is gone
+        }
     }
 
-    /// <summary>The player carried this very item in a step before <paramref name="step"/>.</summary>
-    public bool HeldBefore(EntityId player, ItemKey item, ulong step) =>
-        _seen.TryGetValue(player, out var seen) && seen.TryGetValue(item, out var first) && first < step;
+    /// <summary>This very item was seen carried in <paramref name="step"/> or before.</summary>
+    public bool HeldBefore(ItemKey item, ulong step) =>
+        _seen.TryGetValue(item.Entity, out var s) && s.Stamp == item.Stamp && s.First <= step;
 
-    public void Forget(EntityId player) => _seen.Remove(player);
+    /// <summary>The item is gone for good (salvaged): its history ends.</summary>
+    public void Destroyed(ItemKey item)
+    {
+        if (_seen.TryGetValue(item.Entity, out var s) && s.Stamp == item.Stamp) _seen.Remove(item.Entity);
+    }
+}
+
+/// <summary>Loot Leveler's copies, each paired with the looted piece it replaced. Loot Leveler swaps world gear for a
+/// levelled copy as it lands; its give alone says only who gave it, not what it replaced, and it may as well replace a
+/// piece the player took out of their own chest. So a copy meets the rules only when it pairs one to one with a piece
+/// proven to be world loot of the same player (named exactly by Auto Loot's move result, by followed world loot, or by a
+/// pickup event) that left the player within <see cref="WindowMs"/> of arriving and of the give, and that the rules did
+/// not take. A copy that finds no such piece within <see cref="WindowMs"/> is left to the player.</summary>
+public sealed class SalvageReplacements(IClock clock)
+{
+    public const long WindowMs = 2000;
+
+    private sealed class Original(ItemKey key, long namedMs, long? goneMs)
+    {
+        public ItemKey Key { get; } = key;
+        public long NamedMs { get; } = namedMs;
+        public long? GoneMs { get; set; } = goneMs;
+    }
+
+    private sealed record Copy(ItemKey Key, long GivenMs);
+
+    private readonly Dictionary<EntityId, List<Original>> _originals = new();
+    private readonly Dictionary<EntityId, List<Copy>> _copies = new();
+
+    /// <summary>The players with a piece or a copy waiting.</summary>
+    public IReadOnlyList<EntityId> Players => _originals.Keys.Union(_copies.Keys).ToList();
+
+    /// <summary>A piece proven world loot of this player arrived; <paramref name="carried"/>: it is still there.</summary>
+    public void Proven(EntityId player, ItemKey key, bool carried)
+    {
+        if (key.Entity.IsNone) return;
+        if (!_originals.TryGetValue(player, out var list)) _originals[player] = list = [];
+        if (list.Any(o => o.Key == key)) return;
+        list.Add(new Original(key, clock.NowMs, carried ? null : clock.NowMs));
+    }
+
+    /// <summary>A leveling mod gave the player this piece.</summary>
+    public void Given(EntityId player, ItemKey copy)
+    {
+        if (copy.Entity.IsNone) return;
+        if (!_copies.TryGetValue(player, out var list)) _copies[player] = list = [];
+        if (list.Any(c => c.Key == copy)) return;
+        list.Add(new Copy(copy, clock.NowMs));
+    }
+
+    /// <summary>The rules took this piece, or it is gone for good: it is no replaced piece.</summary>
+    public void Forget(ItemKey key)
+    {
+        foreach (var list in _originals.Values) list.RemoveAll(o => o.Key == key);
+    }
+
+    public void Forget(EntityId player)
+    {
+        _originals.Remove(player);
+        _copies.Remove(player);
+    }
+
+    /// <summary>What the player carries now: proven pieces that left are noted, waiting copies pair with them (each
+    /// piece once, the earliest gone first), and what is too old to pair is dropped. Paired: the copies for the rules;
+    /// Unpaired: copies that found no piece in time (left to the player).</summary>
+    public (IReadOnlyList<ItemKey> Paired, IReadOnlyList<ItemKey> Unpaired) Pair(EntityId player, IReadOnlyCollection<ItemKey> carried)
+    {
+        var now = clock.NowMs;
+        var originals = _originals.GetValueOrDefault(player) ?? [];
+        foreach (var o in originals)
+            if (o.GoneMs is null && !carried.Contains(o.Key)) o.GoneMs = now;
+        var paired = new List<ItemKey>();
+        var unpaired = new List<ItemKey>();
+        if (_copies.TryGetValue(player, out var copies))
+        {
+            foreach (var c in copies.ToList())
+            {
+                var match = originals
+                    .Where(o => o.GoneMs is { } gone && gone - o.NamedMs <= WindowMs && Math.Abs(gone - c.GivenMs) <= WindowMs)
+                    .OrderBy(o => o.GoneMs).FirstOrDefault();
+                if (match is not null)
+                {
+                    originals.Remove(match);
+                    copies.Remove(c);
+                    paired.Add(c.Key);
+                }
+                else if (now - c.GivenMs > WindowMs)
+                {
+                    copies.Remove(c);
+                    unpaired.Add(c.Key);
+                }
+            }
+            if (copies.Count == 0) _copies.Remove(player);
+        }
+        // a piece that stayed past the window was not replaced as it landed; one gone longer ago pairs with nothing more
+        originals.RemoveAll(o => o.GoneMs is not { } gone ? now - o.NamedMs > WindowMs : gone - o.NamedMs > WindowMs || now - gone > WindowMs);
+        if (originals.Count == 0) _originals.Remove(player);
+        return (paired, unpaired);
+    }
 }

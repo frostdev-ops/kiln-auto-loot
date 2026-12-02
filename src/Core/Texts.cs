@@ -493,5 +493,6 @@ public static class Texts
         ["salvageBlock.Changed"] = ("moved or changed", "verschoben oder verändert"),
         ["salvageBlock.NoRoom"] = ("no room for the runes", "kein Platz für die Runen"),
         ["salvageBlock.NoAccount"] = ("the server cannot tell who you are yet", "der Server weiß noch nicht, wer du bist"),
+        ["salvageBlock.Stopped"] = ("salvage stopped on the server", "Verwertung auf dem Server gestoppt"),
     };
 }

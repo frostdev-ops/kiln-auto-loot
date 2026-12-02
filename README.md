@@ -71,8 +71,10 @@ notes run in each player's game.
   protects an item for good. Rules for new gear (off until you add one): weapons, shields, armor, rings or all gear up to
   a rarity and level, marked or salvaged a moment after it arrives, only for gear taken out of world chests and corpses
   from then on (by Auto Loot or by you), and only the very items that came out of them. On Kiln 0.2.0-dev.32.11 or
-  newer, Loot Leveler's levelled copy of looted gear and loose gear picked up from the ground meet the rules too, each
-  as that very item; gear any other mod gives you is left to you (with an older Kiln, those two as well). Worn gear, the
+  newer, loose gear picked up from the ground meets the rules too (an item you drop and pick up again counts as a new
+  pickup), and so does Loot Leveler's levelled copy of a piece of world loot it replaced; gear any other mod gives you,
+  and Loot Leveler's copy of gear from your own chest, are left to you (with an older Kiln, ground pickups and Loot
+  Leveler's copies as well). Worn gear, the
   action bar, kept and quest items, gear with a gem and everything in chests are never touched. Give "Salvage marked
   gear" a key in Kiln's Keys page if you like (no key by default).
 - **Bag-aware**: top up only the stacks you already carry, keep some bag slots free, or stop at a set amount of an item

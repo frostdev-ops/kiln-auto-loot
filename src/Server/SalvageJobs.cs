@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Salvage requests, one item at a time: check it again, see that its runes fit, write the ledger entry and the item's
-// ticket, take the item (the game destroys gear), give the runes. Runes that do not fit after the take stay owed in the
+// ticket, take the item (the game destroys gear), give the runes. Whether salvage still runs is asked again as each item
+// starts and right before its take (the fit check answers later): when it stopped, the request ends and nothing is taken. Runes that do not fit after the take stay owed in the
 // ledger and are paid later (PayOwed). Every Kiln call goes through ISalvageWorld, so tests/Offline drives the whole
 // flow with a fake. Tick thread.
 using Kiln;
@@ -34,7 +35,9 @@ internal interface ISalvageWorld
     void Log(string line);
 }
 
-internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger)
+/// <param name="ready">Salvage runs right now (SalvageServer.Ready, read live); null: always.</param>
+/// <param name="destroyed">An item was taken (destroyed) for its runes.</param>
+internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Func<bool>? ready = null, Action<SalvageItem>? destroyed = null)
 {
     private sealed class Batch(EntityId player, Queue<EntityId> items, Action<SalvageOutcome>? done)
     {
@@ -89,8 +92,20 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger)
         }
     }
 
+    /// <summary>Salvage stopped (the server switched it off, the trash check found a mismatch, ...): this item and the
+    /// rest of its request end untouched; owed runes are paid as before (PayOwed).</summary>
+    private bool Stopped(Batch b)
+    {
+        if (ready?.Invoke() != false) return false;
+        b.Skip(SalvageBlock.Stopped);
+        while (b.Items.TryDequeue(out _)) b.Skip(SalvageBlock.Stopped);
+        world.Log($"salvage: player {b.Player}'s salvage stopped before its take: nothing was taken");
+        return true;
+    }
+
     private void Start(Batch b, EntityId entity)
     {
+        if (Stopped(b)) return;
         if (world.Read(b.Player, entity) is not { } item)
         {
             b.Skip(SalvageBlock.Changed);
@@ -149,6 +164,11 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger)
 
     private void TakeAndGive(Batch b, SalvageItem item, uint rune)
     {
+        if (Stopped(b))   // while the fit check ran: before any ledger entry, ticket or take
+        {
+            Next();
+            return;
+        }
         var steam = world.SteamIdOf(b.Player);
         if (steam == 0)
         {
@@ -180,6 +200,7 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger)
             ledger.Taken(ticket);
             world.SaveLedger(ledger);
             b.Salvaged++;
+            destroyed?.Invoke(item);
             world.Give(b.Player, rune, item.Runes, given => Guard(b, () =>
             {
                 if (given)

@@ -63,11 +63,11 @@ internal sealed class SalvageServer
         try { _key ??= InstanceData.Key<SalvageMark>("salvage", new InstanceKeyOptions { Persist = Persist.World }); }
         catch (Exception e) { _log($"salvage: no item data ({e.Message}): salvage is off in this world"); }
         _world = new KilnSalvageWorld(_data, _clock, _key, _log);
-        _jobs = new SalvageJobs(_world, new SalvageLedger());
+        _jobs = Jobs(new SalvageLedger());
         _ledgerLoaded = _resolved = _mismatch = _ledgerBad = false;
         _checks.Clear();
         _last.Clear();
-        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), _log);
+        _intake = new SalvageIntake(_world, new SalvageSettle(_clock), new SalvageHandTakes(_clock), new SalvageReplacements(_clock), _log);
         _rules = new SalvageAutoRules(_intake, Ready, _settingsOf, item => SalvageFormula.KindOf(_world?.SlotTypeOf(item)),
             (player, item) => _world?.Change(player, [item.ItemEntity], m => { if (!m.Kept) m.Marked = true; }),
             (player, item) => _jobs?.Enqueue(player, [item.ItemEntity], outcome => _last[player] = outcome), _log);
@@ -75,6 +75,11 @@ internal sealed class SalvageServer
         _log(b is null ? "salvage: the game's BalancingTable could not be read: salvage is off in this world"
             : $"salvage: yield data seed {b.Seed}, creep {b.Creep}, trash {b.TrashStart}..{b.TrashEnd}, factors {b.WeaponsShield}/{b.Armor}/{b.Rings}, rune item {_world.RuneItem}");
     }
+
+    /// <summary>The salvage queue: it asks whether salvage still runs before each take, and a salvaged item's history
+    /// ends with it.</summary>
+    private SalvageJobs Jobs(SalvageLedger ledger) =>
+        new(_world!, ledger, () => Ready() == SalvageReady.Ready, item => _intake?.Destroyed(item.Key));
 
     public void StopWorld()
     {
@@ -119,7 +124,7 @@ internal sealed class SalvageServer
             }
             if (saved is not null && saved.Entries.Count > 0)
             {
-                _jobs = new SalvageJobs(_world, saved);
+                _jobs = Jobs(saved);
                 _log($"salvage: ledger has {saved.Entries.Count} open salvage(s) from the last session");
             }
         }
@@ -266,9 +271,9 @@ internal sealed class SalvageServer
 
     /// <summary>Kiln's items-received event (Kiln 0.2.0-dev.32.11 or newer), which names each piece of gear by item entity
     /// and stamp: a piece picked up loose from the ground (the game's own pickup: "pickup"), or a copy Loot Leveler handed
-    /// over in place of looted gear ("auto loot, levelled") goes to the rules once it settled. Anything else is left: gear
-    /// out of another inventory (Auto Loot's move results and the followed world loot cover world chests and corpses),
-    /// crafting, and gear any other mod gives.</summary>
+    /// over once it pairs with the looted piece it replaced ("auto loot, levelled"), goes to the rules once it settled.
+    /// Anything else is left: gear out of another inventory (Auto Loot's move results and the followed world loot cover
+    /// world chests and corpses), crafting, and gear any other mod gives.</summary>
     public void Received(ReceivedItem r)
     {
         if (!ReceivedEventsOn || _world is null || _intake is null || !r.Player.IsPlayer) return;

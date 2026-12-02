@@ -31,7 +31,14 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
         Tickets[itemEntity] = ticket;
         return true;
     }
-    public void FitsGive(EntityId holder, uint item, int count, Action<bool> fits) => fits(Room);
+    public Action? DuringFits, OnGive;   // run while the fit check is out, and when runes are given
+    public int FitsAsked;
+    public void FitsGive(EntityId holder, uint item, int count, Action<bool> fits)
+    {
+        FitsAsked++;
+        DuringFits?.Invoke();
+        fits(Room);
+    }
     public void Take(SalvageItem item, Action<bool> done)
     {
         var ok = TakeWorks && Bag.Remove(item.ItemEntity);
@@ -41,6 +48,7 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     {
         if (GiveThrows) throw new InvalidOperationException("boom");
         if (GiveWorks) Runes += count;
+        OnGive?.Invoke();
         done(GiveWorks);
     }
     public void SaveLedger(SalvageLedger ledger) => Saves++;
@@ -200,5 +208,64 @@ public sealed class SalvageJobsTests
         j.Enqueue(Player, [a, a], outs.Add);
         Assert.Equal(9, w.Runes);
         Assert.Equal(1, outs[0].Salvaged);
+    }
+
+    // ---------------------------------------------------------------- 0.2.21 review: salvage that stops takes nothing
+
+    [Fact]
+    public void Salvage_stopping_while_the_fit_check_runs_takes_nothing()
+    {
+        var w = new FakeSalvageWorld();
+        var ready = true;
+        var gone = new List<ItemKey>();
+        var j = new SalvageJobs(w, new SalvageLedger(), () => ready, item => gone.Add(item.Key));
+        var outs = new List<SalvageOutcome>();
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 9);
+        w.DuringFits = () => ready = false;                        // the server switches salvage off meanwhile
+        j.Enqueue(Player, [a, b], outs.Add);
+        Assert.Equal(2, w.Bag.Count);                              // nothing taken
+        Assert.Equal(0, w.Runes);
+        Assert.Empty(j.Ledger.Entries);                            // no entry, no ticket
+        Assert.False(w.Tickets.ContainsKey(a));
+        Assert.Empty(gone);
+        Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.Stopped), Assert.Single(outs));
+        Assert.Contains(w.Lines, l => l.Contains("stopped before its take"));
+    }
+
+    [Fact]
+    public void Salvage_stopping_between_queued_items_starts_no_more()
+    {
+        var w = new FakeSalvageWorld();
+        var ready = true;
+        var gone = new List<ItemKey>();
+        var j = new SalvageJobs(w, new SalvageLedger(), () => ready, item => gone.Add(item.Key));
+        var outs = new List<SalvageOutcome>();
+        var a = w.Add(10, 9);
+        var b = w.Add(11, 9);
+        w.OnGive = () => ready = false;                            // the first item's runes come in, then it stops
+        j.Enqueue(Player, [a, b], outs.Add);
+        Assert.False(w.Bag.ContainsKey(a));
+        Assert.True(w.Bag.ContainsKey(b));
+        Assert.Equal(1, w.FitsAsked);                              // the second one never started
+        Assert.Equal([new ItemKey(a, 0)], gone);                   // the taken item's history ends
+        Assert.Equal(new SalvageOutcome(1, 9, 1, SalvageBlock.Stopped), Assert.Single(outs));
+    }
+
+    [Fact]
+    public void A_request_queued_after_salvage_stopped_takes_nothing_and_owed_runes_are_still_paid()
+    {
+        var w = new FakeSalvageWorld();
+        var ledger = new SalvageLedger();
+        var j = new SalvageJobs(w, ledger, () => false);
+        var outs = new List<SalvageOutcome>();
+        var t = ledger.Begin(w.SteamIdOf(Player), "Old sword", w.RuneItem, 4, 0);
+        ledger.Taken(t);                                           // runes owed from before
+        var a = w.Add(10, 9);
+        j.Enqueue(Player, [a], outs.Add);
+        Assert.True(w.Bag.ContainsKey(a));
+        Assert.Equal(SalvageBlock.Stopped, outs[0].Reason);
+        j.PayOwed(Player);
+        Assert.Equal(4, w.Runes);
     }
 }
