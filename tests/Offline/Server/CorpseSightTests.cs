@@ -230,12 +230,12 @@ public sealed class CorpseSightTests
     }
 
     [Fact]
-    public void An_unknown_primary_still_uses_the_existing_height_fallback_without_a_body_ray()
+    public void An_unknown_primary_leaves_the_corpse_without_a_body_ray()
     {
         var (rig, corpse) = Corpse();
         corpse.Sight = Sight.Unknown;
         rig.ScanAfter(100);
-        Assert.Contains(rig.Game.Loots, l => l.Host == corpse.Id);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == corpse.Id);   // 0.2.22: not known is not "visible"
         Assert.Equal(0, rig.Game.BodySightCalls);
         Assert.Equal(0, rig.Game.UpperSightCalls);
     }
@@ -257,6 +257,18 @@ public sealed class CorpseSightTests
         Assert.Equal(Sight.Visible, KilnGame.ReadSight(new VoxelSightResult(true, null, true, null)).State);
         Assert.Equal(Sight.Later, KilnGame.ReadSight(new VoxelSightResult(false, "BudgetExceeded", false, null)).State);
         Assert.Equal(Sight.Unknown, KilnGame.ReadSight(new VoxelSightResult(false, "NotLoaded", false, null)).State);
+    }
+
+    [Fact]
+    public void A_refusal_that_says_ask_next_step_is_Later_not_unknown()
+    {
+        // Kiln dev.32: FrameBudget is the mod's strict frame budget, "ask next step" as BudgetExceeded; before 0.2.22 it
+        // was "not known", and the height window (0 = no limit) decided the target
+        Assert.Equal(Sight.Later, KilnGame.ReadSight(new VoxelSightResult(false, "FrameBudget", false, null)).State);
+        Assert.True(KilnGame.AskNextStep("BudgetExceeded"));
+        Assert.True(KilnGame.AskNextStep("FrameBudget"));
+        foreach (var reason in new[] { "NotLoaded", "OutOfGrid", "WorldNotReady", "EntityGone", "InvalidHit", null })
+            Assert.False(KilnGame.AskNextStep(reason));
     }
 
     [Fact]

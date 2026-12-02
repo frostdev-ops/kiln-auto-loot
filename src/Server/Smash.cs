@@ -27,7 +27,8 @@
 //     only one before 0.2.12: under a low ceiling it lay in the ceiling for a barrel on a stack or a shelf, which was
 //     never smashed though in plain view; lab Pace_built_room). An answer is kept SightCacheMs, one blocked at both
 //     points up to HiddenKeepMs while the player stays put. A check where neither point answers (a tile not loaded yet) leaves that
-//     one target to the height window for SightRetryMs, then it is asked again; before 0.2.12 one such answer turned
+//     one target unhit for SightRetryMs, then it is asked again (0.2.22; until then the height window judged it, and
+//     with its default of 0 = no limit that let anything through); before 0.2.12 one such answer turned
 //     line of sight off for every target for 5 s, and props behind walls and under floors were smashed meanwhile
 //     (lab: Pace_built_room, Pace_cellar_below).
 //   - who placed a target decides before its template (0.2.17, PropOrigin, read once per target with its template): a
@@ -59,7 +60,7 @@ internal sealed class Smash
     // to the props in view with smashing's share of the rays (review of 0.2.12). Keeping "hidden" longer only waits.
     public const long HiddenKeepMs = 5_000;
     public const double SightStillMetres = 1.0;
-    public const long SightRetryMs = 5_000;      // a target's check did not answer: the height window judges it this long
+    public const long SightRetryMs = 5_000;      // a target's check did not answer: left this long, then asked again
     // Where a check looks, from the player's eye: the prop itself (0.6 m above its origin, the middle of a barrel or a
     // crate), then, only when that is blocked or does not answer, the point 1.5 m above it (all that was looked at
     // before 0.2.12). Both are in the target's own origin column, never moved sideways past a wall (as SightTrace's
@@ -89,6 +90,23 @@ internal sealed class Smash
     private int _stepRays, _turn;
 
     internal RunWork LastRun { get; private set; }
+
+    /// <summary>What smashing's line-of-sight looks answered since the world started (a look is one or two rays; kept
+    /// answers are not counted again). 0.2.22: smashing counted none, so a report could not say how often line of sight
+    /// did not decide.</summary>
+    internal struct SightTally
+    {
+        public long Visible, Hidden, Unknown, Later;
+
+        public readonly string Text() => $"smashSight={Visible}/{Hidden}/{Unknown}/{Later}";
+    }
+
+    internal SightTally Sights;
+
+    /// <summary>The first look of a world that line of sight could not answer (the check's reason, null when not
+    /// known): LootServer's kiln.log line, once per world.</summary>
+    public Action<string?>? FirstUnknown { get; set; }
+    private bool _unknownSaid;
 
     private readonly Func<long> _micros;
     // per target: its template and serial from its first Spawn.Inspect, when a Run last saw it, and who placed it (read
@@ -185,6 +203,8 @@ internal sealed class Smash
         _inSaveZone.Clear();
         _noted.Clear();
         _told.Clear();
+        Sights = default;
+        _unknownSaid = false;
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
@@ -385,10 +405,11 @@ internal sealed class Smash
                     ProbeTrace.Note(e, $"smash: {kind}, not in plain view");
                     continue;
                 }
-                // this one's check did not answer: the height window judges it (this target only)
-                if (seen == Sight.Unknown && !HeightWindow.Allows(target.Position.Y - position.Y, s))
+                // this one's check did not answer: left until one does (0.2.22; before, the height window judged it, and
+                // with its default of 0 = no limit props behind a closed door or on the floor below were hit)
+                if (seen == Sight.Unknown)
                 {
-                    ProbeTrace.Note(e, "smash: sight did not answer, outside the height window fallback");
+                    ProbeTrace.Note(e, "smash: sight did not answer, left (Only what I can see)");
                     continue;
                 }
             }
@@ -452,8 +473,8 @@ internal sealed class Smash
     /// <summary>Line of sight from the player to the target, at the prop itself and, when that is blocked or does not
     /// answer, at the point above it. Visible: either is clear, kept <see cref="SightCacheMs"/>. Hidden: one is blocked
     /// and the other is not clear, kept <see cref="SightCacheMs"/>, and when both are blocked up to
-    /// <see cref="HiddenKeepMs"/> while the player stays within <see cref="SightStillMetres"/> of where it was asked. Unknown: neither answered, the height
-    /// window judges this target, kept <see cref="SightRetryMs"/> (after <see cref="SightCacheMs"/> only while the
+    /// <see cref="HiddenKeepMs"/> while the player stays within <see cref="SightStillMetres"/> of where it was asked. Unknown: neither answered, the target is
+    /// left (0.2.22; the height window judged it before), kept <see cref="SightRetryMs"/> (after <see cref="SightCacheMs"/> only while the
     /// player stays put); before the review a body check that did not answer went to the height window without asking
     /// the point above, which 0.2.11 would have found blocked. Later: this server step's rays are spent (smashing's
     /// share, <see cref="MaxRaysPerStep"/> and <see cref="MaxRayMicrosPerStep"/>, or the game's budget), nothing is
@@ -480,7 +501,24 @@ internal sealed class Smash
                 _ => body,                      // the second did not answer: the body's Hidden stands, or neither answered
             };
         }
-        if (answer == Sight.Later) return answer;   // the pass asks again in the next step
+        if (answer == Sight.Later)
+        {
+            Sights.Later++;
+            return answer;   // the pass asks again in the next step
+        }
+        switch (answer)
+        {
+            case Sight.Visible: Sights.Visible++; break;
+            case Sight.Hidden: Sights.Hidden++; break;
+            default:
+                Sights.Unknown++;
+                if (!_unknownSaid)
+                {
+                    _unknownSaid = true;
+                    FirstUnknown?.Invoke(_world.LastSightRefusal);
+                }
+                break;
+        }
         // only a prop blocked at both points is kept the longer while the player stands still; hidden on one answer
         // (the other did not answer yet) it is asked again as soon as any answer is
         var keep = answer switch

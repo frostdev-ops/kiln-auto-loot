@@ -104,6 +104,7 @@ internal sealed class SettingsLink(Server.LootServer server)
     internal void Attach(IPersonalConfig cfg, string dataDirectory, string mineName)
     {
         _cfg = cfg;
+        _store?.Flush(ProfileFlushMs);   // a write still on its way lands before the file is read again
         _store = new ProfileStore(dataDirectory);
         _book = _store.Load(_cfg.Value, mineName, out var seeded, out var problem);
         if (problem is not null) AutoLootMod.ModContext?.Log.Warn("profiles: " + problem);
@@ -113,6 +114,7 @@ internal sealed class SettingsLink(Server.LootServer server)
 
     public void Stop()
     {
+        _store?.Flush(ProfileFlushMs);   // the last change is in the file before the game goes on (or closes)
         if (_kilnCfg is not null) _kilnCfg.Changed -= OnFileChanged;
         _kilnCfg = null;
         _cfg = null;
@@ -132,11 +134,25 @@ internal sealed class SettingsLink(Server.LootServer server)
         if (_following && _cfg is not null && _book is not null && _book.UpdateActive(_cfg.Value)) SaveProfiles();
     }
 
+    /// <summary>The profiles go to the file on a background writer (0.2.22: on the tick thread before, which on a slow
+    /// disk held the server step of a hosted game; HadToRegister's F9 took 129 ms). The book is made into text here, on
+    /// the tick thread; <see cref="ProfileError"/> gets the write's answer when it is done.</summary>
     private void SaveProfiles()
     {
         if (_store is null || _book is null) return;
-        ProfileError = _store.Save(_book);
+        _store.SaveLater(_book, _profileSaved ??= error => ProfileError = error);
     }
+
+    private Action<string?>? _profileSaved;
+
+    /// <summary>How long Stop and a new Attach wait for a profile write still on its way.</summary>
+    internal const int ProfileFlushMs = 2000;
+
+    /// <summary>The profile file (tests).</summary>
+    internal ProfileStore? Store => _store;
+
+    /// <summary>Waits for the profile writes handed to the writer (tests read the file after a change).</summary>
+    internal bool FlushProfiles(int timeoutMs = 10_000) => _store?.Flush(timeoutMs) ?? true;
 
     // ---------------------------------------------------------------- profiles (any thread; the work on the tick thread)
 

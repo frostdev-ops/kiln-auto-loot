@@ -48,12 +48,20 @@ public class SettingsLinkTests : IDisposable
 
     public void Dispose()
     {
+        _link.FlushProfiles();   // no write lands after the folder is gone
         if (Directory.Exists(_dir)) Directory.Delete(_dir, recursive: true);
     }
 
     private ProfileBook Book => _link.Profiles!;
 
-    private ProfileBook Saved => ProfileBook.FromJson(File.ReadAllText(Path.Combine(_dir, ProfileStore.FileName)))!;
+    private ProfileBook Saved
+    {
+        get
+        {
+            Assert.True(_link.FlushProfiles());   // the profiles are written by a background writer (0.2.22)
+            return ProfileBook.FromJson(File.ReadAllText(Path.Combine(_dir, ProfileStore.FileName)))!;
+        }
+    }
 
     [Fact]
     public void A_switch_puts_the_profile_in_use_and_says_so()
@@ -94,10 +102,44 @@ public class SettingsLinkTests : IDisposable
         Assert.Empty(_switched);
     }
 
+    // HadToRegister 2026-12-02 (0.2.20, hosted): F9 held one server step 129 ms; the profile file's write and rename on
+    // the tick thread were part of it, on a disk where small writes took seconds. The change is done (the settings file,
+    // the server told) before the profile file is written.
+    [Fact]
+    public void A_change_does_not_wait_for_the_profile_file()
+    {
+        using var disk = new ManualResetEventSlim(false);
+        Assert.True(_link.FlushProfiles());
+        _link.Store!.BeforeWrite = () => disk.Wait(10_000);   // a disk that takes its time
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(_link.CommitNow(new PersonalSettings { Looting = false }));
+        Assert.True(clock.ElapsedMilliseconds < 1_000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.False(_file.Value.Looting);                    // the settings file has it
+        Assert.False(_link.FlushProfiles(50));                // the profile write is still on its way
+        disk.Set();
+        Assert.False(Saved.SettingsOf(Book.Active.Id)!.Looting);   // and lands
+        Assert.Null(_link.ProfileError);
+    }
+
+    [Fact]
+    public void Changes_made_while_a_profile_write_waits_end_in_the_file_with_the_last()
+    {
+        using var disk = new ManualResetEventSlim(false);
+        Assert.True(_link.FlushProfiles());
+        _link.Store!.BeforeWrite = () => disk.Wait(10_000);
+        Assert.True(_link.CommitNow(new PersonalSettings { Radius = 20 }));
+        Assert.True(_link.CommitNow(new PersonalSettings { Radius = 21 }));
+        Assert.True(_link.CommitNow(new PersonalSettings { Radius = 22, Looting = false }));
+        disk.Set();
+        var saved = Saved.SettingsOf(Book.Active.Id)!;
+        Assert.Equal((22f, false), (saved.Radius, saved.Looting));
+    }
+
     [Fact]
     public void A_profile_with_a_value_out_of_range_is_not_switched_to_and_nothing_is_written()
     {
         var json = Book.ToJson().Replace("\"radius\": 15", "\"radius\": 999");
+        Assert.True(_link.FlushProfiles());   // the seeded book's write is not still on its way
         File.WriteAllText(Path.Combine(_dir, ProfileStore.FileName), json);
         var file = new FakePersonalConfig();
         var link = new SettingsLink(new KilnAutoLoot.Server.LootServer(new Data()));
@@ -108,6 +150,7 @@ public class SettingsLinkTests : IDisposable
         Assert.Equal("profileOutOfRange", link.SwitchError?.TextKey);
         Assert.Equal(999f, link.Profiles.SettingsOf(BuiltInProfiles.Plunder)!.Radius);   // kept for the player to fix
         Assert.Equal(BuiltInProfiles.Everything, link.Profiles.Active.Id);
+        Assert.True(link.FlushProfiles());
     }
 
     [Fact]

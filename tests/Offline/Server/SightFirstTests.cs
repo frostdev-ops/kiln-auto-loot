@@ -116,7 +116,8 @@ public sealed class SightFirstTests
     }
 
     // kiln.log's one line a world when line of sight gives no answer: "not available" only where the server has no
-    // check; a check that did not answer (NotLoaded while a world loads) says so, and both say the height window decides
+    // check (the height window decides); a check that did not answer (NotLoaded while a world loads) says so, and that
+    // the target is left until one answers (0.2.22)
     [Fact]
     public void The_kiln_log_line_tells_no_line_of_sight_from_a_check_that_did_not_answer()
     {
@@ -126,12 +127,12 @@ public sealed class SightFirstTests
         var notLoaded = KilnGame.SightUnknownLine("NotLoaded", "");
         Assert.Contains("did not answer (NotLoaded)", notLoaded);
         Assert.DoesNotContain("not available", notLoaded);
-        Assert.Contains("height window", notLoaded);
+        Assert.Contains("left until a check answers", notLoaded);
     }
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void The_first_target_whose_sight_answer_is_unknown_already_uses_the_height_fallback(bool corpseTarget)
+    public void The_first_target_whose_sight_answer_is_unknown_is_left(bool corpseTarget)
     {
         var (rig, corpse) = CorpseBelow(-6);
         FakeEntity target = corpse;
@@ -144,7 +145,7 @@ public sealed class SightFirstTests
         rig.ScanAfter(100);
         Assert.Empty(rig.Game.Loots);
         Assert.Empty(rig.Game.Moves);
-        Assert.True(rig.Loop.Counters.HeightOut > 0);
+        Assert.True(rig.Loop.Counters.SightUnknown > 0);   // 0.2.22: left by "Only what I can see", not the height window
     }
 
 }
