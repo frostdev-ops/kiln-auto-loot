@@ -24,6 +24,9 @@ internal sealed class FakeEntity
     public SightHit? SightObstruction { get; set; } = new SightHit(new WorldPosition(1, 1, 0), 1, 23, 0x34);
     public SightHit? BodyObstruction { get; set; } = new SightHit(new WorldPosition(1, 1, 0), 1, 23, 0x34);
     public SightHit? UpperObstruction { get; set; } = new SightHit(new WorldPosition(1, 1, 0), 1, 23, 0x34);
+    /// <summary>Kiln's own answer for every sample, read as the real game layer reads it (KilnGame.ReadSight, SeeDoors
+    /// asked): Sight and the obstructions above are then not used.</summary>
+    public VoxelSightResult? KilnSight { get; set; }
     public int PickupAmount { get; set; } = 1;
     /// <summary>The game's SpawnTime of the entity (0 = none, as for what the save loaded).</summary>
     public long SpawnStamp { get; set; }
@@ -213,6 +216,12 @@ internal sealed class FakeGame : IGame
         if (RaysLeft <= 0) return new(Sight.Later, Reason: "BudgetExceeded");
         RaysLeft--;
         Micros += SightCostMicros;
+        if (Entities.TryGetValue(target, out var k) && k.KilnSight is { } r)
+        {
+            var read = KilnGame.ReadSight(r, doors: true);
+            if (read.State != Sight.Later) ActualSightRays++;
+            return read;
+        }
         var state = Entities.TryGetValue(target, out var e) ? (sample == SightSample.Primary ? e.Sight : sample == SightSample.CorpseBody ? e.BodySight : e.UpperSight) : Sight.Visible;
         if (state != Sight.Later) ActualSightRays++;
         return new(state, state == Sight.Hidden && e is not null

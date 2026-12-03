@@ -60,6 +60,8 @@ internal sealed class LootCounters
     // Kiln side: injects sent, moves, the per-scan cap, sight.
     public long Injects, Moves, CapReached, SightBlocked;
     public long SightUnknown;   // line of sight did not answer (0.2.22): the height window decided (0 = no limit)
+    public long SightDoor;      // 0.2.22: of sightBlocked, hidden by a closed door (Kiln 0.2.0-dev.32.12, queries.doors)
+    public long SightDoorWait;  // 0.2.22: Kiln's list of doors was being rebuilt (DoorIndexUnavailable): asked again soon
 
     /// <summary>Scan time of the last 5 s, in microseconds.</summary>
     public long ScanMicros, ScanCount, ScanMaxMicros;
@@ -87,7 +89,8 @@ internal sealed class LootCounters
         $"lootAll={LootAlls}/{LootNoOffer}/{LootOfferOff} questKept={QuestKept} unreadable={Unreadable} skipped={SkippedInContainers}/{SkippedPickups} " +
         $"| pickups: waits={PickupWaits} fixed={FixedPickups} generic={GenericSeen}/{GenericLeft} decorLeft={DecorLeft} " +
         $"critters={CrittersSeen}/{CrittersSent}/{CrittersStuck} livestock={LivestockReads}/{LivestockNoAccess} " +
-        $"| kiln: injects={Injects} moves={Moves} capReached={CapReached} sightBlocked={SightBlocked} sightUnknown={SightUnknown}";
+        $"| kiln: injects={Injects} moves={Moves} capReached={CapReached} sightBlocked={SightBlocked} sightUnknown={SightUnknown} " +
+        $"sightDoor={SightDoor} sightDoorWait={SightDoorWait}";
 
     /// <summary>The timing line with the items taken; resets their 5 s parts.</summary>
     public string TimingLine()

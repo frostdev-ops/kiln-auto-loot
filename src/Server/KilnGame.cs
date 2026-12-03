@@ -198,6 +198,11 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
 
     internal static readonly VoxelSightOptions CorpseUpperSightOptions = new() { ToOffset = new(0, SightTrace.UpperHeight, 0) };
 
+    /// <summary>The three samples' options (primary, corpse body, corpse upper) that also see doors (0.2.22, Kiln
+    /// 0.2.0-dev.32.12); null where this Kiln has no SeeDoors.</summary>
+    private static readonly VoxelSightOptions?[] DoorSightOptions =
+        [DoorSight.With(null), DoorSight.With(CorpseSightOptions), DoorSight.With(CorpseUpperSightOptions)];
+
     internal Client.SightRayOverlay? SightRays { get; init; }
 
     public SightAnswer LineOfSight(EntityId player, EntityId target, SightSample sample = SightSample.Primary, bool corpse = false)
@@ -208,8 +213,11 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
             SightSample.CorpseUpper => CorpseUpperSightOptions,
             _ => null,
         };
+        // 0.2.22: a closed door hides what is behind it where Kiln sees doors (queries.doors, read for each check)
+        var doors = _sight && DoorSightOptions[(int)sample] is not null && DoorSight.Available;
+        if (doors) options = DoorSightOptions[(int)sample];
         var r = _sight ? Queries.VoxelLineOfSight(player, target, options) : null;
-        var answer = ReadSight(r);
+        var answer = ReadSight(r, doors);
         // Only the hosting player's corpse checks. Observe the existing answer; never cast another ray.
         if (corpse && SightRays is { Recording: true } overlay && Client.SightRayOverlay.CanDraw(answer) &&
             Kiln.Client.IsHosting && Kiln.Client.HasLocalPlayer && player == Kiln.Client.LocalPlayer &&
@@ -225,15 +233,23 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         return answer;
     }
 
-    internal static SightAnswer ReadSight(VoxelSightResult? r) => r is { Ok: true }
+    /// <summary>Kiln's answer as the loop reads it: <c>Ok</c> first, anything else is no answer (Later or Unknown). With
+    /// <paramref name="doors"/> (SeeDoors asked) a hidden answer without a voxel is a closed door, and a door Kiln could
+    /// not judge stays Unknown (never visible); both carry the door's name (0.2.22).</summary>
+    internal static SightAnswer ReadSight(VoxelSightResult? r, bool doors = false) => r is { Ok: true }
         ? new(r.Visible ? Sight.Visible : Sight.Hidden,
-            r.Obstruction is { } h ? new SightHit(h.Position, h.Distance, h.Material, h.Voxel) : null)
-        : new(AskNextStep(r?.Reason) ? Sight.Later : Sight.Unknown, Reason: r?.Reason);
+            r.Obstruction is { } h ? new SightHit(h.Position, h.Distance, h.Material, h.Voxel) : null,
+            Door: doors && !r.Visible && r.Obstruction is null ? DoorSight.NameOf(r) : null)
+        : new(AskNextStep(r?.Reason) ? Sight.Later : Sight.Unknown, Reason: r?.Reason,
+            Door: doors && r is not null && DoorSight.Undecided(r.Reason) ? DoorSight.NameOf(r) : null);
 
     /// <summary>The refusals Kiln answers with "ask again in the next step": the step's shared ray budget
     /// (BudgetExceeded) and, since 0.2.22, the mod's own strict frame budget (FrameBudget, Kiln dev.32). Before 0.2.22 a
-    /// FrameBudget refusal counted as "not known", so the height window (0 = no limit) decided the target.</summary>
-    internal static bool AskNextStep(string? reason) => reason is "BudgetExceeded" or "FrameBudget";
+    /// FrameBudget refusal counted as "not known", so the height window (0 = no limit) decided the target. Also, since
+    /// 0.2.22, Kiln's list of doors being rebuilt (DoorIndexUnavailable, Kiln 0.2.0-dev.32.12: entities came or went
+    /// since its last look; ask again after its next refresh, a few steps later): no answer, but no reason to leave the
+    /// target for a whole retry either.</summary>
+    internal static bool AskNextStep(string? reason) => reason is "BudgetExceeded" or "FrameBudget" or DoorSight.IndexUnavailable;
 
     /// <summary>kiln.log's line (once a world) for line of sight without an answer: <paramref name="reason"/> is the
     /// check's own (NotLoaded while a world loads, ...), null when the server has no check (<paramref name="why"/>

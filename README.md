@@ -60,7 +60,8 @@ notes run in each player's game.
 - **Rarity**: weapons, armor, rings and shields below a rarity you choose stay where they are.
 - **Only what you can see** (on by default): wherever the game or server can check line of sight, what you can see
   from where you stand decides what is in reach, so a cave's loot stays in the cave and the cave doesn't empty the hill
-  above it, while a corpse down a slope in plain view is taken.
+  above it, while a corpse down a slope in plain view is taken. A closed door hides what is behind it, an open one
+  doesn't (Kiln 0.2.0-dev.32.12 or newer on the server; see Requirements).
 - **Show corpse sight rays (debug)** (off by default, **Where & bag**): draws the actual corpse sight checks in
   red, with an orange cross at a blocking voxel, in single-player or a world you host. This does not change looting.
 - **Height window** (off by default): where line of sight can't be checked, or with "Only what I can see" off, only
@@ -131,6 +132,10 @@ way it goes (`slot moves: like a pickup` or `slot moves: plain`). The same Kiln 
 up loose from the ground (`items received: on`; with an older Kiln `items received: off`, and that gear is left to
 you) and gives the salvage you start its checked take (`salvage takes: checked`; with an older Kiln `salvage takes:
 plain`, and it takes as in 0.2.20).
+
+Line of sight sees doors (a closed door hides what is behind it) with Kiln 0.2.0-dev.32.12 or newer on the server. With
+an older Kiln it sees terrain and building blocks only, as in 0.2.21, so a closed door hides nothing. `kiln.log` says at
+each world's start which way it goes (`line of sight: sees doors` or `line of sight: voxels only`).
 
 ## Building
 ```sh

@@ -152,6 +152,8 @@ rules and what a dedicated server can show without a player. Everything below ne
       it; F11 before taking anything by hand shows the hint.
 - [ ] Line of sight (Only what I can see, on by default): standing on a hill above a cave, nothing in the cave is taken
       or smashed; inside the cave, nothing on the surface above; a corpse down a slope in plain view is taken.
+- [ ] Doors (Kiln 0.2.0-dev.32.12 or newer): a chest and barrels in a room behind a closed door stay; open the door
+      and they are looted and smashed. `kiln.log` says `line of sight: sees doors`.
 - [ ] Height (the fallback: switch Only what I can see off, set Depth below me 4): nothing more than 4 m below is taken
       or smashed. 0 = no limit.
 - [ ] Fill carried stacks: with 30 of 50 sticks in your bag, a pickup of 15 is taken, one of 25 stays; from a chest of

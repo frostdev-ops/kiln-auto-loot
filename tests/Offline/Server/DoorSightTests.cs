@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: MIT
+// 0.2.22, the owner's decision: line of sight sees doors and counts their state. Kiln 0.2.0-dev.32.12's
+// VoxelSightOptions.SeeDoors (capability queries.doors): a closed door on the line hides what is behind it, an open one
+// does not, and a door Kiln cannot judge (DoorStateUnknown, DoorShapeUnknown) is no answer, never visible: the target is
+// left as for any check without an answer (sightUnknown=). An incomplete list of doors (DoorIndexUnavailable) is asked
+// again soon, like the step's ray budget. On an older Kiln (no SeeDoors; these tests build on the 0.2.0-dev.31.35 SDK,
+// which has none) line of sight is voxels only, as in 0.2.21.
+using Kiln;
+using KilnAutoLoot.Core;
+using KilnAutoLoot.Server;
+using Xunit;
+
+namespace KilnAutoLoot.Offline.LootServerTests;
+
+public sealed class DoorSightTests
+{
+    // Kiln's answers with SeeDoors (docs/kiln/services/queries.md "Doors")
+    private static readonly VoxelSightResult ClosedDoor = new(true, null, false, null);
+    private static readonly VoxelSightResult OpenDoor = new(true, null, true, null);   // an open door does not count
+    private static readonly VoxelSightResult StateUnknown = new(false, "DoorStateUnknown", false, null);
+    private static readonly VoxelSightResult ShapeUnknown = new(false, "DoorShapeUnknown", false, null);
+    private static readonly VoxelSightResult IndexUnavailable = new(false, "DoorIndexUnavailable", false, null);
+
+    [Fact]
+    public void A_closed_door_blocks()
+    {
+        var read = KilnGame.ReadSight(ClosedDoor, doors: true);
+        Assert.Equal(Sight.Hidden, read.State);
+        Assert.Null(read.Obstruction);
+        Assert.Equal(DoorSight.Unnamed, read.Door);   // the 31.35 SDK has no VoxelSightResult.Door to name it
+
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        twig.KilnSight = ClosedDoor;
+        rig.ScanAfter(200);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(1, rig.Loop.Counters.SightBlocked);
+        Assert.Equal(1, rig.Loop.Counters.SightDoor);
+        Assert.Equal(0, rig.Loop.Counters.SightUnknown);
+        Assert.Contains("sightBlocked=1 sightUnknown=0 sightDoor=1 sightDoorWait=0", rig.Loop.Counters.CountersLine());
+        twig.KilnSight = OpenDoor;   // someone opens it
+        rig.ScanAfter(LootLoop.SightCacheMs + 100);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+    }
+
+    [Fact]
+    public void A_closed_door_hides_a_corpse_without_the_lower_samples_and_names_the_door_in_kiln_log()
+    {
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var corpse = rig.Game.Add(LoopRig.Corpse, 3, LoopRig.OfferInv);
+        corpse.Offer = Offer.None;
+        corpse.Slots = [new ContainerSlot(1, 2, 3)];
+        corpse.KilnSight = ClosedDoor;
+        rig.ScanAfter(100);
+        Assert.Empty(rig.Game.Loots);
+        Assert.Equal(1, rig.Game.PrimarySightCalls);
+        Assert.Equal(0, rig.Game.BodySightCalls);   // the low samples are for a voxel overhang, not a door
+        Assert.Equal(1, rig.Loop.Counters.SightDoor);
+        Assert.Contains(rig.KeyLines, l => l.Contains($"behind a closed door ({DoorSight.Unnamed})"));
+    }
+
+    [Fact]
+    public void An_open_door_is_clear()
+    {
+        var read = KilnGame.ReadSight(OpenDoor, doors: true);
+        Assert.Equal(Sight.Visible, read.State);
+        Assert.Null(read.Door);
+
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        twig.KilnSight = OpenDoor;
+        rig.ScanAfter(200);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(0, rig.Loop.Counters.SightBlocked);
+        Assert.Equal(0, rig.Loop.Counters.SightDoor);
+    }
+
+    [Theory]
+    [InlineData("DoorStateUnknown")]
+    [InlineData("DoorShapeUnknown")]
+    public void An_unknown_door_means_not_visible(string reason)
+    {
+        var answer = reason == "DoorStateUnknown" ? StateUnknown : ShapeUnknown;
+        var read = KilnGame.ReadSight(answer, doors: true);
+        Assert.Equal(Sight.Unknown, read.State);
+        Assert.Equal(reason, read.Reason);
+        Assert.Equal(DoorSight.Unnamed, read.Door);
+
+        // the existing "no answer" handling: left until a check answers, counted as sightUnknown=, not as a door block
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        twig.KilnSight = answer;
+        rig.ScanAfter(200);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(1, rig.Loop.Counters.SightUnknown);
+        Assert.Equal(0, rig.Loop.Counters.SightBlocked);
+        Assert.Equal(0, rig.Loop.Counters.SightDoor);
+        rig.ScanAfter(LootLoop.ScanEveryMs);   // kept as "not visible" for the cache's second
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == twig.Id);
+        twig.KilnSight = OpenDoor;
+        rig.ScanAfter(LootLoop.SightCacheMs + 100);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+    }
+
+    [Fact]
+    public void An_incomplete_list_of_doors_is_asked_again_in_the_next_scan()
+    {
+        var read = KilnGame.ReadSight(IndexUnavailable, doors: true);
+        Assert.Equal(Sight.Later, read.State);
+        Assert.Null(read.Door);
+        Assert.True(KilnGame.AskNextStep(DoorSight.IndexUnavailable));
+
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        twig.KilnSight = IndexUnavailable;
+        rig.ScanAfter(200);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(1, rig.Loop.Counters.SightDoorWait);
+        Assert.Equal(0, rig.Loop.Counters.SightUnknown);
+        twig.KilnSight = OpenDoor;
+        rig.ScanAfter(LootLoop.ScanEveryMs);   // no second of "not visible" kept
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+    }
+
+    [Fact]
+    public void Old_Kiln_without_the_capability_behaves_as_before()
+    {
+        // the 0.2.0-dev.31.35 SDK (as Kiln 0.2.0-dev.31.35 to 32.11): no SeeDoors, so nothing is asked of doors
+        Assert.False(DoorSight.Installed);
+        Assert.False(DoorSight.Available);
+        Assert.Null(DoorSight.With(null));
+        Assert.Null(DoorSight.With(KilnGame.CorpseSightOptions));
+        Assert.Contains("line of sight: voxels only", DoorSight.Line(DoorSight.Installed, DoorSight.Available));
+        Assert.Contains($"Kiln {DoorSight.KilnVersion} or newer", DoorSight.Line(false, false));
+        // answers read without SeeDoors are 0.2.21's: no door named, no new kind of answer
+        var hidden = KilnGame.ReadSight(ClosedDoor);
+        Assert.Equal(Sight.Hidden, hidden.State);
+        Assert.Null(hidden.Door);
+        Assert.Equal(Sight.Visible, KilnGame.ReadSight(OpenDoor).State);
+        Assert.Null(KilnGame.ReadSight(new VoxelSightResult(false, "NotLoaded", false, null)).Door);
+
+        // the loop as in 0.2.21: a target behind a door Kiln does not see is visible (the voxels are clear)
+        var rig = new LoopRig(s => s.OpenDelay = 0);
+        var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
+        rig.ScanAfter(200);
+        Assert.Contains(rig.Game.Loots, l => l.Host == twig.Id);
+        Assert.Equal(0, rig.Loop.Counters.SightDoor);
+        Assert.Equal(0, rig.Loop.Counters.SightDoorWait);
+    }
+
+    /// <summary>VoxelSightOptions with 32.12's shape (SeeDoors, init only), for the binding.</summary>
+    private sealed record NewOptions
+    {
+        public bool SeeDoors { get; init; }
+    }
+
+    private sealed record WrongShape
+    {
+        public int SeeDoors { get; init; }
+    }
+
+    [Fact]
+    public void SeeDoors_is_bound_only_with_its_shape_and_set_on_a_copy()
+    {
+        var p = DoorSight.Property(typeof(NewOptions), "SeeDoors", typeof(bool), setter: true);
+        Assert.NotNull(p);
+        var original = new NewOptions();
+        var copy = DoorSight.Set(original with { }, p!);
+        Assert.True(copy.SeeDoors);
+        Assert.False(original.SeeDoors);
+        Assert.Null(DoorSight.Property(typeof(WrongShape), "SeeDoors", typeof(bool), setter: true));
+        Assert.Null(DoorSight.Property(typeof(VoxelSightOptions), "SeeDoors", typeof(bool), setter: true));
+    }
+
+    [Fact]
+    public void The_near_trace_names_the_door()
+    {
+        var lines = new List<string>();
+        var (watching, sink) = (ProbeTrace.Watching, ProbeTrace.Sink);
+        ProbeTrace.Watching = _ => true;
+        ProbeTrace.Sink = (_, text) => lines.Add(text);
+        try
+        {
+            var target = new EntityId(7);
+            new SightTrace(default, default, new SightAnswer(Sight.Hidden, Door: "Wooden Door")).Note(target);
+            new SightTrace(default, default, new SightAnswer(Sight.Unknown, Reason: "DoorShapeUnknown", Door: "Gate")).Note(target);
+        }
+        finally
+        {
+            (ProbeTrace.Watching, ProbeTrace.Sink) = (watching, sink);
+        }
+        Assert.Contains("blocked by a closed door (Wooden Door)", lines[0]);
+        Assert.Contains("Unknown: DoorShapeUnknown at a door (Gate), not visible", lines[1]);
+        Assert.Equal("Wooden Door", new SightTrace(default, default, new SightAnswer(Sight.Hidden, Door: "Wooden Door")).Door);
+    }
+}

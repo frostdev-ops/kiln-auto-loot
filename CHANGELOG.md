@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.22
+- **Closed doors now count for "Only what I can see".** Line of sight only saw terrain and building blocks, so Auto
+  Loot took (and smashed) things behind a closed door. With Kiln 0.2.0-dev.32.12 or newer on the server (your own game
+  when you host), a closed door hides what is behind it, and an open one does not: open the door and the room is
+  looted. When the server cannot tell whether a door on the way is open, what is behind it is left alone until it can,
+  as for any line-of-sight check without an answer. Doors, gates and hatches all count, for looting and for smashing.
+- **With an older Kiln nothing changes**: line of sight sees terrain and building blocks only, as in 0.2.21.
+  `kiln/logs/kiln.log` says at each world's start which way it goes (`line of sight: sees doors` or `line of sight:
+  voxels only`, with the reason). No setting or default changed.
+- The counter log shows `sightDoor=` (things a closed door hid) and `sightDoorWait=` (checks asked again a moment later
+  while the server was refreshing its list of doors). `/autoloot near` and the "not looked into" lines in `kiln.log`
+  name the door.
+
 ## 0.2.21
 - **Less work for the server step, and far less garbage.** Every 100 ms the scan looks at every loot candidate in the
   loaded world. It made a small object for each one, about 1.3 MB per scan in a big world (12,000 candidates), so the

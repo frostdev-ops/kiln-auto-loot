@@ -272,6 +272,7 @@ internal sealed class LootServer(Data data)
             return;
         }
         KeyLine(PickupMoves.Line(game.PickupMovesAvailable));   // 0.2.21: whether pickup handlers see the slot moves
+        if (game.SightAvailable) KeyLine(DoorSight.Line(DoorSight.Installed, DoorSight.Available));   // 0.2.22: doors
         SightRays?.SetHosted(true);
 #pragma warning disable KILN121 // kiln.players is in Needed, checked above
         Kiln.Players.Joined += OnJoined;

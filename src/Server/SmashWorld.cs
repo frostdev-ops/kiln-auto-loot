@@ -26,7 +26,7 @@ internal interface ISmashWorld
     /// <summary>The server can check line of sight (capability queries.line_of_sight).</summary>
     bool SightAvailable { get; }
     /// <summary>Queries.VoxelLineOfSight from the player's eye to the point <paramref name="toHeight"/> metres above the
-    /// target's origin.</summary>
+    /// target's origin; where Kiln sees doors (0.2.22), a closed door on the line hides it.</summary>
     Sight LineOfSight(EntityId player, EntityId target, double toHeight);
     /// <summary>Why the last <see cref="LineOfSight"/> that answered Unknown had no answer (the check's own reason:
     /// NotLoaded, OutOfGrid, ...); null when not known.</summary>
@@ -111,12 +111,17 @@ internal sealed class KilnSmashWorld : ISmashWorld
     }
 
 #pragma warning disable KILN121 // checked in SightAvailable, which Smash asks first
-    private static readonly Dictionary<double, VoxelSightOptions> SightTo = new();
+    // per height, voxels only and (0.2.22, Kiln 0.2.0-dev.32.12) also seeing doors
+    private static readonly Dictionary<(double, bool), VoxelSightOptions> SightTo = new();
 
     public Sight LineOfSight(EntityId player, EntityId target, double toHeight)
     {
-        if (!SightTo.TryGetValue(toHeight, out var options))
-            SightTo[toHeight] = options = new VoxelSightOptions { ToOffset = new WorldPosition(0, toHeight, 0) };
+        var doors = DoorSight.Available;   // read for each check: a closed door hides a prop behind it
+        if (!SightTo.TryGetValue((toHeight, doors), out var options))
+        {
+            options = new VoxelSightOptions { ToOffset = new WorldPosition(0, toHeight, 0) };
+            SightTo[(toHeight, doors)] = options = doors ? DoorSight.With(options) ?? options : options;
+        }
         var r = Queries.VoxelLineOfSight(player, target, options);
         if (r is { Ok: true }) return r.Visible ? Sight.Visible : Sight.Hidden;
         if (KilnGame.AskNextStep(r?.Reason)) return Sight.Later;

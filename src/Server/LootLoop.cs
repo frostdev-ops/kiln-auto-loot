@@ -1033,7 +1033,9 @@ internal sealed class LootLoop
         {
             ProbeTrace.Note(e, "container: not in sight");
             if (HiddenNow(p, key))
-                UnreadLine(p, e, key, rule, d2, () => "it is not in plain view from where you stand (Only what I can see)");
+                UnreadLine(p, e, key, rule, d2, () => DoorOf(p, key) is { } door
+                    ? $"it is behind a closed door ({door}) (Only what I can see)"
+                    : "it is not in plain view from where you stand (Only what I can see)");
             return;
         }
         if (_budget <= 0)
@@ -1594,7 +1596,8 @@ internal sealed class LootLoop
         {
             wanted = false;
             // a check the step's shared ray budget could not answer yet is no reason to leave it (no line)
-            if (HiddenNow(p, key)) why = "not in plain view (Only what I can see)";
+            if (HiddenNow(p, key))
+                why = DoorOf(p, key) is { } door ? $"behind a closed door ({door}) (Only what I can see)" : "not in plain view (Only what I can see)";
         }
         if (watch is not null && why is not null) WatchLeft(p, key, rule, d2, dy, why);
         if (_budget <= 0)
@@ -1786,14 +1789,17 @@ internal sealed class LootLoop
         switch (primary.State)
         {
             case Sight.Later:
+                if (primary.Reason == DoorSight.IndexUnavailable) Counters.SightDoorWait++;
                 _retrySightNextStep = bodyCorpse;
                 return false;
             case Sight.Hidden when bodyCorpse && primary.Obstruction is not null:
                 _sightUnknownUntil = 0;
                 return BodySamples();
             case Sight.Hidden:
+                // a closed door (0.2.22, no voxel obstruction) hides a corpse too: no lower samples
                 _sightUnknownUntil = 0;
                 Counters.SightBlocked++;
+                if (primary.Door is not null) Counters.SightDoor++;
                 Remember(false);
                 return false;
             case Sight.Unknown when _game.SightAvailable:
@@ -1851,10 +1857,12 @@ internal sealed class LootLoop
                     case Sight.Hidden:
                         _sightUnknownUntil = 0;
                         Counters.SightBlocked++;
+                        if (body.Door is not null) Counters.SightDoor++;
                         Remember(false);
                         return false;
                     default:
                         // BudgetExceeded/Unknown is neither "hidden" nor permission to loot through a known voxel.
+                        if (body.Reason == DoorSight.IndexUnavailable) Counters.SightDoorWait++;
                         SavePending();
                         _retrySightNextStep = body.State == Sight.Later;
                         ProbeTrace.Note(e, $"sight: {nextSample} unanswered; completed voxel hits retained, no take and no hidden cache");
@@ -1881,6 +1889,9 @@ internal sealed class LootLoop
     /// ray budget is spent, ask again).</summary>
     private bool HiddenNow(PlayerLoot p, ulong key) =>
         p.Sight.TryGetValue(key, out var c) && !c.Visible && c.Until > _clock.NowMs;
+
+    /// <summary>The closed door that hid this target in its last check (0.2.22, where Kiln sees doors), or null.</summary>
+    private static string? DoorOf(PlayerLoot p, ulong key) => p.Sight.TryGetValue(key, out var c) ? c.Trace.Door : null;
 
     private void LeftBehind(PlayerLoot p, uint item)
     {
