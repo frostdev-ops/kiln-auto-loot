@@ -51,6 +51,23 @@ public sealed class TreeYieldTests
         Assert.Equal(ItemRefusal.None, SmashRules.TreeLeft([Logs], null, out _));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Judging_tree_yields_does_not_allocate_per_tree(bool useList)
+    {
+        IReadOnlyList<uint> yield = useList ? new List<uint> { Logs, Twigs, Resin } : new uint[] { Logs, Twigs, Resin };
+        ItemFilter[] filters = [Filter(), Filter(skip: [Logs]), Filter(FilterMode.Only, only: [Resin]), Filter(focus: Twigs)];
+        for (var i = 0; i < 200; i++)
+            foreach (var filter in filters) SmashRules.TreeLeft(yield, filter, out _);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++)
+            foreach (var filter in filters) SmashRules.TreeLeft(yield, filter, out _);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, bytes);
+    }
+
     // ---- the yield from the game data: ResourceNodePickupDrops.drops[i].entity (a loose pickup) and .item (an item)
 
     [Fact]

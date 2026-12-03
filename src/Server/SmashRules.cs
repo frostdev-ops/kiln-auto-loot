@@ -92,15 +92,16 @@ internal static class SmashRules
     {
         item = 0;
         if (filter is null) return ItemRefusal.None;
+        // Indexed access avoids allocating a list/array enumerator for every tree in the scan.
         if (filter.Picks)
         {
-            foreach (var id in yield) if (filter.Allows(id)) return ItemRefusal.None;
+            for (var i = 0; i < yield.Count; i++) if (filter.Allows(yield[i])) return ItemRefusal.None;
             return filter.Unlisted;
         }
-        foreach (var id in yield)
-            if (filter.Skip.Contains(id))
+        for (var i = 0; i < yield.Count; i++)
+            if (filter.Skip.Contains(yield[i]))
             {
-                item = id;
+                item = yield[i];
                 return ItemRefusal.Skipped;
             }
         return ItemRefusal.None;

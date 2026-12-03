@@ -609,6 +609,42 @@ public sealed class SmashRunTests
         Assert.Contains(notes, n => n.Template == TPalm && n.Why.Contains("only list"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Repeated_tree_scans_do_not_build_disabled_or_duplicate_log_text(bool logEnabled)
+    {
+        for (var i = 0; i < 100; i++) _world.Add(TTree, 2);
+        _smash.Skipped = logEnabled ? (_, _, _) => { } : null;
+        var settings = Felling();
+        var limits = new ServerLimits();
+
+        long BytesPerPass(ItemFilter filter)
+        {
+            for (var i = 0; i < 16; i++)
+            {
+                _now += 1000;
+                _smash.BeginStep(1);
+                _smash.Run(Player, Origin, settings, limits, filter);
+            }
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 10; i++)
+            {
+                _now += 1000;
+                _smash.BeginStep(1);
+                _smash.Run(Player, Origin, settings, limits, filter);
+            }
+            return (GC.GetAllocatedBytesForCurrentThread() - before) / 10;
+        }
+
+        // Both filters leave every tree. Only mode's diagnostic is a constant; skip mode needs an item name.
+        // Their steady-state cost must match once logging is off or both reasons have already been logged.
+        var onlyBytes = BytesPerPass(Filter(FilterMode.Only));
+        var skipBytes = BytesPerPass(Filter(skip: [Logs]));
+        Assert.True(skipBytes <= onlyBytes + 1024, $"skip {skipBytes} bytes/pass; only {onlyBytes} bytes/pass");
+        Assert.Empty(_world.Hits);
+    }
+
     [Fact]
     public void A_tree_left_by_the_filter_is_noted_once_but_counted_each_pass()
     {
@@ -623,6 +659,27 @@ public sealed class SmashRunTests
         Assert.Empty(_world.Hits);
         _smash.Stop();
         Assert.Equal(0, _smash.TreesLeft);
+        RunWith(Filter(skip: [Logs]));
+        Assert.Equal(2, notes.Count);        // a new world logs the reason again
+        Assert.Equal(2, _smash.TreesLeft);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_resumed_pass_uses_the_new_filter_after_settings_change(bool initiallySkipped)
+    {
+        _world.InspectCostMicros = global::KilnAutoLoot.Server.Smash.RunBudgetMicros;
+        _world.Add(TUnknown, 1);             // the first step ends before the tree is judged
+        var tree = _world.Add(TTree, 2);
+        RunWith(Filter(skip: initiallySkipped ? [Logs] : []));
+        Assert.True(_smash.Pending(Player));
+        var changed = Filter(skip: initiallySkipped ? [] : [Logs]);
+        _now += 100;
+        _smash.BeginStep(1);
+        _smash.Resume(Player, Origin, Felling(), new ServerLimits(), changed);
+        Assert.Equal(initiallySkipped, _world.Hits.Any(h => h.Target == tree));
+        Assert.Equal(initiallySkipped ? 0 : 1, _smash.TreesLeft);
     }
 
     [Fact]

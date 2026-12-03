@@ -178,6 +178,7 @@ internal sealed class Smash
     private const int MaxNotes = 4096;
     private readonly HashSet<uint> _inSaveZone = new();
     private readonly HashSet<(uint Player, Guid Template, string Why)> _noted = new();
+    private readonly HashSet<(uint Player, Guid Template, ItemRefusal Why, uint Item, bool Unknown)> _treesNoted = new();
 
     /// <summary>Told the first time in a world session that furniture in a player's reach is left for a reason the
     /// player may wonder about (SmashNotice): LootServer sends it to the player's game, which shows each one once ever.
@@ -211,6 +212,7 @@ internal sealed class Smash
         _sight.Clear();
         _inSaveZone.Clear();
         _noted.Clear();
+        _treesNoted.Clear();
         _told.Clear();
         Sights = default;
         TreesLeft = 0;
@@ -302,8 +304,16 @@ internal sealed class Smash
 
     private void Note(EntityId player, Guid template, string why)
     {
-        if (Skipped is null || _noted.Count >= MaxNotes || !_noted.Add((player.Value, template, why))) return;
+        if (Skipped is null || _noted.Count + _treesNoted.Count >= MaxNotes || !_noted.Add((player.Value, template, why))) return;
         Skipped(player, template, why);
+    }
+
+    private void NoteTreeLeft(EntityId player, Guid template, ItemRefusal refusal, uint item, bool yieldUnknown)
+    {
+        // Check the logging switch and a value-only key before building the item name and message.
+        if (Skipped is null || _noted.Count + _treesNoted.Count >= MaxNotes ||
+            !_treesNoted.Add((player.Value, template, refusal, item, yieldUnknown))) return;
+        Skipped(player, template, TreeLeftNote(refusal, item, yieldUnknown));
     }
 
     private void Tell(EntityId player, SmashNotice notice)
@@ -426,7 +436,7 @@ internal sealed class Smash
                 {
                     TreesLeft++;
                     ProbeTrace.Note(e, $"smash: tree left by the item filter ({refusal}{(skipped != 0 ? $", item {skipped}" : "")})");
-                    Note(player, target.Template, TreeLeftNote(refusal, skipped, yield.Count == 0));
+                    NoteTreeLeft(player, target.Template, refusal, skipped, yield.Count == 0);
                     continue;
                 }
             }
