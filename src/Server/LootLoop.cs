@@ -1032,10 +1032,8 @@ internal sealed class LootLoop
         if (!InSight(p, gp, e, key, rule, at, bodyCorpse))
         {
             ProbeTrace.Note(e, "container: not in sight");
-            if (HiddenNow(p, key))
-                UnreadLine(p, e, key, rule, d2, () => DoorOf(p, key) is { } door
-                    ? $"it is behind a closed door ({door}) (Only what I can see)"
-                    : "it is not in plain view from where you stand (Only what I can see)");
+            if (HiddenNow(p, key) && !_unread.Told(key))
+                UnreadSightLine(p, e, key, rule, d2);
             return;
         }
         if (_budget <= 0)
@@ -1892,6 +1890,12 @@ internal sealed class LootLoop
 
     /// <summary>The closed door that hid this target in its last check (0.2.22, where Kiln sees doors), or null.</summary>
     private static string? DoorOf(PlayerLoot p, ulong key) => p.Sight.TryGetValue(key, out var c) ? c.Trace.Door : null;
+
+    // Keep this capture out of ContainerTarget: otherwise its closure grows for every candidate, even before sight.
+    private void UnreadSightLine(PlayerLoot p, EntityId e, ulong key, TemplateRule rule, float d2) =>
+        UnreadLine(p, e, key, rule, d2, () => DoorOf(p, key) is { } door
+            ? $"it is behind a closed door ({door}) (Only what I can see)"
+            : "it is not in plain view from where you stand (Only what I can see)");
 
     private void LeftBehind(PlayerLoot p, uint item)
     {

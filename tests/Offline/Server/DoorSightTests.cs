@@ -148,6 +148,27 @@ public sealed class DoorSightTests
         Assert.Equal(0, rig.Loop.Counters.SightDoorWait);
     }
 
+    [Fact]
+    public void Door_diagnostics_do_not_allocate_for_every_container_candidate()
+    {
+        var rig = new LoopRig();
+        var enemy = rig.Game.Add(LoopRig.Enemy, 2, LoopRig.OfferInv);
+        var player = new PlayerLoot(rig.Player, rig.Clock);
+        Assert.True(rig.Data.Templates.TryGet(LoopRig.Enemy, out var rule));
+        // Bind once, outside the measurement: a live enemy exits before sight or any diagnostic is needed.
+        var visit = typeof(LootLoop).GetMethod("ContainerTarget", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .CreateDelegate<Action<PlayerLoot, GamePlayer, EntityId, ulong, TemplateRule, float, WorldPosition>>(rig.Loop);
+        var gp = rig.Game.PlayerList[0];
+        for (var i = 0; i < 100; i++) visit(player, gp, enemy.Id, enemy.Id.Value, rule!, 4, enemy.Position);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1_000; i++) visit(player, gp, enemy.Id, enemy.Id.Value, rule!, 4, enemy.Position);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        // The existing refusal callback captures settings, rule and verdict (40 bytes). Door-only logging must not
+        // enlarge that unconditional closure with the player and key, even for candidates that never ask about sight.
+        Assert.True(bytes <= 40_000, $"{bytes} bytes for 1000 candidates; expected at most 40000");
+        Assert.Equal(0, rig.Game.SightCalls);
+    }
+
     /// <summary>VoxelSightOptions with 32.12's shape (SeeDoors, init only), for the binding.</summary>
     private sealed record NewOptions
     {
