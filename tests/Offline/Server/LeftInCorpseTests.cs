@@ -237,13 +237,26 @@ public sealed class LeftInCorpseTests
     }
 
     [Fact]
-    public void An_elite_corpse_with_Bosses_off_says_so()
+    public void An_elite_corpse_with_Elites_off_says_so()
     {
-        var rig = new LoopRig(s => { s.OpenDelay = 0; s.Bosses = false; });
+        var rig = new LoopRig(s => { s.OpenDelay = 0; s.Elites = false; });
         var corpse = rig.Game.Add(LoopRig.EliteCorpse, 3, LoopRig.OfferInv);
         corpse.Offer = new Offer(true, false, 5);
         rig.ScanFor(1000);
-        Assert.Contains("a boss, mini boss or elite corpse, and Bosses is off", Assert.Single(UnreadLines(rig)));
+        Assert.Contains("an elite corpse, and Elites is off", Assert.Single(UnreadLines(rig)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]   // flagged boss and elite: a boss, whatever elites says
+    public void A_boss_corpse_with_Bosses_off_says_so(bool alsoElite)
+    {
+        var rig = new LoopRig(s => { s.OpenDelay = 0; s.Bosses = false; });
+        var corpse = rig.Game.Add(alsoElite ? LoopRig.EliteBossCorpse : LoopRig.BossCorpse, 3, LoopRig.OfferInv);
+        corpse.Offer = new Offer(true, false, 5);
+        rig.ScanFor(1000);
+        Assert.Empty(rig.Game.Interacts);
+        Assert.Contains("a boss or mini boss corpse, and Bosses is off", Assert.Single(UnreadLines(rig)));
     }
 
     [Fact]

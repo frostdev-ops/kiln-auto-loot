@@ -59,8 +59,8 @@ internal static class SettingCatalog
     }
 
     /// <summary>The settings "Loot corpses only" decides while it is on (LootRules.Decide, SmashSwitches.Of): the window
-    /// shows them greyed out with the player's own values, which it keeps. Bosses, the corpse radius, openDelay and the
-    /// filters still count.</summary>
+    /// shows them greyed out with the player's own values, which it keeps. Bosses, elites, the corpse radius, openDelay
+    /// and the filters still count.</summary>
     public static readonly IReadOnlySet<string> CorpsesOnlyDecides = new HashSet<string>(StringComparer.Ordinal)
     {
         "groundLoot", "stones", "oldBooks", "collectibles", "plants", "critters", "crops", "cropsInBase", "animalProduce", "fish",
@@ -80,7 +80,8 @@ internal static class SettingCatalog
         ]),
         new("containers", [
             new(null, [
-                B("corpses"), B("bosses"), B("chests"),
+                // elites right under bosses: one switch until 0.2.26
+                B("corpses"), B("bosses"), B("elites"), B("chests"),
                 new("openDelay", WidgetKind.Seconds, SettingOwner.Personal, 0, 5), B("leaveQuestItems"),
             ]),
         ]),

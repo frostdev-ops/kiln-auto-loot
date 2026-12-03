@@ -39,10 +39,11 @@ public static class LootRules
     /// the crop radius) and as what it is elsewhere.
     /// <para>"Loot corpses only" (<see cref="PersonalSettings.CorpsesOnly"/>): only the corpse path, whatever the other
     /// switches say (they keep their values). Corpses (a dead enemy, an enemy's corpse, the parts and bones a creature
-    /// leaves) are taken, also with corpses off; a boss, mini boss or elite one as bosses says. A pickup that
-    /// <paramref name="drop"/> says a defeated enemy dropped (<see cref="DropSourceOf"/>) is judged as that enemy's
-    /// corpse: the corpse radius, the bosses switch for a boss's. Everything else is <see cref="Verdict.GroupOff"/>.
-    /// Without it <paramref name="drop"/> changes nothing: an enemy's drop on the ground is ground loot, as before.</para></summary>
+    /// leaves) are taken, also with corpses off; a boss or mini boss one as bosses says, an elite one as elites says
+    /// (<see cref="CorpseKind"/>). A pickup that <paramref name="drop"/> says a defeated enemy dropped
+    /// (<see cref="DropSourceOf"/>) is judged as that enemy's corpse: the corpse radius, the bosses switch for a boss's,
+    /// the elites switch for an elite's. Everything else is <see cref="Verdict.GroupOff"/>. Without it
+    /// <paramref name="drop"/> changes nothing: an enemy's drop on the ground is ground loot, as before.</para></summary>
     public static Verdict Decide(TemplateRule? rule, bool released, float distanceSquared, PersonalSettings s, ItemFilter filter,
         out uint noticeItem, bool inBase = false, DropSource drop = DropSource.None)
     {
@@ -51,15 +52,16 @@ public static class LootRules
         if (rule is null) return Verdict.UnknownTemplate;   // unknown = never
         var group = EffectiveGroup(rule, released);
         if (inBase && (rule.Flags & TemplateFlags.Grown) != 0 && group is Group.Plant or Group.Ground) group = Group.Farm;
-        bool bossCorpse = group == Group.Corpse && (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0;
+        var kind = group == Group.Corpse ? CorpseKind(rule.Flags) : DropSource.None;
         if (s.CorpsesOnly && group != Group.Corpse)
         {
             // what a defeated enemy dropped on the ground goes with its corpse; nothing else is looted
             if (released || drop == DropSource.None || group is not (Group.Ground or Group.Collectible)) return Verdict.GroupOff;
             group = Group.Corpse;
-            bossCorpse = drop == DropSource.Boss;
+            kind = drop;
         }
-        bool off = s.CorpsesOnly ? bossCorpse && !s.Bosses : group switch
+        bool leftToPlayer = KindOff(kind, s);
+        bool off = s.CorpsesOnly ? leftToPlayer : group switch
         {
             Group.Ground => !s.GroundLoot || ((rule.Flags & TemplateFlags.Stone) != 0 && !s.Stones) ||
                             ((rule.Flags & TemplateFlags.Decor) != 0 && !s.OldBooks),
@@ -67,7 +69,7 @@ public static class LootRules
             Group.Plant => !s.Plants,
             Group.Farm => inBase ? !s.CropsInBase : !s.Crops,
             Group.Critter => !s.Critters,
-            Group.Corpse => !s.Corpses || (bossCorpse && !s.Bosses),
+            Group.Corpse => !s.Corpses || leftToPlayer,
             Group.Chest => !s.Chests,
             Group.Boss or Group.Enemy => true,
             Group.Fish => !s.Fish,
@@ -122,6 +124,24 @@ public static class LootRules
         };
         return r > 0 ? r : s.Radius;
     }
+
+    /// <summary>Which switch an enemy's corpse (a dead enemy too) of a template with these flags follows (0.2.26):
+    /// <see cref="DropSource.Boss"/> for a boss or mini boss (bosses), <see cref="DropSource.Elite"/> for an elite
+    /// (elites), else <see cref="DropSource.Enemy"/> (only corpses). A template flagged both boss and elite is a boss:
+    /// the boss loot a player keeps bosses off for comes with it.</summary>
+    public static DropSource CorpseKind(TemplateFlags flags) =>
+        (flags & TemplateFlags.Boss) != 0 ? DropSource.Boss
+        : (flags & TemplateFlags.Elite) != 0 ? DropSource.Elite
+        : DropSource.Enemy;
+
+    /// <summary>Whether the player's switches leave a corpse or drop of this kind to the player: a boss's with bosses
+    /// off, an elite's with elites off; anything else never.</summary>
+    public static bool KindOff(DropSource kind, PersonalSettings s) => kind switch
+    {
+        DropSource.Boss => !s.Bosses,
+        DropSource.Elite => !s.Elites,
+        _ => false,
+    };
 
     /// <summary>Whether a pickup is what a defeated enemy dropped, for "Loot corpses only": one only enemies drop
     /// (from-enemy) always is; one other things drop too (maybe-from-enemy) is when <paramref name="whereEnemiesFell"/>

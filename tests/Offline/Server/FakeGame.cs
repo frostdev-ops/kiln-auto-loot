@@ -270,6 +270,8 @@ internal sealed class LoopRig
     // ground pickup with a stock of its own: its pickup names Twigs (1, a stand-in), its stock holds an apple (6), as a
     // Chinese New Year flower names Pink Lily and holds a Fern
     public static readonly Guid Flower = new("11111111-0000-0000-0000-000000000015");
+    public static readonly Guid BossCorpse = new("11111111-0000-0000-0000-000000000018"); // a mini boss's corpse (0.2.26)
+    public static readonly Guid EliteBossCorpse = new("11111111-0000-0000-0000-000000000019"); // flagged boss and elite
     public static readonly Guid Unknown = new("11111111-0000-0000-0000-0000000000ff");
 
     public const string TemplatesText =
@@ -294,7 +296,9 @@ internal sealed class LoopRig
         "11111111-0000-0000-0000-000000000012\tfish\tanimal\tAnimal_wildlife_Fish_T1_common_01_Test\t50\n" +
         "11111111-0000-0000-0000-000000000013\tcorpse\t\tLootContainer_Enemy_Corpse_Vukah_Test\t7,1\n" +
         "11111111-0000-0000-0000-000000000014\tcorpse\telite\tLootContainer_Enemy_Skeleton_Elite_Test\t7\n" +
-        "11111111-0000-0000-0000-000000000015\tground\t\tLootPickup_ChineseNewYear_flower_Test\t1,6\n";
+        "11111111-0000-0000-0000-000000000015\tground\t\tLootPickup_ChineseNewYear_flower_Test\t1,6\n" +
+        "11111111-0000-0000-0000-000000000018\tcorpse\tboss\tLootContainer_Enemy_Fogger_Heavy_Berserker_Test\t7\n" +
+        "11111111-0000-0000-0000-000000000019\tcorpse\tboss,elite\tLootContainer_Enemy_Shroud_Elite_Boss_Test\t7\n";
 
     public static readonly string[] OfferInv = [LootLoop.OfferComponent, LootLoop.InventoryComponent];
 

@@ -38,9 +38,10 @@ public enum TemplateFlags
 }
 
 /// <summary>Whether a pickup is what a defeated enemy dropped ("Loot corpses only" takes those with the corpses):
-/// <see cref="None"/> no (or not known), <see cref="Enemy"/> yes, <see cref="Boss"/> yes, a boss, mini boss or elite
-/// enemy's (the bosses switch decides, as for its corpse).</summary>
-public enum DropSource { None, Enemy, Boss }
+/// <see cref="None"/> no (or not known), <see cref="Enemy"/> yes, <see cref="Boss"/> yes, a boss or mini boss's (the
+/// bosses switch decides, as for its corpse), <see cref="Elite"/> yes, an elite's (the elites switch decides, 0.2.26).
+/// Also which switch an enemy's corpse follows (LootRules.CorpseKind).</summary>
+public enum DropSource { None, Enemy, Boss, Elite }
 
 /// <summary>A template the mod may take. <paramref name="YieldMax"/>: per yield item, the most its default inventory can
 /// give before the world's Loot Amount scales it (the stacks' countMax added up; null or missing = not known).</summary>

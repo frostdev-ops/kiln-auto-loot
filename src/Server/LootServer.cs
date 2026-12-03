@@ -658,7 +658,7 @@ internal sealed class LootServer(Data data)
         _diag?.Write($"settings: player {player} ({how}): looting {B(s.Looting)}, corpsesOnly {B(s.CorpsesOnly)}, groundLoot {B(s.GroundLoot)}, stones {B(s.Stones)}, oldBooks {B(s.OldBooks)}, " +
                      $"collectibles {B(s.Collectibles)}, plants {B(s.Plants)}, critters {B(s.Critters)}, crops {B(s.Crops)}, " +
                      $"cropsInBase {B(s.CropsInBase)}, animalProduce {B(s.AnimalProduce)}, fish {B(s.Fish)}, " +
-                     $"corpses {B(s.Corpses)}, bosses {B(s.Bosses)}, chests {B(s.Chests)}, " +
+                     $"corpses {B(s.Corpses)}, bosses {B(s.Bosses)}, elites {B(s.Elites)}, chests {B(s.Chests)}, " +
                      $"smash {B(s.Smash)}, buildables {B(s.SmashBuildables)}, fellTrees {B(s.FellTrees)}, treesWithSkipped {s.TreesWithSkipped}, " +
                      $"hives {B(s.SmashHives)}, radius {s.Radius:0} " +
                      $"(ground {s.GroundRadius:0}, collectibles {s.CollectiblesRadius:0}, plants {s.PlantsRadius:0}, " +

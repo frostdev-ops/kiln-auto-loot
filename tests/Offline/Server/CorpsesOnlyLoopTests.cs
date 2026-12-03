@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // "Loot corpses only" in the loop (0.2.20, asked by p0nx77): corpses and dead enemies are emptied, what a defeated enemy
 // drops is taken (an orb only enemies drop always; a generic drop that trees and barrels drop too only where an enemy
-// fell), bosses follow the bosses switch, and nothing else is looted or smashed. Off again, the player's own switches
+// fell), bosses follow the bosses switch and elites the elites switch (0.2.26), and nothing else is looted or smashed. Off again, the player's own switches
 // decide as before.
 using Kiln;
 using KilnAutoLoot.Core;
@@ -107,16 +107,23 @@ public sealed class CorpsesOnlyLoopTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_boss_corpse_and_its_drop_follow_the_bosses_switch(bool bosses)
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    public void A_boss_corpse_follows_bosses_and_an_elite_corpse_elites_with_their_drops(bool bosses, bool elites)
     {
-        var rig = Rig(s => s.Bosses = bosses);
-        var elite = Corpse(rig, LoopRig.EliteCorpse, 3);
-        var drop = rig.Game.Add(SharedDrop, 4, Pickup, pickupItem: 7);
+        var rig = Rig(s => { s.Bosses = bosses; s.Elites = elites; });
+        // far enough apart that each drop is its own enemy's (FallenEnemies.NearMeters)
+        var boss = Corpse(rig, LoopRig.BossCorpse, 2);
+        var bossDrop = rig.Game.Add(SharedDrop, 3, Pickup, pickupItem: 7);
+        var elite = Corpse(rig, LoopRig.EliteCorpse, 13);
+        var eliteDrop = rig.Game.Add(SharedDrop, 14, Pickup, pickupItem: 7);
         rig.ScanFor(3000);
-        Assert.Equal(bosses, Taken(rig).Contains(elite.Id));
-        Assert.Equal(bosses, Taken(rig).Contains(drop.Id));
+        Assert.Equal(bosses, Taken(rig).Contains(boss.Id));
+        Assert.Equal(bosses, Taken(rig).Contains(bossDrop.Id));
+        Assert.Equal(elites, Taken(rig).Contains(elite.Id));
+        Assert.Equal(elites, Taken(rig).Contains(eliteDrop.Id));
     }
 
     [Theory]
@@ -124,7 +131,7 @@ public sealed class CorpsesOnlyLoopTests
     [InlineData(true)]
     public void A_nearer_boss_is_seen_before_any_shared_drop_is_taken(bool budgeted)
     {
-        var rig = Rig(s => s.Bosses = false);
+        var rig = Rig(s => s.Bosses = s.Elites = false);
         var normal = Corpse(rig, LoopRig.Corpse, 5);
         var drop = rig.Game.Add(SharedDrop, 9, Pickup, pickupItem: 7);
         var boss = Corpse(rig, LoopRig.EliteCorpse, 10);
@@ -144,7 +151,7 @@ public sealed class CorpsesOnlyLoopTests
     [Fact]
     public void Turning_corpses_only_on_during_preparation_still_respects_the_nearest_boss()
     {
-        var rig = Rig(s => { s.CorpsesOnly = false; s.Bosses = false; });
+        var rig = Rig(s => { s.CorpsesOnly = false; s.Bosses = s.Elites = false; });
         var normal = Corpse(rig, LoopRig.Corpse, 5);
         var drop = rig.Game.Add(SharedDrop, 9, Pickup, pickupItem: 7);
         Corpse(rig, LoopRig.EliteCorpse, 10);
@@ -205,16 +212,18 @@ public sealed class CorpsesOnlyLoopTests
     {
         var f = new FallenEnemies();
         Assert.Equal(DropSource.None, f.Near(new WorldPosition(0, 0, 0)));
-        f.Seen(1, new WorldPosition(0, 0, 0), boss: true, nowMs: 0);
-        f.Seen(2, new WorldPosition(5, 0, 0), boss: false, nowMs: 0);
+        f.Seen(1, new WorldPosition(0, 0, 0), DropSource.Boss, nowMs: 0);
+        f.Seen(2, new WorldPosition(5, 0, 0), DropSource.Enemy, nowMs: 0);
+        f.Seen(3, new WorldPosition(-20, 0, 0), DropSource.Elite, nowMs: 0);
         Assert.Equal(DropSource.Boss, f.Near(new WorldPosition(1, 0, 0)));
         Assert.Equal(DropSource.Enemy, f.Near(new WorldPosition(4, 0, 0)));
+        Assert.Equal(DropSource.Elite, f.Near(new WorldPosition(-19, 0, 0)));
         Assert.Equal(DropSource.None, f.Near(new WorldPosition(5 + FallenEnemies.NearMeters + 0.5, 0, 0)));
-        f.Seen(2, new WorldPosition(5, 0, 0), boss: false, nowMs: 100_000);   // seen again
+        f.Seen(2, new WorldPosition(5, 0, 0), DropSource.Enemy, nowMs: 100_000);   // seen again
         f.Forget(FallenEnemies.MemoryMs + 1);
         Assert.Equal(1, f.Count);
         Assert.Equal(DropSource.Enemy, f.Near(new WorldPosition(1, 0, 0)));
-        for (ulong k = 10; k < 10 + FallenEnemies.MaxPlaces + 5; k++) f.Seen(k, new WorldPosition(100, 0, 0), false, 200_000 + (long)k);
+        for (ulong k = 10; k < 10 + FallenEnemies.MaxPlaces + 5; k++) f.Seen(k, new WorldPosition(100, 0, 0), DropSource.Enemy, 200_000 + (long)k);
         Assert.Equal(FallenEnemies.MaxPlaces, f.Count);
     }
 }

@@ -16,7 +16,7 @@ public sealed class PersonalSettings
 {
     // Looting
     [Comment("Pick things up by walking past them (F9). false = only what you take yourself with E, and nothing is smashed.")] public bool Looting { get; set; } = true;
-    [Comment("Loot corpses only: empty defeated enemies and take what they drop (bosses and elites as bosses says); nothing else is picked up, harvested, opened, smashed or cut down. The other switches keep their values and count again when this is false.")]
+    [Comment("Loot corpses only: empty defeated enemies and take what they drop (bosses as bosses says, elites as elites says); nothing else is picked up, harvested, opened, smashed or cut down. The other switches keep their values and count again when this is false.")]
     public bool CorpsesOnly { get; set; }
     [Comment("How far around you the mod reaches, in meters (also how far smashing reaches)."), Range(1, 50)] public float Radius { get; set; } = 15f;
     [Comment("Take things where they lie. false = the game's short pull range; mushrooms and other fixed pickups need to be within reach.")] public bool TakeInPlace { get; set; } = true;
@@ -69,7 +69,9 @@ public sealed class PersonalSettings
 
     // Containers
     [Comment("Empty the bodies of defeated enemies, and take what they drop.")] public bool Corpses { get; set; } = true;
-    [Comment("Bosses, mini bosses and elites count as corpses too. false = you loot those yourself.")] public bool Bosses { get; set; } = true;
+    [Comment("Bosses and mini bosses count as corpses too. false = you loot those yourself. Elites have their own switch (elites).")] public bool Bosses { get; set; } = true;
+    [Comment("Elite enemies count as corpses too. false = you loot those yourself. A boss or mini boss that is also an elite follows bosses. Settings written before 0.2.26 start this from bosses.")]
+    public bool Elites { get; set; } = true;
     [Comment("Seconds to wait before a newly found corpse, chest or plant is opened, so the game can fill it (0-5)."), Range(0, 5)] public float OpenDelay { get; set; } = 1f;
     [Comment("Empty chests, coffins, cupboards and heaps out in the world. Chests you built are never touched.")] public bool Chests { get; set; } = true;
     [Comment("Leave quest items in containers so you take them yourself.")] public bool LeaveQuestItems { get; set; } = true;

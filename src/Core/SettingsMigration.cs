@@ -3,6 +3,8 @@
 //   0.2.3  cropsInBase  (crops in or near a base) takes the old "crops" value: crops (now: out in the world) and crops
 //                       in a base were one switch before;
 //          critters     (the fishing bait swarms) takes the old "plants" value: they followed plants before.
+//   0.2.26 elites       (elite enemies' corpses and drops) takes the old "bosses" value: bosses, mini bosses and
+//                       elites were one switch before, so nobody's elites change on the update.
 // And defaults a newer version changed, for settings written before it (no settingsVersion) that still hold the old one:
 //   0.2.8  line of sight decides what is in reach where it can be checked, the height window is the fallback:
 //          heightAbove 4 -> 0, heightBelow 4 -> 0 (no limit), visibleOnly false -> true. A value the player changed
@@ -20,7 +22,8 @@ namespace KilnAutoLoot.Core;
 public static class SettingsMigration
 {
     /// <summary>The added key and the older key whose value it starts with.</summary>
-    public static IReadOnlyList<(string Key, string From)> Added { get; } = [("cropsInBase", "crops"), ("critters", "plants")];
+    public static IReadOnlyList<(string Key, string From)> Added { get; } =
+        [("cropsInBase", "crops"), ("critters", "plants"), ("elites", "bosses")];
 
     /// <summary>The settingsVersion key: settings written from 0.2.8 on carry it (PersonalSettings.SettingsVersion).</summary>
     public const string VersionKey = "settingsVersion";

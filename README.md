@@ -21,18 +21,19 @@ notes run in each player's game.
   note). Babies are never grown up and no animal is petted: the mod takes only what waits in the animal. On a
   server, only for players whose user group may access inventories (canAccessInventories), the right the game asks
   for at a chest.
-- **Empties containers**: corpses of defeated enemies (bosses and elites too, or leave those to you), chests, coffins,
-  cupboards and heaps out in the world. A fresh container waits a moment before it is opened (1 s by default), so the
-  game has time to fill in its special loot. What it takes out arrives the way the game's own loot-all brings it, with
+- **Empties containers**: corpses of defeated enemies, bosses, mini bosses and elites included (switch **Bosses and
+  mini bosses** or **Elite enemies** off to loot those yourself), chests, coffins, cupboards and heaps out in the
+  world. A fresh container waits a moment before it is opened (1 s by default), so the game has time to fill in its
+  special loot. What it takes out arrives the way the game's own loot-all brings it, with
   the "+N" popup, so mods that react to what you pick up, such as Loot Leveler, see it too. When something stays behind
   (your skip list, a quest item, a bag rule), the rest moves stack by stack, and those stacks arrive that way only with
   Kiln 0.2.0-dev.32.11 or newer (new in 0.2.21; see Requirements).
 - **Loot corpses only** (new in 0.2.20, **Looting** page): one switch for enemy loot and nothing else. The mod empties
   the corpses of defeated enemies and takes what they drop on the ground (the loot big Shroud enemies throw around
   where they fall, fog nest drones' Archaic Essence orbs), and leaves everything else: nothing else from the ground, no
-  plants, crops, critters, fish, farm animals or chests, no smashing. Bosses and elites still follow their own switch.
-  Your other switches are kept (greyed out while it is on) and count again when you turn it off. Thanks to p0nx77 for
-  the idea.
+  plants, crops, critters, fish, farm animals or chests, no smashing. Bosses and mini bosses, and elites, still follow
+  their own switches. Your other switches are kept (greyed out while it is on) and count again when you turn it off.
+  Thanks to p0nx77 for the idea.
 - **Leaves things behind on purpose**: quest items stay in containers for you to take, and a skip list keeps any item
   you name (by name, part of a name, or a whole group) on the ground and in containers. A plant whose harvest would
   bring a skipped item is left alone, and so is a tree that would give one with "Cut down trees" on (a felled tree's

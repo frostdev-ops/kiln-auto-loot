@@ -22,7 +22,7 @@ public class CorpsesOnlyTests
     {
         CorpsesOnly = corpsesOnly, GroundLoot = true, Stones = true, OldBooks = true, Collectibles = true, Plants = true,
         Critters = true, Crops = true, CropsInBase = true, Fish = true, AnimalProduce = true, Corpses = true, Bosses = true,
-        Chests = true, Smash = true, SmashBuildables = true, FellTrees = true, SmashHives = true,
+        Elites = true, Chests = true, Smash = true, SmashBuildables = true, FellTrees = true, SmashHives = true,
     };
 
     public static TheoryData<Group> OtherGroups => new()
@@ -65,17 +65,25 @@ public class CorpsesOnlyTests
     }
 
     [Theory]
-    [InlineData(TemplateFlags.Boss)]
-    [InlineData(TemplateFlags.Elite)]
-    public void Bosses_mini_bosses_and_elites_follow_the_bosses_switch(TemplateFlags flag)
+    [InlineData(TemplateFlags.Boss, true)]
+    [InlineData(TemplateFlags.Boss | TemplateFlags.Elite, true)]   // a boss that is also an elite is a boss
+    [InlineData(TemplateFlags.Elite, false)]
+    public void Bosses_follow_the_bosses_switch_and_elites_the_elites_switch(TemplateFlags flag, bool boss)
     {
         var s = AllOn();
         Assert.Equal(Verdict.Allowed, D(Rule(Group.Corpse, flag), s, released: true));
         Assert.Equal(Verdict.Allowed, D(Rule(Group.Enemy, flag), s, released: true));
-        s.Bosses = false;
+        if (boss) s.Bosses = false;
+        else s.Elites = false;
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Corpse, flag), s, released: true));
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Enemy, flag), s, released: true));
         Assert.Equal(Verdict.Allowed, D(Rule(Group.Corpse), s, released: true));   // a plain enemy's corpse still goes
+        // the other switch off instead: taken (0.2.26)
+        var other = AllOn();
+        if (boss) other.Elites = false;
+        else other.Bosses = false;
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Corpse, flag), other, released: true));
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Enemy, flag), other, released: true));
     }
 
     [Fact]
@@ -91,10 +99,17 @@ public class CorpsesOnlyTests
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Plant), s, released: true, drop: DropSource.Enemy));
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Chest), s, released: true, drop: DropSource.Enemy));
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Ground), s, released: true, drop: DropSource.Enemy));
-        // a boss's drop follows the bosses switch, as its corpse
+        // a boss's drop follows the bosses switch, an elite's the elites switch, as their corpses (0.2.26)
         Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Boss));
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Elite));
         s.Bosses = false;
         Assert.Equal(Verdict.GroupOff, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Boss));
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Elite));
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Enemy));
+        s.Bosses = true;
+        s.Elites = false;
+        Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Boss));
+        Assert.Equal(Verdict.GroupOff, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Elite));
         Assert.Equal(Verdict.Allowed, D(Rule(Group.Ground, TemplateFlags.Generic, 7), s, drop: DropSource.Enemy));
     }
 
@@ -269,7 +284,7 @@ public class CorpsesOnlyTests
                      "chestsRadius" })
             Assert.Contains(key, SettingCatalog.CorpsesOnlyDecides);
         // what still counts for corpses stays editable, and the switch itself of course
-        foreach (var key in new[] { "corpsesOnly", "looting", "radius", "takeInPlace", "bosses", "corpsesRadius", "openDelay",
+        foreach (var key in new[] { "corpsesOnly", "looting", "radius", "takeInPlace", "bosses", "elites", "corpsesRadius", "openDelay",
                      "leaveQuestItems", "visibleOnly", "skipList", "onlyList", "itemFilter", "minGearRarity", "enemyPause" })
             Assert.DoesNotContain(key, SettingCatalog.CorpsesOnlyDecides);
         Assert.False(SettingCatalog.RestsWhileCorpsesOnly("groundLoot", new PersonalSettings()));

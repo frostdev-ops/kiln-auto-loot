@@ -981,7 +981,7 @@ internal sealed class LootLoop
     private void RememberFallen(ulong key, WorldPosition at, TemplateRule rule, bool dead)
     {
         if (dead || (rule.Group == Group.Corpse && !Release.IsDrop(rule)))
-            _fallen.Seen(key, at, (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0, _clock.NowMs);
+            _fallen.Seen(key, at, LootRules.CorpseKind(rule.Flags), _clock.NowMs);
     }
 
     private void ContainerTarget(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, float d2, WorldPosition at)
@@ -1463,8 +1463,10 @@ internal sealed class LootLoop
 
     private static string CorpseRefusal(Verdict v, TemplateRule rule, PersonalSettings s) => v switch
     {
-        Verdict.GroupOff when (rule.Flags & (TemplateFlags.Boss | TemplateFlags.Elite)) != 0 && (s.Corpses || s.CorpsesOnly) =>
-            "it is a boss, mini boss or elite corpse, and Bosses is off",
+        Verdict.GroupOff when (s.Corpses || s.CorpsesOnly) && LootRules.CorpseKind(rule.Flags) == DropSource.Boss =>
+            "it is a boss or mini boss corpse, and Bosses is off",
+        Verdict.GroupOff when (s.Corpses || s.CorpsesOnly) && LootRules.CorpseKind(rule.Flags) == DropSource.Elite =>
+            "it is an elite corpse, and Elites is off",
         Verdict.GroupOff => "Corpses is off",
         Verdict.RadiusOut => $"it is beyond the corpse radius ({LootRules.GroupRadius(Group.Corpse, s):0} m)",
         Verdict.YieldIgnored => "everything it can give is on the skip list",

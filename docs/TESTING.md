@@ -57,7 +57,9 @@ rules and what a dedicated server can show without a player. Everything below ne
 - [ ] A fresh corpse waits about a second, then empties; elites and bosses bring their bonus loot (jewels, runes).
 - [ ] The piles creatures leave are taken: skeleton hound and skeleton bones (also in a Hollow Halls), bat fur,
       critter parts.
-- [ ] "Bosses" off: boss, mini boss and elite corpses stay for you (try a Fogger Berserker or Heavy Mage corpse too).
+- [ ] "Bosses and mini bosses" off: boss and mini boss corpses stay for you (try a Fogger Berserker or Heavy Mage
+      corpse too). 0.2.26: elite corpses (an armoured scavenger elite) follow "Elite enemies" instead: off, they stay;
+      on, they empty also with "Bosses and mini bosses" off.
 - [ ] World chests, coffins, cupboards and heaps empty; your own chests and locked chests are never touched.
 - [ ] Quest items (map pieces, lore scrolls, instruments, eternal ammunition, the farmer hat) stay in containers while
       "leave quest items" is on, and come along when it is off.
@@ -68,7 +70,8 @@ rules and what a dedicated server can show without a player. Everything below ne
       and nothing else is taken: sticks, stones, mushrooms, berries, critters, crops, chests and barrels stay, nothing
       is smashed. The switches it decides are greyed out under a note and keep their ticks; a click on one changes
       nothing. A big Shroud enemy (a heavy, berserker, heavy mage or monstrosity, or a critter queen) throws loot on
-      the ground: it is taken with "Bosses and elites" on and stays with it off; fog nest drones' Archaic Essence orbs
+      the ground: it is taken with "Bosses and mini bosses" on (an elite's: "Elite enemies") and stays with it off;
+      fog nest drones' Archaic Essence orbs
       are taken. A log you
       chop by hand away from any fight stays. Off again: everything is taken as before, every switch as it was.
 - [ ] 0.2.21, moves like a pickup (Kiln 0.2.0-dev.32.11 or newer, with Loot Leveler): kiln.log at the world's start

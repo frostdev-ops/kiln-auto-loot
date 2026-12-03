@@ -60,11 +60,11 @@ internal static class BuiltInProfiles
                 break;
             case Plunder:
                 AllGroupsOff(s);
-                s.Corpses = s.Bosses = s.Chests = true;
+                s.Corpses = s.Bosses = s.Elites = s.Chests = true;
                 break;
             case Treasure:
                 AllGroupsOff(s);
-                s.Corpses = s.Bosses = s.Chests = true;
+                s.Corpses = s.Bosses = s.Elites = s.Chests = true;
                 s.MinGearRarity = GearRarity.Rare;
                 break;
             default:
@@ -79,7 +79,7 @@ internal static class BuiltInProfiles
     private static void AllGroupsOff(PersonalSettings s)
     {
         s.GroundLoot = s.Stones = s.OldBooks = s.Collectibles = s.Plants = s.Critters = s.Crops = s.CropsInBase = s.AnimalProduce = s.Fish = false;
-        s.Corpses = s.Bosses = s.Chests = false;
+        s.Corpses = s.Bosses = s.Elites = s.Chests = false;
         s.Smash = s.SmashBuildables = s.FellTrees = s.SmashHives = false;
     }
 }

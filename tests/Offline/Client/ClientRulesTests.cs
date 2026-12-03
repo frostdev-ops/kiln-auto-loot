@@ -176,7 +176,7 @@ public class SettingsJsonTests
         var json = SettingsJson.Write(new PersonalSettings());
         foreach (var key in new[] { "looting", "corpsesOnly", "radius", "takeInPlace", "visibleOnly", "groundLoot", "stones", "oldBooks",
                      "collectibles", "plants", "crops", "fish", "skipList", "skipNotice", "groundRadius", "collectiblesRadius", "plantsRadius",
-                     "cropsRadius", "corpsesRadius", "chestsRadius", "enemyPause", "enemyDistance", "corpses", "bosses",
+                     "cropsRadius", "corpsesRadius", "chestsRadius", "enemyPause", "enemyDistance", "corpses", "bosses", "elites",
                      "openDelay", "chests", "leaveQuestItems", "smash", "smashBuildables", "fellTrees", "smashHives", "language" })
             Assert.Contains($"\"{key}\":", json);
         var limits = SettingsJson.WriteLimits(new ServerLimits());
@@ -256,7 +256,7 @@ public class CatalogTests
         string[] On(string page) => SettingCatalog.Pages.Single(p => p.Key == page).Settings.Select(s => s.Key).ToArray();
         Assert.Equal(["looting", "corpsesOnly", "radius", "takeInPlace", "groundLoot", "stones", "oldBooks", "collectibles", "plants",
                       "critters", "crops", "cropsInBase", "animalProduce", "fish"], On("looting"));
-        Assert.Equal(["corpses", "bosses", "chests", "openDelay", "leaveQuestItems"], On("containers"));
+        Assert.Equal(["corpses", "bosses", "elites", "chests", "openDelay", "leaveQuestItems"], On("containers"));
         Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives"], On("smashing"));
         Assert.Equal(["itemFilter", "skipList", "onlyList", "skipNotice", "minGearRarity"], On("filters"));
         Assert.Equal(["heightAbove", "heightBelow", "visibleOnly", "fillCarriedStacks", "keepFreeSlots", "carryLimits"], On("where"));

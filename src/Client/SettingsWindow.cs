@@ -2,14 +2,14 @@
 // The F8 window: the profile bar (ProfileBar), a status line (auto loot, gather focus), then one tab per page (Looting,
 // Containers, Smashing, Filters, Where & bag, Ranges, World), then the footer, the restart note (only `enabled`) and
 // the close button. Widgets: checkboxes, meter, seconds and count sliders, choice combos, picker buttons (one per
-// option, the chosen one in the accent colour: "Trees with skipped items", 0.2.25), the stack size slider and
-// number field, the skip-list and only-list editors (the list that does not decide is folded away), the carry-limits
-// editor; tooltips are the help texts. Personal settings are this
-// game's; the World page is editable when this game hosts and read-only (from the server's answer) when joined. Under
-// a personal setting the server applies differently, it says what the server uses. While "Loot corpses only" is on, the
-// settings it decides (SettingCatalog.CorpsesOnlyDecides) are greyed out under a short note, showing the player's own
-// values, which stay saved and cannot be changed until it is off again. Under "Note when something is skipped", folded
-// away: where the Skipped note shows and how big (0.2.23, SkippedPopup).
+// option, the chosen one in the accent colour: "Trees with skipped items", 0.2.25; since 0.2.26 with dark text on a
+// light accent), the stack size slider and number field, the skip-list and only-list editors (the list that does not
+// decide is folded away), the carry-limits editor; tooltips are the help texts. Personal settings are this game's; the
+// World page is editable when this game hosts and read-only (from the server's answer) when joined. Under a personal
+// setting the server applies differently, it says what the server uses. While "Loot corpses only" is on, the settings
+// it decides (SettingCatalog.CorpsesOnlyDecides) are greyed out under a short note, showing the player's own values,
+// which stay saved and cannot be changed until it is off again. Under "Note when something is skipped", folded away:
+// where the Skipped note shows and how big (0.2.23, SkippedPopup).
 // Render thread (Draw); Open/Close from the key handlers (main thread).
 using System.Globalization;
 using Kiln;
@@ -608,14 +608,46 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         ui.SetCursor(after.X, after.Y);
     }
 
-    /// <summary>A button that shows whether it is the one chosen (in the look's accent colour).</summary>
+    /// <summary>A button that shows whether it is the one chosen: the look's accent colour, its text in whichever of
+    /// <see cref="ChosenInk"/> and the look's text colour reads better on it (<see cref="ChosenText"/>; 0.2.26: the
+    /// look's light text on the game look's gold was hard to read).</summary>
     private static bool Choice(UiDraw ui, string label, bool chosen, float width = 0, float height = 0)
     {
         if (!chosen) return ui.Button(label, width, height);
-        var accent = ui.Palette.Accent;
+        var p = ui.Palette;
+        var accent = p.Accent;
         using (ui.PushColor(UiColorSlot.Button, accent))
         using (ui.PushColor(UiColorSlot.ButtonHovered, accent))
+        using (ui.PushColor(UiColorSlot.ButtonActive, accent))
+        using (ui.PushColor(UiColorSlot.Text, ChosenText(accent, p.Text)))
             return ui.Button(label, width, height);
+    }
+
+    /// <summary>The dark text of a chosen button on a light accent (gold, ember orange): a warm near-black.</summary>
+    internal static readonly Color ChosenInk = new(26, 22, 18);
+
+    /// <summary>The text colour of a chosen button on <paramref name="accent"/>: <see cref="ChosenInk"/> or the look's
+    /// <paramref name="text"/>, whichever has the higher contrast with it (WCAG's ratio; ink when equal). A light accent
+    /// such as the game look's gold gets dark text, a dark accent keeps the look's light text. Alpha is not counted.</summary>
+    internal static Color ChosenText(Color accent, Color text) =>
+        Contrast(accent, ChosenInk) >= Contrast(accent, text) ? ChosenInk : text;
+
+    /// <summary>WCAG 2's contrast ratio of two colours, 1 to 21.</summary>
+    internal static double Contrast(Color a, Color b)
+    {
+        double la = Luminance(a), lb = Luminance(b);
+        return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
+    }
+
+    /// <summary>WCAG 2's relative luminance of an sRGB colour, 0 (black) to 1 (white).</summary>
+    private static double Luminance(Color c)
+    {
+        static double Lin(byte v)
+        {
+            var x = v / 255.0;
+            return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4);
+        }
+        return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
     }
 
     /// <summary>A slider with its value drawn over it, then the label; greyed out and unchanged while

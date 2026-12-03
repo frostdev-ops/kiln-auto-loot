@@ -98,16 +98,36 @@ public class LootRulesTests
 
     [Theory]
     [InlineData(Group.Corpse, TemplateFlags.Boss, false)]
-    [InlineData(Group.Corpse, TemplateFlags.Elite, false)]
     [InlineData(Group.Enemy, TemplateFlags.Boss, true)]
-    [InlineData(Group.Enemy, TemplateFlags.Elite | TemplateFlags.Boss, true)]
-    public void Boss_and_elite_corpses_follow_lootBosses(Group g, TemplateFlags f, bool released)
+    [InlineData(Group.Enemy, TemplateFlags.Elite | TemplateFlags.Boss, true)]   // a boss that is also an elite is a boss
+    [InlineData(Group.Corpse, TemplateFlags.Elite | TemplateFlags.Boss, false)]
+    public void Boss_corpses_follow_bosses(Group g, TemplateFlags f, bool released)
     {
         var s = new PersonalSettings();
         Assert.Equal(Verdict.Allowed, D(Rule(g, f), s, released));
         s.Bosses = false;
         Assert.Equal(Verdict.GroupOff, D(Rule(g, f), s, released));
         Assert.Equal(Verdict.Allowed, D(Rule(g), s, released));   // a normal corpse is not affected
+        // elites decide nothing for a boss (0.2.26)
+        s.Bosses = true;
+        s.Elites = false;
+        Assert.Equal(Verdict.Allowed, D(Rule(g, f), s, released));
+    }
+
+    [Theory]
+    [InlineData(Group.Corpse, false)]
+    [InlineData(Group.Enemy, true)]
+    public void Elite_corpses_follow_elites(Group g, bool released)
+    {
+        var s = new PersonalSettings();
+        Assert.Equal(Verdict.Allowed, D(Rule(g, TemplateFlags.Elite), s, released));
+        s.Elites = false;
+        Assert.Equal(Verdict.GroupOff, D(Rule(g, TemplateFlags.Elite), s, released));
+        Assert.Equal(Verdict.Allowed, D(Rule(g), s, released));   // a normal corpse is not affected
+        // bosses decide nothing for an elite (0.2.26)
+        s.Elites = true;
+        s.Bosses = false;
+        Assert.Equal(Verdict.Allowed, D(Rule(g, TemplateFlags.Elite), s, released));
     }
 
     [Fact]

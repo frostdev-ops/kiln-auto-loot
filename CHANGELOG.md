@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.26
+- **Elites get their own switch.** "Bosses and elites" is now two switches on the F8 Containers page: **Bosses and mini
+  bosses**, and right under it **Elite enemies**. Keep bosses off to loot their good drops yourself, and still let the
+  mod empty elites with everyday loot, such as an armoured scavenger elite, or the other way round. "Loot corpses only"
+  follows both the same way, for the corpses and for what they drop on the ground. A boss or mini boss that is also an
+  elite counts as a boss.
+- **Nothing changes when you update**: Elite enemies starts at whatever your Bosses switch was, in your settings, in
+  every saved profile and in a server's defaults for players without the mod. A player still on an older version
+  keeps elites with their Bosses switch. On a server that hasn't updated yet, elites follow Bosses and mini bosses,
+  and the window says so under Elite enemies.
+- **The chosen button is easy to read.** In F8, the chosen option under "Trees with skipped items" and the chosen spot
+  of the Skipped note showed white text on bright gold. They now show dark text on it (or light text, if your look's
+  highlight colour is dark).
+- Thanks to HadToRegister for both.
+
 ## 0.2.25
 - **New choice: "Trees with skipped items"** (F8 > Smashing, right under "Cut down trees"). **Leave standing** keeps
   0.2.24's way: a tree that would give something on your skip list stays up. **Cut down, leave skipped items on the
