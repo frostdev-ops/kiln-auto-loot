@@ -3,9 +3,10 @@
 // list of settings with their widget kind and range. Pure data, no Kiln calls.
 namespace KilnAutoLoot.Client;
 
-/// <summary>Choice: a combo over an enum's values (texts "key.Value"). Count: a whole-number slider. CarryLimits: the
-/// carry-limit rows editor.</summary>
-internal enum WidgetKind { Bool, Meters, Seconds, Stack, ItemList, Choice, Count, CarryLimits, SalvageRules }
+/// <summary>Choice: a combo over an enum's values (texts "key.Value"). Pick: one button per enum value under the label,
+/// the chosen one in the accent colour (texts "key.Value"; 0.2.25, for a choice whose options need a few words each).
+/// Count: a whole-number slider. CarryLimits: the carry-limit rows editor.</summary>
+internal enum WidgetKind { Bool, Meters, Seconds, Stack, ItemList, Choice, Count, CarryLimits, SalvageRules, Pick }
 
 /// <summary>Where a setting lives: the player's own file, the world's file (ServerSettings), or the world's limits
 /// (ServerSettings.Limits).</summary>
@@ -42,6 +43,7 @@ internal static class SettingCatalog
         new(key, WidgetKind.Meters, owner, min, max);
 
     private static SettingSpec C(string key) => new(key, WidgetKind.Choice, SettingOwner.Personal);
+    private static SettingSpec P(string key) => new(key, WidgetKind.Pick, SettingOwner.Personal);
 
     /// <summary>Settings kept out of the window: they live only in the files. What a salvage rule does is one of them
     /// while automatic salvage is off (Core.AutoSalvage, off in 0.2.21): every rule only marks, so there is no choice.</summary>
@@ -63,7 +65,7 @@ internal static class SettingCatalog
     {
         "groundLoot", "stones", "oldBooks", "collectibles", "plants", "critters", "crops", "cropsInBase", "animalProduce", "fish",
         "corpses", "chests",
-        "smash", "smashBuildables", "fellTrees", "smashHives",
+        "smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives",
         "groundRadius", "collectiblesRadius", "plantsRadius", "cropsRadius", "chestsRadius",
     };
 
@@ -83,7 +85,8 @@ internal static class SettingCatalog
             ]),
         ]),
         new("smashing", [
-            new(null, [B("smash"), B("smashBuildables"), B("fellTrees"), B("smashHives")]),
+            // what Cut down trees does with a tree that gives a skipped item, right under it (0.2.25)
+            new(null, [B("smash"), B("smashBuildables"), B("fellTrees"), P("treesWithSkipped"), B("smashHives")]),
         ]),
         // the switch first; then the list that decides, the other one folded away (SettingsWindow draws them in that order)
         new("filters", [

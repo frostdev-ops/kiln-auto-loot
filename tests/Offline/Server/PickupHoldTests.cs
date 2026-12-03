@@ -1,0 +1,323 @@
+// SPDX-License-Identifier: MIT
+// 0.2.25 (IamSky009's idea): "Trees with skipped items: Cut down, leave skipped items on the ground". PickupHold refuses
+// the game's walk-over pickup (Kiln's ItemPickingUpEvent) of what a player's filter leaves, by the loot loop's rule, for
+// the players the choice is in effect for, and asks Kiln again when it goes off or the filter changes. The setting itself:
+// default, limits, the network and profile JSON, the window.
+using Kiln;
+using KilnAutoLoot.Client;
+using KilnAutoLoot.Core;
+using KilnAutoLoot.Net;
+using KilnAutoLoot.Server;
+using Xunit;
+using Texts = KilnAutoLoot.Core.Texts;
+
+namespace KilnAutoLoot.Offline.Server;
+
+public sealed class PickupHoldTests
+{
+    private const uint Logs = 722268629, Twigs = 1798662696, Resin = 4109728689;
+
+    private readonly List<EntityId> _asked = [];
+    private readonly PickupHold _hold;
+
+    public PickupHoldTests() => _hold = new PickupHold(_asked.Add);
+
+    private static ItemFilter Filter(FilterMode mode = FilterMode.Skip, uint[]? skip = null, uint[]? only = null, uint focus = 0) =>
+        new(mode, new IgnoreList("", ItemTable.Empty()).WithIds(skip ?? []),
+            new IgnoreList("", ItemTable.Empty()).WithIds(only ?? []), focus);
+
+    private static PlayerLoot Player(uint id, ItemFilter filter) => new(new EntityId(id), new FakeClock()) { Filter = filter };
+
+    [Fact]
+    public void With_the_choice_in_effect_for_nobody_nothing_is_held_and_nothing_is_asked_again()
+    {
+        var p = Player(16, Filter(skip: [Logs, Twigs]));
+        Assert.False(_hold.Any);
+        Assert.False(_hold.Holds(p.Entity, Logs));
+        _hold.Set(p, on: false);   // a player who never had it: nothing to ask again
+        _hold.Set(p, on: false);
+        Assert.False(_hold.Any);
+        Assert.False(_hold.Covers(p.Entity));
+        Assert.False(_hold.Holds(p.Entity, Logs));
+        Assert.Empty(_asked);
+        Assert.Equal(0, _hold.Held);
+    }
+
+    [Fact]
+    public void Skipped_walk_over_pickups_are_held_and_everything_else_is_let_through()
+    {
+        var p = Player(16, Filter(skip: [Twigs, Resin]));
+        var other = Player(17, Filter(skip: [Twigs]));
+        _hold.Set(p, on: true);
+        Assert.True(_hold.Any);
+        Assert.True(_hold.Covers(p.Entity));
+        Assert.Empty(_asked);                                  // nothing held yet: nothing to ask again
+        Assert.True(_hold.Holds(p.Entity, Twigs));
+        Assert.True(_hold.Holds(p.Entity, Resin));
+        Assert.False(_hold.Holds(p.Entity, Logs));             // not skipped: flies to them as before
+        Assert.False(_hold.Holds(other.Entity, Twigs));        // another player without the choice: as before
+        Assert.False(_hold.Holds(p.Entity, 0));                // an item not known is let through
+        Assert.Equal(2, _hold.Held);
+        Assert.Equal((p.Entity, Resin, ItemRefusal.Skipped), _hold.Last);
+    }
+
+    [Fact]
+    public void The_only_list_holds_what_it_does_not_name()
+    {
+        var p = Player(16, Filter(FilterMode.Only, skip: [Logs], only: [Logs]));   // the skip list does not count in Only mode
+        _hold.Set(p, on: true);
+        Assert.False(_hold.Holds(p.Entity, Logs));
+        Assert.True(_hold.Holds(p.Entity, Twigs));
+        Assert.Equal(ItemRefusal.NotListed, _hold.Last.Why);
+    }
+
+    [Fact]
+    public void The_gather_focus_holds_everything_but_its_item_even_one_on_the_skip_list()
+    {
+        var p = Player(16, Filter(skip: [Logs, Resin], focus: Logs));
+        _hold.Set(p, on: true);
+        Assert.False(_hold.Holds(p.Entity, Logs));   // F11 passes over the skip list, as in the loot loop
+        Assert.True(_hold.Holds(p.Entity, Twigs));
+        Assert.Equal(ItemRefusal.NotFocus, _hold.Last.Why);
+        Assert.True(_hold.Holds(p.Entity, Resin));
+    }
+
+    [Fact]
+    public void Each_player_is_held_by_their_own_filter()
+    {
+        var a = Player(16, Filter(skip: [Twigs]));
+        var b = Player(17, Filter(skip: [Logs]));
+        _hold.Set(a, on: true);
+        _hold.Set(b, on: true);
+        Assert.True(_hold.Holds(a.Entity, Twigs));
+        Assert.False(_hold.Holds(a.Entity, Logs));
+        Assert.True(_hold.Holds(b.Entity, Logs));
+        Assert.False(_hold.Holds(b.Entity, Twigs));
+    }
+
+    [Fact]
+    public void Turning_the_choice_off_asks_again_about_what_was_held()
+    {
+        var p = Player(16, Filter(skip: [Twigs]));
+        _hold.Set(p, on: true);
+        Assert.True(_hold.Holds(p.Entity, Twigs));
+        _hold.Set(p, on: false);                     // the choice, auto loot, smashing or felling went off
+        Assert.Equal([p.Entity], _asked);            // Kiln asks the game's next attempt again: the twigs fly to them
+        Assert.False(_hold.Any);
+        Assert.False(_hold.Holds(p.Entity, Twigs));
+        _hold.Set(p, on: false);
+        Assert.Single(_asked);                       // once
+        Assert.Equal(1, _hold.Released);
+    }
+
+    [Fact]
+    public void A_changed_filter_asks_again_once_and_holds_by_the_new_one()
+    {
+        var p = Player(16, Filter(skip: [Twigs]));
+        _hold.Set(p, on: true);
+        _hold.Set(p, on: true);
+        Assert.Empty(_asked);                        // the same filter every step: nothing to ask
+        p.Filter = Filter(skip: [Logs]);             // the skip list changed (LootLoop.RebuildFilter makes a new one)
+        _hold.Set(p, on: true);
+        Assert.Equal([p.Entity], _asked);            // the twigs held so far may come now
+        _hold.Set(p, on: true);
+        Assert.Single(_asked);
+        Assert.False(_hold.Holds(p.Entity, Twigs));
+        Assert.True(_hold.Holds(p.Entity, Logs));
+        p.Filter = Filter(skip: [Logs], focus: Twigs);   // F11 on
+        _hold.Set(p, on: true);
+        Assert.Equal(2, _asked.Count);
+        Assert.False(_hold.Holds(p.Entity, Twigs));
+    }
+
+    [Fact]
+    public void The_filter_is_read_as_it_is_now_between_steps()
+    {
+        var p = Player(16, Filter(skip: [Twigs]));
+        _hold.Set(p, on: true);
+        p.Filter = Filter(skip: [Logs]);             // changed in this step, before SmashStep's Set
+        Assert.False(_hold.Holds(p.Entity, Twigs));
+        Assert.True(_hold.Holds(p.Entity, Logs));
+    }
+
+    [Fact]
+    public void A_player_who_left_or_a_world_that_stops_is_forgotten_without_asking()
+    {
+        var p = Player(16, Filter(skip: [Twigs]));
+        var q = Player(17, Filter(skip: [Twigs]));
+        _hold.Set(p, on: true);
+        _hold.Set(q, on: true);
+        _hold.Holds(p.Entity, Twigs);
+        _hold.Left(p.Entity);
+        Assert.False(_hold.Covers(p.Entity));
+        Assert.True(_hold.Any);
+        _hold.Clear();
+        Assert.False(_hold.Any);
+        Assert.Equal(0, _hold.Held);
+        Assert.Empty(_asked);
+        var back = Player(16, Filter(skip: [Twigs]));   // the same id again, a new life: held from the start
+        _hold.Set(back, on: true);
+        Assert.True(_hold.Holds(back.Entity, Twigs));
+        Assert.Empty(_asked);
+    }
+
+    [Fact]
+    public void A_failing_ask_again_never_faults_the_step()
+    {
+        var hold = new PickupHold(_ => throw new InvalidOperationException("events.pickup is off"));
+        var p = Player(16, Filter(skip: [Twigs]));
+        hold.Set(p, on: true);
+        p.Filter = Filter(skip: [Logs]);
+        hold.Set(p, on: true);
+        hold.Set(p, on: false);
+        Assert.False(hold.Any);
+        Assert.Equal(2, hold.Released);
+    }
+
+    [Fact]
+    public void Judging_a_walk_over_pickup_allocates_nothing()
+    {
+        var a = Player(16, Filter(skip: [Twigs, Resin]));
+        var b = Player(17, Filter(FilterMode.Only, only: [Logs]));
+        var c = Player(18, Filter(skip: [Logs], focus: Resin));
+        var none = new EntityId(99);
+        _hold.Set(a, on: true);
+        _hold.Set(b, on: true);
+        _hold.Set(c, on: true);
+        uint[] items = [Logs, Twigs, Resin, 0, 12345];
+        EntityId[] receivers = [a.Entity, b.Entity, c.Entity, none];
+        var empty = new PickupHold(_ => { });
+
+        void Round()
+        {
+            foreach (var r in receivers)
+                foreach (var item in items)
+                {
+                    if (_hold.Any) _hold.Holds(r, item);
+                    if (empty.Any) empty.Holds(r, item);   // the choice in effect for nobody: the flag only
+                    _hold.Covers(r);
+                }
+            _hold.Set(a, on: true);   // SmashStep's every-step call with nothing changed
+        }
+
+        for (var i = 0; i < 200; i++) Round();
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 5000; i++) Round();
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.True(_hold.Held > 0);
+    }
+
+    [Fact]
+    public void The_log_lines_say_what_stays_and_that_E_still_takes_it()
+    {
+        var line = PickupHold.Line(new EntityId(16), "Twigs", ItemRefusal.Skipped, 7);
+        Assert.Contains("player 16", line);
+        Assert.Contains("Twigs stays on the ground", line);
+        Assert.Contains("on the skip list", line);
+        Assert.Contains("E still takes it", line);
+        Assert.Contains("7 walk-over pickup(s)", line);
+        Assert.Contains("not on the only list", PickupHold.Line(new EntityId(16), "Twigs", ItemRefusal.NotListed, 1));
+        Assert.Contains("gather focus", PickupHold.Line(new EntityId(16), "Twigs", ItemRefusal.NotFocus, 1));
+        Assert.Contains("can be kept on the ground", PickupHold.WorksLine(true, null));
+        var off = PickupHold.WorksLine(false, "symbol-missing");
+        Assert.Contains("cannot be kept on the ground here (symbol-missing)", off);
+        Assert.Contains("stays standing", off);
+    }
+}
+
+public sealed class TreesWithSkippedSettingTests
+{
+    [Fact]
+    public void Leave_standing_is_the_default_so_nothing_changes_for_anyone_who_does_not_pick_it()
+    {
+        Assert.Equal(SkippedTrees.LeaveStanding, new PersonalSettings().TreesWithSkipped);
+        Assert.Equal(SkippedTrees.LeaveStanding, new ServerSettings().Defaults.TreesWithSkipped);
+        Assert.Equal(SkippedTrees.LeaveStanding, default(SkippedTrees));
+        foreach (var id in BuiltInProfiles.Ids)
+            Assert.Equal(SkippedTrees.LeaveStanding, BuiltInProfiles.Settings(id).TreesWithSkipped);
+    }
+
+    [Fact]
+    public void The_server_keeps_the_choice_and_reads_an_unknown_value_as_leave_standing()
+    {
+        var mine = new PersonalSettings { FellTrees = true, TreesWithSkipped = SkippedTrees.CutDown };
+        Assert.Equal(SkippedTrees.CutDown, SettingsRules.Clamp(mine, new ServerLimits()).TreesWithSkipped);
+        // felling not allowed: fellTrees goes off, which is what decides; the choice is kept for another server
+        var capped = SettingsRules.Clamp(mine, new ServerLimits { AllowFelling = false });
+        Assert.False(capped.FellTrees);
+        Assert.Equal(SkippedTrees.CutDown, capped.TreesWithSkipped);
+        Assert.Equal(["fellTrees"], SettingValues.Differing(mine, capped).Select(s => s.Key));
+        mine.TreesWithSkipped = (SkippedTrees)7;
+        Assert.Equal(SkippedTrees.LeaveStanding, SettingsRules.Clamp(mine, new ServerLimits()).TreesWithSkipped);
+    }
+
+    [Fact]
+    public void The_choice_crosses_the_network_and_an_older_game_or_server_reads_as_leave_standing()
+    {
+        var s = new PersonalSettings { FellTrees = true, TreesWithSkipped = SkippedTrees.CutDown };
+        var json = SettingsJson.Write(s);
+        Assert.Contains("\"treesWithSkipped\"", json);
+        Assert.Equal(SkippedTrees.CutDown, SettingsJson.Read(json)!.TreesWithSkipped);
+        // a 0.2.24 game sends no such key
+        var old = SettingsJson.Read("{\"fellTrees\":true,\"skipList\":\"=Material_T1_Twigs\"}")!;
+        Assert.True(old.FellTrees);
+        Assert.Equal(SkippedTrees.LeaveStanding, old.TreesWithSkipped);
+    }
+
+    [Fact]
+    public void A_profile_keeps_the_choice_by_name_and_an_older_profile_reads_as_leave_standing()
+    {
+        var book = ProfileBook.Seed(new PersonalSettings(), "Mine");
+        var id = book.Add("Lumber", null, new PersonalSettings { FellTrees = true, TreesWithSkipped = SkippedTrees.CutDown })!;
+        var json = book.ToJson();
+        Assert.Contains("\"treesWithSkipped\": \"cutDown\"", json);
+        var back = ProfileBook.FromJson(json)!;
+        Assert.Equal(SkippedTrees.CutDown, back.SettingsOf(id)!.TreesWithSkipped);
+        var older = ProfileBook.FromJson("{\"format\":\"kiln-auto-loot-profiles\",\"version\":1,\"active\":\"a\",\"profiles\":[" +
+                                         "{\"id\":\"a\",\"settings\":{\"fellTrees\":true}}]}")!;
+        Assert.Equal(SkippedTrees.LeaveStanding, older.SettingsOf("a")!.TreesWithSkipped);
+    }
+
+    [Fact]
+    public void The_window_shows_it_as_picker_buttons_right_under_cut_down_trees()
+    {
+        var smashing = SettingCatalog.Pages.Single(p => p.Key == "smashing").Settings.ToList();
+        Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives"], smashing.Select(s => s.Key));
+        var spec = smashing.Single(s => s.Key == "treesWithSkipped");
+        Assert.Equal(WidgetKind.Pick, spec.Kind);
+        Assert.Equal(SettingOwner.Personal, spec.Owner);
+        Assert.Equal(["LeaveStanding", "CutDown"], SettingValues.ChoiceNames(typeof(PersonalSettings), "treesWithSkipped"));
+        Assert.Contains("treesWithSkipped", SettingCatalog.CorpsesOnlyDecides);   // Loot corpses only cuts no trees
+        var s = new PersonalSettings();
+        Assert.Equal(0, SettingValues.ChoiceIndex(s, "treesWithSkipped"));
+        SettingValues.Set(s, "treesWithSkipped", "CutDown");                     // what a click on the second button saves
+        Assert.Equal(SkippedTrees.CutDown, s.TreesWithSkipped);
+        Assert.Equal(1, SettingValues.ChoiceIndex(s, "treesWithSkipped"));
+        Assert.Equal("Cut down, leave skipped items on the ground", SettingValues.Describe(spec, s, german: false));
+        Assert.Equal("Stehen lassen", SettingValues.Describe(spec, new PersonalSettings(), german: true));
+    }
+
+    [Fact]
+    public void Its_texts_say_what_it_does_in_player_words()
+    {
+        Assert.Equal("Trees with skipped items", Texts.Label("treesWithSkipped", false));
+        Assert.Equal("smashing", Texts.SectionOf("treesWithSkipped"));
+        foreach (var german in new[] { false, true })
+            foreach (var value in Enum.GetNames<SkippedTrees>())
+                Assert.NotEqual("treesWithSkipped." + value, Texts.Get("treesWithSkipped." + value, german));
+        Assert.Equal("Leave standing", Texts.Get("treesWithSkipped.LeaveStanding", false));
+        var help = Texts.Help("treesWithSkipped", false);
+        Assert.Contains("E still takes it", help);                               // taking one by hand stays allowed
+        Assert.Contains("nothing you skip flies to you", help);                  // every walk-over pickup, said plainly
+        Assert.Contains("from a tree or from anything else", help);
+        Assert.Contains("Needs Cut down trees", help);
+        var de = Texts.Help("treesWithSkipped", true);
+        Assert.Contains("mit E nimmst du es trotzdem", de);
+        Assert.Contains("Trees with skipped items", Texts.Help("fellTrees", false));
+        foreach (var text in new[] { help, de, Texts.Help("fellTrees", false), Texts.Help("fellTrees", true) })
+        {
+            Assert.DoesNotContain("port", text.Split(' ', ',', '.', ';', ':', '(', ')'));
+            Assert.DoesNotContain("Kiln", text);
+        }
+    }
+}

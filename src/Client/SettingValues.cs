@@ -101,7 +101,7 @@ internal static class SettingValues
             Texts.Get(zero, german),
         WidgetKind.Meters or WidgetKind.Seconds => Format(spec.Kind, GetFloat(settings, spec.Key)),
         WidgetKind.Count when spec.ZeroText is { } zero && GetFloat(settings, spec.Key) == 0 => Texts.Get(zero, german),
-        WidgetKind.Choice => Texts.Get(spec.Key + "." + Get(settings, spec.Key), german),
+        WidgetKind.Choice or WidgetKind.Pick => Texts.Get(spec.Key + "." + Get(settings, spec.Key), german),
         _ => Convert.ToString(Get(settings, spec.Key), CultureInfo.InvariantCulture) ?? "",
     };
 

@@ -682,6 +682,98 @@ public sealed class SmashRunTests
         Assert.Equal(initiallySkipped ? 0 : 1, _smash.TreesLeft);
     }
 
+    // ---- 0.2.25 (IamSky009's idea): "Trees with skipped items: Cut down". While it is in effect (LootServer passes
+    // cutSkipped = PickupHold.Covers) what the filter leaves stays on the ground, so such a tree comes down.
+
+    private void CutWith(ItemFilter filter, bool cutSkipped = true)
+    {
+        _smash.BeginStep(1);
+        var s = Felling();
+        s.TreesWithSkipped = SkippedTrees.CutDown;
+        _smash.Run(Player, Origin, s, new ServerLimits(), filter, cutSkipped);
+    }
+
+    [Fact]
+    public void Cut_down_fells_a_tree_whose_yield_holds_a_skipped_item()
+    {
+        var oak = _world.Add(TTree, 2);
+        CutWith(Filter(skip: [Resin, Twigs]));   // the logs fly to the player, the resin and twigs stay on the ground
+        Assert.Contains(_world.Hits, h => h.Target == oak && h.Kind == SmashKind.Tree);
+        Assert.Equal(0, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void Cut_down_still_leaves_a_tree_that_gives_only_skipped_items()
+    {
+        var notes = Notes();
+        var oak = _world.Add(TTree, 2);
+        var palm = _world.Add(TPalm, 3);
+        CutWith(Filter(skip: [Logs, Twigs, Resin]));
+        Assert.DoesNotContain(_world.Hits, h => h.Target == oak);   // it would give nothing: not felled for nothing
+        Assert.Contains(_world.Hits, h => h.Target == palm);
+        Assert.Equal(1, _smash.TreesLeft);
+        var (template, why) = Assert.Single(notes);
+        Assert.Equal(TTree, template);
+        Assert.Contains("only what is on the skip list", why);
+        Assert.Contains("not cut down", why);
+    }
+
+    [Fact]
+    public void The_choice_without_the_hold_in_effect_is_0_2_24_unchanged()
+    {
+        // cut down chosen, but not in effect (a server that cannot keep walk-over pickups on the ground): the tree stays
+        var notes = Notes();
+        var oak = _world.Add(TTree, 2);
+        CutWith(Filter(skip: [Resin]), cutSkipped: false);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == oak);
+        Assert.Equal(1, _smash.TreesLeft);
+        var (_, why) = Assert.Single(notes);
+        Assert.Contains($"gives {Resin} (on the skip list)", why);
+        Assert.Contains("Trees with skipped items", why);
+        // and the default (no cutSkipped argument) is the same pass
+        _now += 1000;
+        _world.Hits.Clear();
+        RunWith(Filter(skip: [Resin]));
+        Assert.Empty(_world.Hits);
+        Assert.Equal(2, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void Cut_down_keeps_the_only_list_and_the_gather_focus_rule_for_trees()
+    {
+        var oak = _world.Add(TTree, 2);
+        var palm = _world.Add(TPalm, 3);
+        var unknown = _world.Add(TTreeUnknown, 4);
+        CutWith(Filter(FilterMode.Only, only: [Resin]));
+        Assert.Contains(_world.Hits, h => h.Target == oak);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == palm);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == unknown);
+        _now += 1000;
+        _world.Hits.Clear();
+        CutWith(Filter(skip: [Logs], focus: PalmWood));
+        Assert.Contains(_world.Hits, h => h.Target == palm);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == unknown);
+    }
+
+    [Fact]
+    public void A_resumed_pass_keeps_cut_down()
+    {
+        _world.InspectCostMicros = global::KilnAutoLoot.Server.Smash.RunBudgetMicros;   // one look per step
+        _world.Add(TUnknown, 1);
+        var tree = _world.Add(TTree, 2);
+        CutWith(Filter(skip: [Logs]));
+        Assert.True(_smash.Pending(Player));
+        var s = Felling();
+        s.TreesWithSkipped = SkippedTrees.CutDown;
+        for (var i = 0; i < 3 && _smash.Pending(Player); i++)
+        {
+            _smash.BeginStep(1);
+            _smash.Resume(Player, Origin, s, new ServerLimits(), Filter(skip: [Logs]), cutSkipped: true);
+        }
+        Assert.Contains(_world.Hits, h => h.Target == tree);
+        Assert.Equal(0, _smash.TreesLeft);
+    }
+
     [Fact]
     public void A_pass_that_goes_on_in_the_next_step_keeps_the_filter()
     {

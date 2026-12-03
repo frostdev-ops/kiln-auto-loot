@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.25
+- **New choice: "Trees with skipped items"** (F8 > Smashing, right under "Cut down trees"). **Leave standing** keeps
+  0.2.24's way: a tree that would give something on your skip list stays up. **Cut down, leave skipped items on the
+  ground** brings those trees down too, and what you skip stays where it falls: say you skip Twigs and Resin, you get
+  the logs and the twigs and resin stay on the ground. A tree that gives nothing you take still stays standing.
+- **Good to know before you pick Cut down:** while it is chosen, skipped items no longer fly to you when you walk over
+  them, wherever they come from, not only from trees; press E to take one. With Only chosen or F11 gather focus on,
+  that means everything you don't take.
+- Leave standing is the default, so nothing changes unless you pick it. It needs "Cut down trees" on. On a server that
+  can't keep items on the ground this way, trees with a skipped item stay standing as before; `kiln/logs/kiln.log`
+  says which at the start of each world, and has a `pickup:` line (at most once a minute) while skipped items are
+  being kept on the ground. With the counter log on, its counter line now ends with `pickupHeld=`.
+- Thanks to IamSky009 for the idea.
+
 ## 0.2.24
 - **"Cut down trees" now listens to your skip list.** The game hands everything a felled tree gives (logs, twigs,
   resin) straight to whoever brought it down, so with Logs, Twigs or Resin on your skip list they still landed in your

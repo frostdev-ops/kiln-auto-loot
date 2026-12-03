@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 // The F8 window: the profile bar (ProfileBar), a status line (auto loot, gather focus), then one tab per page (Looting,
 // Containers, Smashing, Filters, Where & bag, Ranges, World), then the footer, the restart note (only `enabled`) and
-// the close button. Widgets: checkboxes, meter, seconds and count sliders, choice combos, the stack size slider and
+// the close button. Widgets: checkboxes, meter, seconds and count sliders, choice combos, picker buttons (one per
+// option, the chosen one in the accent colour: "Trees with skipped items", 0.2.25), the stack size slider and
 // number field, the skip-list and only-list editors (the list that does not decide is folded away), the carry-limits
 // editor; tooltips are the help texts. Personal settings are this
 // game's; the World page is editable when this game hosts and read-only (from the server's answer) when joined. Under
@@ -283,6 +284,10 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
                     var v = SettingValues.GetFloat(_edit, spec.Key);
                     FormattedSlider(ui, spec, fs, ref v, label, tip);   // shown, never saved
                     break;
+                case WidgetKind.Pick:
+                    ui.TextDisabled(label + ": " + SettingValues.Describe(spec, _edit, _german));   // the player's own choice
+                    ui.Tooltip(tip);
+                    break;
                 default:
                     ui.TextDisabled(label);
                     ui.Tooltip(tip);
@@ -353,6 +358,9 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
                 ui.Text(label);
                 ui.Tooltip(help);
                 break;
+            case WidgetKind.Pick:
+                DrawPick(ui, spec, label, help);
+                break;
             case WidgetKind.ItemList:
                 DrawItemList(ui, spec, fs, line, label, help);
                 break;
@@ -386,6 +394,25 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         // 0.2.8: the height window is the fallback where line of sight does not decide
         if (spec.Key == "heightBelow" && link.Info is { LineOfSight: true } && _edit.VisibleOnly)
             ui.TextWrapped(T("heightFallbackOnly"));
+    }
+
+    /// <summary>A picker (0.2.25): the label, then one button per option, the chosen one in the accent colour (Choice). A
+    /// click on another option saves it at once.</summary>
+    private void DrawPick(UiDraw ui, SettingSpec spec, string label, string help)
+    {
+        ui.Text(label);
+        ui.Tooltip(help);
+        var names = SettingValues.ChoiceNames(typeof(PersonalSettings), spec.Key);
+        var chosen = SettingValues.ChoiceIndex(_edit, spec.Key);
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (Choice(ui, Texts.Get(spec.Key + "." + names[i], _german) + "###" + names[i], i == chosen) && i != chosen)
+            {
+                SettingValues.Set(_edit, spec.Key, names[i]);
+                link.Commit(_edit);
+            }
+            ui.Tooltip(help);
+        }
     }
 
     /// <summary>The skip list or the only list. The one that decides now (itemFilter) is open; the other is folded under

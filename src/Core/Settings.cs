@@ -78,6 +78,8 @@ public sealed class PersonalSettings
     [Comment("Break barrels, crates, pots and wrecked furniture around you, up to four a second, nearest first. Never in a base.")] public bool Smash { get; set; } = true;
     [Comment("Only where the server's Kiln cannot tell who placed a prop: also break furniture that players could build, well away from any base. Elsewhere furniture the world placed breaks like any barrel and furniture a player built never does.")] public bool SmashBuildables { get; set; } = true;
     [Comment("Experimental: bring down trees, stumps and logs around you. They may not grow back.")] public bool FellTrees { get; set; }
+    [Comment("With fellTrees: a tree that would give something your skip list leaves (with itemFilter only or the gather focus: something they do not take). leaveStanding = it stays standing. cutDown = it comes down, and what you skip stays on the ground: while this is chosen, nothing you skip flies to you when you walk over it (from trees or anything else); press E to take it. A tree that gives nothing you take stays standing either way.")]
+    public SkippedTrees TreesWithSkipped { get; set; } = SkippedTrees.LeaveStanding;
     [Comment("Break wild bee hives around you (some let wasps out).")] public bool SmashHives { get; set; }
 
     // Salvage (gear into runes, the game's own Trash yield)
@@ -127,6 +129,11 @@ public enum SalvageAction { Mark, Salvage }
 
 /// <summary>Which list decides what is taken.</summary>
 public enum FilterMode { Skip, Only }
+
+/// <summary>What "Cut down trees" does with a tree that would give something the item filter leaves (0.2.25):
+/// LeaveStanding is 0.2.24's rule; CutDown brings it down and keeps what the filter leaves on the ground
+/// (Server/PickupHold).</summary>
+public enum SkippedTrees { LeaveStanding, CutDown }
 
 /// <summary>The game's item rarities, lowest first.</summary>
 public enum GearRarity { Common, Uncommon, Rare, Epic, Legendary }

@@ -8,7 +8,8 @@ public static class SettingsRules
     /// (radius, the group radii, enemyDistance) at most <see cref="ServerLimits.MaxRadius"/> with a group radius of 0
     /// staying 0; smash, fellTrees, smashHives off unless the server allows them; language auto/en/de (else
     /// auto); a null skipList, onlyList or carryLimits becomes ""; heightAbove / heightBelow to 0-50, keepFreeSlots to
-    /// 0-64; an itemFilter or minGearRarity that is no known value goes to skip / common.</summary>
+    /// 0-64; an itemFilter, minGearRarity or treesWithSkipped that is no known value goes to skip / common /
+    /// leaveStanding.</summary>
     public static PersonalSettings Clamp(PersonalSettings s, ServerLimits limits)
     {
         var c = s.Clone();
@@ -33,6 +34,7 @@ public static class SettingsRules
         c.KeepFreeSlots = Math.Clamp(c.KeepFreeSlots, 0, 64);
         if (!Enum.IsDefined(c.ItemFilter)) c.ItemFilter = FilterMode.Skip;
         if (!Enum.IsDefined(c.MinGearRarity)) c.MinGearRarity = GearRarity.Common;
+        if (!Enum.IsDefined(c.TreesWithSkipped)) c.TreesWithSkipped = SkippedTrees.LeaveStanding;
         if (c.Language is not ("auto" or "en" or "de")) c.Language = "auto";
         // the rules as the server reads them, at most six; off for everyone when the server allows no salvage
         c.SalvageRules = limits.AllowSalvage ? KilnAutoLoot.Core.SalvageRules.Format(KilnAutoLoot.Core.SalvageRules.Parse(c.SalvageRules)) : "";

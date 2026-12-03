@@ -44,6 +44,7 @@ internal sealed class LootServer(Data data)
 
     private readonly TickClock _clock = new();
     private readonly Smash _smash = new(data);
+    private readonly PickupHold _hold = new(ReevaluatePickup);   // 0.2.25: "Trees with skipped items: Cut down"
     private readonly List<EventSubscription> _subscriptions = [];
     private readonly HashSet<EntityId> _badJsonLogged = [];
     private ModConfig<ServerSettings>? _config;
@@ -73,6 +74,10 @@ internal sealed class LootServer(Data data)
     private CommandRegistration? _command;   // "/autoloot near"
     private string? _receivedError;   // why the items-received subscription failed (null: subscribed, or no such event)
     private string? _spawnError;      // why the spawn subscription failed (null: subscribed)
+    private string? _pickupError = "not subscribed yet";   // why the walk-over pickup subscription failed (null: subscribed)
+    private bool? _holdWorksSaid;     // what kiln.log last said about keeping walk-over pickups on the ground (null: nothing yet)
+    private long _nextHeldLine, _heldAtLine;
+    private const long HeldLineMs = 60_000;   // the "pickup: ... stays on the ground" line at most once a minute
 
     private static bool IsServerWorld => Kiln.Client.IsDedicatedServer || Kiln.Client.IsHosting;
 
@@ -102,8 +107,19 @@ internal sealed class LootServer(Data data)
         {
             if (_enabled && e.ByPlayer && !e.Canceled && !e.Injected) Salvage(s => s.Opened(e.Guest, e.Host));
         }));
-        try { _subscriptions.Add(Events.On<ItemPickingUpEvent>(e => Salvage(s => s.Looted(e.Receiver, e.GroundEntity)))); }
-        catch (Exception e) { Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only"); }
+        // walk-over pickups: the salvage rules follow them, and "Trees with skipped items: Cut down" refuses what a
+        // player's filter leaves (0.2.25, PickupHold)
+        try
+        {
+            _subscriptions.Add(Events.On<ItemPickingUpEvent>(OnPickingUp));
+            _pickupError = null;
+        }
+        catch (Exception e)
+        {
+            _pickupError = e.Message;
+            Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only, and " +
+                      "\"Trees with skipped items: Cut down\" leaves those trees standing");
+        }
         // Kiln 0.2.0-dev.32.11's items received, bound by reflection (this build's SDK is older): ground pickups for the
         // salvage rules; kiln.log says at each world's start whether it runs
         _receivedError = null;
@@ -312,6 +328,9 @@ internal sealed class LootServer(Data data)
 #pragma warning restore KILN121
         }
         _looting = false;
+        _hold.Clear();
+        _holdWorksSaid = null;
+        _nextHeldLine = _heldAtLine = 0;
         if (_enabled)
         {
             _smash.Stop();
@@ -357,6 +376,7 @@ internal sealed class LootServer(Data data)
     private void OnLeft(Player p)
     {
         _badJsonLogged.Remove(p.Entity);
+        _hold.Left(p.Entity);
         Salvage(s => s.Left(p.Entity));
         if (_loop is null) return;
         _loop.Leave(p.Entity);
@@ -487,6 +507,72 @@ internal sealed class LootServer(Data data)
         if (_enabled) Salvage(s => s.Arrived(e.Receiver));
     }
 
+    /// <summary>A walk-over pickup the game is about to make (kiln.decisions posts it in Pre, one or two steps after the
+    /// game first tried; tick thread). Refused when the receiver has "Trees with skipped items: Cut down" in effect and
+    /// their filter leaves the item (PickupHold, 0.2.25): it stays on the ground, and E still takes it (LootEvent, never
+    /// refused here). Otherwise it goes to the salvage rules as before. With the choice in effect for nobody, nothing but
+    /// the Any check runs before that.</summary>
+    private void OnPickingUp(ItemPickingUpEvent e)
+    {
+        if (_hold.Any && !e.Canceled && _hold.Holds(e.Receiver, e.Item.Value))
+        {
+            e.Cancel();
+            if (_clock.NowMs >= _nextHeldLine) HeldLine();
+            return;
+        }
+        Salvage(s => s.Looted(e.Receiver, e.GroundEntity));
+    }
+
+    /// <summary>kiln.log, at most once a minute while walk-over pickups are refused: the last one and how many since.</summary>
+    private void HeldLine()
+    {
+        _nextHeldLine = _clock.NowMs + HeldLineMs;
+        try
+        {
+            var (player, item, why) = _hold.Last;
+            var name = Data.Items.TryGet(item, out var row) && (row.English.Length > 0 ? row.English : row.Internal) is { Length: > 0 } n
+                ? n
+                : item.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            KeyLine(PickupHold.Line(player, name, why, _hold.Held - _heldAtLine));
+            _heldAtLine = _hold.Held;
+        }
+        catch (Exception) { }   // a log line never faults the pickup
+    }
+
+    private static bool _reevaluateFailSaid;
+
+    /// <summary>Kiln's row for a cancelable walk-over pickup (docs/kiln/services/decisions.md).</summary>
+    private const string PickupCapability = "events.pickup";
+
+    /// <summary>PickupHold's callback: asks Kiln again about every walk-over pickup refused for the player (their choice
+    /// went off, or their filter changed), so the game's next attempt follows the new rule instead of the remembered
+    /// refusal. A failure is logged once per process; the hold then lasts until the player walks away and back.</summary>
+    private static void ReevaluatePickup(EntityId player)
+    {
+        // Ok false (NoActiveExposure) only says nothing was held for them: nothing to do either way
+        try { _ = Decisions.ReevaluatePickup(EntityId.None, player); }
+        catch (Exception e)
+        {
+            if (_reevaluateFailSaid) return;
+            _reevaluateFailSaid = true;
+            KilnLog.Warn($"kiln-auto-loot: pickup: could not ask again about walk-over pickups kept on the ground (logged once): {e.Message}");
+        }
+    }
+
+    /// <summary>Whether this server can keep walk-over pickups on the ground now (the subscription took, and Kiln's
+    /// events.pickup is on: it may still be waiting for its hook early in a world). kiln.log says so at the first step of
+    /// a world and whenever it changes.</summary>
+    private bool HoldWorks()
+    {
+        var works = _pickupError is null && Capabilities.Is(PickupCapability);
+        if (works != _holdWorksSaid)
+        {
+            _holdWorksSaid = works;
+            KeyLine(PickupHold.WorksLine(works, works ? null : _pickupError ?? Capabilities.Why(PickupCapability)));
+        }
+        return works;
+    }
+
     // SmashStep's players in this step, in turn order (kept to spare a list a step)
     private readonly List<(EntityId Entity, PlayerLoot State)> _smashOrder = [];
 
@@ -497,12 +583,16 @@ internal sealed class LootServer(Data data)
     {
         if (_loop is null || _config is null) return;
         var now = _clock.NowMs;
+        var limits = _config.Value.Limits;
+        var holdWorks = HoldWorks();
         _smashOrder.Clear();
         foreach (var (entity, state) in _loop.Players) _smashOrder.Add((entity, state));
         var first = _smash.BeginStep(_smashOrder.Count);
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
+            // 0.2.25: "Trees with skipped items: Cut down" follows the player's settings and filter every step
+            _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
             var due = now >= state.NextSmashMs;
             if (!due && !_smash.Pending(entity)) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings
@@ -515,8 +605,9 @@ internal sealed class LootServer(Data data)
             _smash.Hit = _config.Value.CounterLog ? (t, kind, sw) => SmashLine(entity, t, kind, sw) : null;
             _smash.Skipped = _config.Value.CounterLog ? SmashLeftLine : null;
             var started = LootLoop.StopwatchMicros();
-            if (due) _smash.Run(entity, at, state.Settings, _config.Value.Limits, state.Filter);
-            else _smash.Resume(entity, at, state.Settings, _config.Value.Limits, state.Filter);
+            var cutSkipped = _hold.Covers(entity);   // a tree with a skipped item comes down only while its drops are held
+            if (due) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
+            else _smash.Resume(entity, at, state.Settings, limits, state.Filter, cutSkipped);
             var spent = LootLoop.StopwatchMicros() - started;
             if (spent > LootLoop.SlowStepMicros && _loop.SlowLineDue(now))
             {
@@ -555,7 +646,8 @@ internal sealed class LootServer(Data data)
                      $"collectibles {B(s.Collectibles)}, plants {B(s.Plants)}, critters {B(s.Critters)}, crops {B(s.Crops)}, " +
                      $"cropsInBase {B(s.CropsInBase)}, animalProduce {B(s.AnimalProduce)}, fish {B(s.Fish)}, " +
                      $"corpses {B(s.Corpses)}, bosses {B(s.Bosses)}, chests {B(s.Chests)}, " +
-                     $"smash {B(s.Smash)}, buildables {B(s.SmashBuildables)}, fellTrees {B(s.FellTrees)}, hives {B(s.SmashHives)}, radius {s.Radius:0} " +
+                     $"smash {B(s.Smash)}, buildables {B(s.SmashBuildables)}, fellTrees {B(s.FellTrees)}, treesWithSkipped {s.TreesWithSkipped}, " +
+                     $"hives {B(s.SmashHives)}, radius {s.Radius:0} " +
                      $"(ground {s.GroundRadius:0}, collectibles {s.CollectiblesRadius:0}, plants {s.PlantsRadius:0}, " +
                      $"crops {s.CropsRadius:0}, corpses {s.CorpsesRadius:0}, chests {s.ChestsRadius:0}), " +
                      $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, skip \"{SkipText(s.SkipList)}\", " +
@@ -603,7 +695,7 @@ internal sealed class LootServer(Data data)
         var c = _loop.Counters;
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
-        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft}");
+        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}");
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
 

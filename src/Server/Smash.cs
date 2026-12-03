@@ -41,6 +41,9 @@
 //     and twigs straight to whoever brought it down, past the skip list, so a tree that would give a skipped item stays
 //     standing, as a bush or crop the skip list leaves (with the only list or gather focus: one that gives nothing they
 //     take). Counted (TreesLeft) and noted once per player, template and reason like the furniture left.
+//     0.2.25: with "Trees with skipped items: Cut down" in effect (cutSkipped, SmashRules.CutsSkippedTrees) the drops
+//     the filter leaves stay on the ground (PickupHold refuses the walk-over pickup), so such a tree comes down for
+//     anything else it gives; one that gives only what the filter leaves still stays.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -178,7 +181,7 @@ internal sealed class Smash
     private const int MaxNotes = 4096;
     private readonly HashSet<uint> _inSaveZone = new();
     private readonly HashSet<(uint Player, Guid Template, string Why)> _noted = new();
-    private readonly HashSet<(uint Player, Guid Template, ItemRefusal Why, uint Item, bool Unknown)> _treesNoted = new();
+    private readonly HashSet<(uint Player, Guid Template, ItemRefusal Why, uint Item, bool Unknown, bool CutDown)> _treesNoted = new();
 
     /// <summary>Told the first time in a world session that furniture in a player's reach is left for a reason the
     /// player may wonder about (SmashNotice): LootServer sends it to the player's game, which shows each one once ever.
@@ -223,8 +226,11 @@ internal sealed class Smash
     /// Does nothing when auto loot (s.Looting, F9) or s.Smash is off or the limits forbid it. Only targets the player can
     /// see are hit where line of sight decides, else only those inside the height window (heightAbove / heightBelow).
     /// <paramref name="filter"/>: the player's skip list, only list and gather focus (PlayerLoot.Filter); a tree that
-    /// would give what it leaves stays standing (SmashRules.TreeLeft). Null: no tree is left for its yield.</summary>
-    public void Run(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null)
+    /// would give what it leaves stays standing (SmashRules.TreeLeft). Null: no tree is left for its yield.
+    /// <paramref name="cutSkipped"/>: "Trees with skipped items: Cut down" is in effect for the player (0.2.25,
+    /// SmashRules.CutsSkippedTrees): a tree comes down for anything it gives that the filter takes.</summary>
+    public void Run(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
+        bool cutSkipped = false)
     {
         _passes.Remove(player.Value);
         LastRun = default;
@@ -247,7 +253,7 @@ internal sealed class Smash
         }
         PruneTries(now);
         var pass = new Pass(_world.Within(_candidates, position, sw.Radius), now);   // nearest first
-        Slice(player, position, pass, s, sw, table, now, filter);
+        Slice(player, position, pass, s, sw, table, now, filter, cutSkipped);
         if (!pass.Done) _passes[player.Value] = pass;
     }
 
@@ -285,10 +291,14 @@ internal sealed class Smash
             Tell(player, SmashNotice.BuildablesOff);
     }
 
-    /// <summary>Why the item filter leaves a tree (SmashRules.TreeLeft), for the counter log's "smash: ... left" line.</summary>
-    private string TreeLeftNote(ItemRefusal refusal, uint item, bool yieldUnknown) => refusal switch
+    /// <summary>Why the item filter leaves a tree (SmashRules.TreeLeft), for the counter log's "smash: ... left" line.
+    /// <paramref name="cutDown"/>: "Trees with skipped items: Cut down" was in effect (0.2.25).</summary>
+    private string TreeLeftNote(ItemRefusal refusal, uint item, bool yieldUnknown, bool cutDown) => refusal switch
     {
-        ItemRefusal.Skipped => $"a tree that gives {ItemName(item)} (on the skip list): not cut down, as a felled tree's yield goes straight to you",
+        ItemRefusal.Skipped when cutDown =>
+            $"a tree that gives only what is on the skip list ({ItemName(item)} and the rest): not cut down, as it would give you nothing",
+        ItemRefusal.Skipped => $"a tree that gives {ItemName(item)} (on the skip list): not cut down, as a felled tree's yield flies to you " +
+                               "(see \"Trees with skipped items\")",
         ItemRefusal.NotFocus => yieldUnknown
             ? "a tree whose yield is not known: not cut down while the gather focus is on"
             : "a tree that gives nothing the gather focus takes: not cut down",
@@ -308,12 +318,12 @@ internal sealed class Smash
         Skipped(player, template, why);
     }
 
-    private void NoteTreeLeft(EntityId player, Guid template, ItemRefusal refusal, uint item, bool yieldUnknown)
+    private void NoteTreeLeft(EntityId player, Guid template, ItemRefusal refusal, uint item, bool yieldUnknown, bool cutDown)
     {
         // Check the logging switch and a value-only key before building the item name and message.
         if (Skipped is null || _noted.Count + _treesNoted.Count >= MaxNotes ||
-            !_treesNoted.Add((player.Value, template, refusal, item, yieldUnknown))) return;
-        Skipped(player, template, TreeLeftNote(refusal, item, yieldUnknown));
+            !_treesNoted.Add((player.Value, template, refusal, item, yieldUnknown, cutDown))) return;
+        Skipped(player, template, TreeLeftNote(refusal, item, yieldUnknown, cutDown));
     }
 
     private void Tell(EntityId player, SmashNotice notice)
@@ -338,7 +348,8 @@ internal sealed class Smash
     /// <summary>The next server step of the player's unfinished pass, tick thread; the switches, the limits and the save
     /// zone are checked again, the radius and the height window from <paramref name="position"/> (where the player is
     /// now), and a pass a second old gives way to the next one.</summary>
-    public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null)
+    public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
+        bool cutSkipped = false)
     {
         if (!_passes.TryGetValue(player.Value, out var pass)) return;
         var now = _nowMs();
@@ -349,7 +360,7 @@ internal sealed class Smash
             LastRun = default;
             return;
         }
-        Slice(player, position, pass, s, sw, Table, now, filter);
+        Slice(player, position, pass, s, sw, Table, now, filter, cutSkipped);
         if (pass.Done) _passes.Remove(player.Value);
     }
 
@@ -357,7 +368,7 @@ internal sealed class Smash
     /// step's RunBudgetMicros are spent (all players together) or the step's rays are (smashing's share or the game's
     /// budget: then it stops at that target, to ask again).</summary>
     private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now,
-        ItemFilter? filter)
+        ItemFilter? filter, bool cutSkipped)
     {
         bool? near = null;
         bool NearBuildZone() => near ??= _world.NearBuildZone(player);
@@ -431,12 +442,12 @@ internal sealed class Smash
             if (kind == SmashKind.Tree)
             {
                 var yield = table.TreeYield(target.Template);
-                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped);
+                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped, cutSkipped);
                 if (refusal != ItemRefusal.None)
                 {
                     TreesLeft++;
                     ProbeTrace.Note(e, $"smash: tree left by the item filter ({refusal}{(skipped != 0 ? $", item {skipped}" : "")})");
-                    NoteTreeLeft(player, target.Template, refusal, skipped, yield.Count == 0);
+                    NoteTreeLeft(player, target.Template, refusal, skipped, yield.Count == 0, cutSkipped && !filter!.Picks);
                     continue;
                 }
             }

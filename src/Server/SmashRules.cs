@@ -87,8 +87,12 @@ internal static class SmashRules
     /// skipped item leaves it (<paramref name="item"/> = the first such item), and a tree whose yield is not known is
     /// brought down (nothing on it is known to be skipped). With a picking filter (only mode, or gather focus, which
     /// passes over the skip list) it needs at least one item the filter takes, and one whose yield is not known stays.
-    /// No filter (null): nothing is left for it. <see cref="ItemRefusal.None"/> = bring it down.</summary>
-    public static ItemRefusal TreeLeft(IReadOnlyList<uint> yield, ItemFilter? filter, out uint item)
+    /// No filter (null): nothing is left for it. <see cref="ItemRefusal.None"/> = bring it down.
+    /// <paramref name="cutDown"/> (0.2.25, "Trees with skipped items: Cut down", <see cref="CutsSkippedTrees"/>): what the
+    /// filter leaves stays on the ground (PickupHold), so in skip mode a tree comes down for any one item it gives that
+    /// is not skipped, as a picking filter's tree does; one whose every known item is skipped stays (<paramref name="item"/>
+    /// = its first), as felling it would give the player nothing. An unknown yield still comes down in skip mode.</summary>
+    public static ItemRefusal TreeLeft(IReadOnlyList<uint> yield, ItemFilter? filter, out uint item, bool cutDown = false)
     {
         item = 0;
         if (filter is null) return ItemRefusal.None;
@@ -98,6 +102,13 @@ internal static class SmashRules
             for (var i = 0; i < yield.Count; i++) if (filter.Allows(yield[i])) return ItemRefusal.None;
             return filter.Unlisted;
         }
+        if (cutDown)
+        {
+            if (yield.Count == 0) return ItemRefusal.None;
+            for (var i = 0; i < yield.Count; i++) if (!filter.Skip.Contains(yield[i])) return ItemRefusal.None;
+            item = yield[0];
+            return ItemRefusal.Skipped;
+        }
         for (var i = 0; i < yield.Count; i++)
             if (filter.Skip.Contains(yield[i]))
             {
@@ -105,6 +116,18 @@ internal static class SmashRules
                 return ItemRefusal.Skipped;
             }
         return ItemRefusal.None;
+    }
+
+    /// <summary>Whether "Trees with skipped items: Cut down" is in effect for a player (0.2.25): they chose it, Auto Loot
+    /// cuts trees for them (<see cref="SmashSwitches.Of"/>: auto loot, smash and fellTrees on, the server's limits, not
+    /// "Loot corpses only"), and <paramref name="holdWorks"/>: this server can keep walk-over pickups on the ground
+    /// (Kiln's events.pickup, PickupHold). Without that the choice changes nothing: a tree with a skipped item stays
+    /// standing, as in 0.2.24, so the skip list still holds. Allocation-free.</summary>
+    public static bool CutsSkippedTrees(PersonalSettings s, ServerLimits limits, bool holdWorks)
+    {
+        if (!holdWorks || s.TreesWithSkipped != SkippedTrees.CutDown) return false;
+        var sw = SmashSwitches.Of(s, limits);
+        return !sw.Off && sw.Trees;
     }
 
     /// <summary>The template's kind alone (0.2.16's rule).</summary>
