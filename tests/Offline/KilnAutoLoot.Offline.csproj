@@ -9,6 +9,7 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <InvariantGlobalization>true</InvariantGlobalization>
     <AssemblyName>KilnAutoLoot.Offline</AssemblyName>
     <RootNamespace>KilnAutoLoot.Offline</RootNamespace>

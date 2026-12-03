@@ -26,7 +26,7 @@ public sealed class PopupSettings
     public int Size { get; set; } = PopupLayout.DefaultSize;
 
     /// <summary>The mod draws the note itself (a corner is chosen); false = Kiln's toast, as before 0.2.23.</summary>
-    public bool Own => Normalized().Corner != PopupCorner.Default;
+    public bool Own => Corner is >= PopupCorner.TopLeft and <= PopupCorner.BottomRight;
 
     public PopupSettings Clone() => (PopupSettings)MemberwiseClone();
 
@@ -101,22 +101,23 @@ public static class PopupLayout
     public static int Layout(PopupSettings place, float screenW, float screenH, float uiScale,
         ReadOnlySpan<(float Width, float Height)> texts, Span<PopupBox> boxes)
     {
-        var p = place.Normalized();
-        if (p.Corner == PopupCorner.Default || !(screenW > 0) || !(screenH > 0) || !float.IsFinite(screenW) || !float.IsFinite(screenH))
+        if (!place.Own || !(screenW > 0) || !(screenH > 0) || !float.IsFinite(screenW) || !float.IsFinite(screenH))
             return 0;
+        // Normalize scalars, not a settings copy, on the per-frame path.
+        var size = Math.Clamp(place.Size, MinSize, MaxSize);
         var s = UiScale(uiScale);
         var edge = Edge * s;
-        var right = Right(p.Corner);
-        var bottom = Bottom(p.Corner);
-        var ox = p.OffsetX / 100f * screenW;
-        var oy = p.OffsetY / 100f * screenH;
-        var gap = Gap * s * p.Size / 100f;
+        var right = Right(place.Corner);
+        var bottom = Bottom(place.Corner);
+        var ox = Math.Clamp(Finite(place.OffsetX), 0, MaxOffset) / 100f * screenW;
+        var oy = Math.Clamp(Finite(place.OffsetY), 0, MaxOffset) / 100f * screenH;
+        var gap = Gap * s * size / 100f;
         var n = Math.Min(Math.Min(texts.Length, boxes.Length), MaxShown);
         var count = 0;
         var next = 0f;   // the edge the next older note goes against
         for (var i = 0; i < n; i++)
         {
-            var (w, h, scale) = BoxSize(texts[i], s, p.Size, screenW, screenH);
+            var (w, h, scale) = BoxSize(texts[i], s, size, screenW, screenH);
             var x0 = Math.Clamp(right ? screenW - edge - ox - w : edge + ox, 0, Math.Max(0, screenW - w));
             float y0;
             if (i == 0) y0 = Math.Clamp(bottom ? screenH - edge - oy - h : edge + oy, 0, Math.Max(0, screenH - h));

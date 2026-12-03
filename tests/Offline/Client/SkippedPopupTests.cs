@@ -98,6 +98,59 @@ public sealed class SkippedPopupTests
         });
     }
 
+    [Fact]
+    public void An_older_queued_save_cannot_replace_a_newer_local_edit()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var pending = new Queue<Action>();
+            var popup = new SkippedPopup(() => true, a => { pending.Enqueue(a); return true; }, () => "sample");
+            popup.Start();
+            try
+            {
+                popup.Commit(new PopupSettings { Corner = PopupCorner.TopLeft });
+                popup.Commit(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 150 });
+                pending.Dequeue()();
+                Assert.Equal(150, popup.Current.Size);
+                var next = popup.Current.Clone();
+                next.OffsetX = 10;
+                popup.Commit(next);
+                while (pending.TryDequeue(out var save)) save();
+                Assert.Equal(150, popup.Saved.Size);
+                Assert.Equal(10, popup.Saved.OffsetX);
+            }
+            finally { popup.Stop(); }
+        });
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    [InlineData("\"not an object\"")]
+    [InlineData("{ not json")]
+    [InlineData("""{ "corner": {}, "offsetX": [], "offsetY": null, "size": "huge" }""")]
+    [InlineData("""{ "corner": 999999999999999999999, "offsetX": 1e10000, "offsetY": -1e10000, "size": 1e10000 }""")]
+    public void A_hostile_settings_file_does_not_throw(string json)
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            Directory.CreateDirectory(kiln.ConfigDirectory);
+            File.WriteAllText(Path.Combine(kiln.ConfigDirectory, "popup-client.json"), json);
+            var popup = NewPopup();
+            try
+            {
+                popup.Start();
+                Assert.True(Enum.IsDefined(popup.Saved.Corner));
+                Assert.InRange(popup.Saved.OffsetX, 0, PopupLayout.MaxOffset);
+                Assert.InRange(popup.Saved.OffsetY, 0, PopupLayout.MaxOffset);
+                Assert.InRange(popup.Saved.Size, PopupLayout.MinSize, PopupLayout.MaxSize);
+            }
+            finally { popup.Stop(); }
+        });
+    }
+
     [Theory]
     [InlineData(0, 0)]
     [InlineData(200, 255)]

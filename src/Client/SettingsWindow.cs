@@ -46,6 +46,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     private string _stackText = "";
     private bool _stackTextActive;
     private PopupSettings? _popupEdit;      // a slider of the Skipped note's place is held: saved when let go
+    private bool _popupDrawn;
 
     public bool IsOpen => _window?.Open ?? false;
 
@@ -57,6 +58,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         var german = Texts.German(link.Personal.Language, GameLanguage.Current);
         lock (_lock)
         {
+            CommitPopupEdit();   // includes a numeric edit hidden by the window's own close button
             if (_window is null || german != _windowGerman)
             {
                 _window?.Dispose();
@@ -82,8 +84,19 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
 
     public void Close()
     {
-        popup.SetMoving(false);
-        _window?.Hide();
+        lock (_lock)
+        {
+            CommitPopupEdit();
+            popup.SetMoving(false);
+            _window?.Hide();
+        }
+    }
+
+    private void CommitPopupEdit()
+    {
+        if (_popupEdit is not { } edit) return;
+        _popupEdit = null;
+        popup.Commit(edit);
     }
 
     /// <summary>Opens the window (if closed) for the Salvage tab's confirm of the marked gear.</summary>
@@ -95,6 +108,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
 
     public void Dispose()
     {
+        Close();
         _window?.Dispose();
         _window = null;
     }
@@ -121,6 +135,15 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
 
     private void DrawWindow(UiDraw ui)
     {
+        // The sample is foreground drawing, not an ImGui widget. Do not leave editable controls underneath it.
+        if (popup.Moving)
+        {
+            CommitPopupEdit();
+            ui.TextWrapped(T("popupMoveHint"));
+            if (ui.Button(T("popupMoveDone") + "###popupMoveDone")) popup.SetMoving(false);
+            return;
+        }
+        _popupDrawn = false;
         var cursor = ui.HasLayout ? ui.Cursor : default;
         var fs = cursor.FontSize > 0 ? cursor.FontSize : 16f * ui.Scale;
         var line = cursor.LineHeight > 0 ? cursor.LineHeight + fs * 0.45f : fs * 1.45f;
@@ -164,6 +187,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             }
             ui.EndTabBar();
         }
+        if (!_popupDrawn) CommitPopupEdit();   // tab switched: the old slider cannot report deactivation
 
         ui.Spacing();
         ui.Separator();
@@ -442,7 +466,12 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     /// change is in use at once; a slider is saved when let go.</summary>
     private void DrawPopupPlace(UiDraw ui, float fs)
     {
-        if (!ui.CollapsingHeader(T("popupHeading") + "###popupPlace")) return;
+        if (!ui.CollapsingHeader(T("popupHeading") + "###popupPlace"))
+        {
+            CommitPopupEdit();
+            return;
+        }
+        _popupDrawn = true;
         var place = (_popupEdit ?? popup.Current).Normalized();
         var own = place.Own;
         var moving = popup.Moving;
@@ -461,14 +490,13 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         var y = edit.OffsetY;
         var (yMoved, yDone) = PopupSlider(ui, fs, "##offsetY", ref y, 0, PopupLayout.MaxOffset, Percent(y),
             T(bottom ? "popupFromBottom" : "popupFromTop"), T("popupOffsetHelp"), own);
-        float size = edit.Size;
-        var (sizeMoved, sizeDone) = PopupSlider(ui, fs, "##size", ref size, PopupLayout.MinSize, PopupLayout.MaxSize,
-            Percent(MathF.Round(size / 5f) * 5f), T("popupSize"), T("popupSizeHelp"), own);
+        var size = (int)MathF.Round(edit.Size / 5f);
+        var (sizeMoved, sizeDone) = PopupSizeSlider(ui, fs, ref size, Percent(size * 5), own);
         if (own && (xMoved || yMoved || sizeMoved))
         {
             edit.OffsetX = MathF.Round(x, 1);
             edit.OffsetY = MathF.Round(y, 1);
-            edit.Size = (int)(MathF.Round(size / 5f) * 5f);
+            edit.Size = size * 5;
             _popupEdit = edit.Normalized();
         }
         if ((xDone || yDone || sizeDone) && _popupEdit is { } done)
@@ -591,6 +619,30 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         if (enabled) ui.Text(label);
         else ui.TextDisabled(label);
         ui.Tooltip(help);
+        return (changed, enabled && it.Deactivated);
+    }
+
+    // Integer step indices keep normal keyboard/controller navigation from being rounded back to the old size.
+    private (bool Changed, bool Released) PopupSizeSlider(UiDraw ui, float fs, ref int step, string shown, bool enabled)
+    {
+        var before = step;
+        ui.NextItemWidth(fs * 10f);
+        bool changed;
+        if (ui.HasLayout)
+            using (ui.PushColor(UiColorSlot.Text, Clear)) changed = ui.Slider("##size", ref step, PopupLayout.MinSize / 5, PopupLayout.MaxSize / 5);
+        else changed = ui.Slider("##size", ref step, PopupLayout.MinSize / 5, PopupLayout.MaxSize / 5);
+        var it = ui.LastItem;
+        if (!enabled)
+        {
+            step = before;
+            changed = false;
+        }
+        if (ui.HasLayout) Centered(ui, it, shown);
+        ui.Tooltip(T("popupSizeHelp"));
+        ui.SameLine();
+        if (enabled) ui.Text(T("popupSize"));
+        else ui.TextDisabled(T("popupSize"));
+        ui.Tooltip(T("popupSizeHelp"));
         return (changed, enabled && it.Deactivated);
     }
 

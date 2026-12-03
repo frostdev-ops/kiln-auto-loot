@@ -22,7 +22,11 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     internal const long SampleMs = 2500;
 
     private readonly object _lock = new();
-    private readonly List<(string Text, ToastKind Kind, long Start)> _notes = new();   // oldest first
+    private readonly List<(string Text, ToastKind Kind, long Start)> _notes = new(PopupLayout.MaxShown);   // oldest first
+    private readonly (string Text, ToastKind Kind, long Start)[] _frameNotes = new (string, ToastKind, long)[PopupLayout.MaxShown + 1];
+    private readonly PopupSettings _defaultMove = new() { Corner = PopupCorner.BottomRight };
+    private string _sampleText = "";
+    private long _revision, _pendingRevision;
     private ModConfig<PopupSettings>? _config;
     private volatile PopupSettings _saved = new();
     private volatile PopupSettings? _preview;   // the window's edit not saved yet (a slider held, a drag)
@@ -86,7 +90,8 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
 
     private void OnFileChanged(ConfigChangedEvent _)
     {
-        if (_config is { } c) _saved = c.Value.Normalized();
+        lock (_lock)
+            if (_pendingRevision == 0 && _config is { } c) _saved = c.Value.Normalized();
     }
 
     // ---------------------------------------------------------------- notes (any thread)
@@ -112,7 +117,11 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             _moving = on;
             _drag = null;
             _wasHeld = true;   // a button still down from the click that turned it on grabs nothing
-            if (on) Subscribe();
+            if (on)
+            {
+                _sampleText = sampleText();
+                Subscribe();
+            }
         }
     }
 
@@ -127,21 +136,41 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     public void Commit(PopupSettings place)
     {
         var next = place.Normalized();
-        _saved = next;
-        _preview = null;
+        long revision;
+        lock (_lock)
+        {
+            revision = _pendingRevision = ++_revision;
+            _saved = next;
+            _preview = null;
+        }
         ShowSample();
-        if (!post(() => SaveNow(next))) SaveError = "Kiln Auto Loot: the Skipped note's place is not saved (no scheduler yet)";
+        if (!post(() => SaveNow(next, revision)))
+        {
+            lock (_lock)
+                if (_pendingRevision == revision) _pendingRevision = 0;
+            SaveError = "Kiln Auto Loot: the Skipped note's place is not saved (no scheduler yet)";
+        }
     }
 
     /// <summary>Tick thread: every changed entry of the file (all or nothing per entry, as Kiln's TrySet).</summary>
-    internal bool SaveNow(PopupSettings place)
+    internal bool SaveNow(PopupSettings place) => SaveNow(place, 0);
+
+    private bool SaveNow(PopupSettings place, long revision)
     {
         if (_config is not { } c) return false;
         string? failed = null;
         foreach (var (path, value) in SettingValues.Changed(c.Value, place.Normalized()))
             if (!c.TrySet(path, value, out var error)) failed ??= error;
         SaveError = failed ?? c.LastWriteError;
-        _saved = c.Value.Normalized();
+        lock (_lock)
+        {
+            // File callbacks and earlier queued writes must not undo a newer optimistic edit.
+            if (_pendingRevision == revision)
+            {
+                _pendingRevision = 0;
+                _saved = c.Value.Normalized();
+            }
+        }
         return SaveError is null;
     }
 
@@ -149,6 +178,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     {
         lock (_lock)
         {
+            _sampleText = sampleText();
             _sampleUntil = Environment.TickCount64 + SampleMs;
             Subscribe();
         }
@@ -194,12 +224,13 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     {
         var now = Environment.TickCount64;
         var open = windowOpen();
-        var place = Current;
+        PopupSettings place;
         bool moving, sample;
-        (string Text, ToastKind Kind, long Start)[] notes;
+        int count;
         lock (_lock)
         {
-            _notes.RemoveAll(n => now - n.Start >= NoticeText.ToastMs);
+            for (var n = _notes.Count - 1; n >= 0; n--)
+                if (now - _notes[n].Start >= NoticeText.ToastMs) _notes.RemoveAt(n);
             if (!open)
             {
                 _moving = false;
@@ -207,6 +238,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
                 _preview = null;
             }
             moving = _moving;
+            place = Current;
             var own = place.Own;
             sample = open && (moving || (own && now < _sampleUntil));
             if (!own) _notes.Clear();   // back at Kiln's place: Kiln shows the next ones
@@ -215,32 +247,24 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
                 Unsubscribe();
                 return;
             }
-            notes = _notes.ToArray();
+            count = 0;
+            if (sample) _frameNotes[count++] = (_sampleText, ToastKind.Info, long.MinValue);   // the sample does not fade
+            for (var n = _notes.Count - 1; n >= 0; n--) _frameNotes[count++] = _notes[n];   // newest first
         }
-        // Move on screen from Kiln's place starts in the bottom right corner (where HadToRegister wanted it)
-        if (!place.Own) place = new PopupSettings { Corner = PopupCorner.BottomRight, Size = place.Size };
-
-        var count = notes.Length + (sample ? 1 : 0);
-        var texts = new string[count];
-        var kinds = new ToastKind[count];
-        var starts = new long[count];
-        var i = 0;
-        if (sample)
+        // Move on screen from Kiln's place starts in the bottom right corner (where HadToRegister wanted it).
+        if (!place.Own)
         {
-            texts[i] = sampleText();
-            kinds[i] = ToastKind.Info;
-            starts[i++] = long.MinValue;   // the sample does not fade
+            _defaultMove.Size = place.Size;
+            place = _defaultMove;
         }
-        for (var n = notes.Length - 1; n >= 0; n--, i++)   // newest first
-            (texts[i], kinds[i], starts[i]) = notes[n];
 
         using (ui.Look(UiStyle.Player))   // Kiln's toasts: the player's look and its font
         {
             var fs = ui.MeasureText("Ag").Height;   // the font's size here (one line of text)
             if (!(fs > 0)) fs = 16f * ui.Scale;
-            var sizes = new (float Width, float Height)[count];
-            for (var t = 0; t < count; t++) sizes[t] = ui.MeasureText(texts[t]);
-            var boxes = new PopupBox[count];
+            Span<(float Width, float Height)> sizes = stackalloc (float, float)[count];
+            for (var t = 0; t < count; t++) sizes[t] = ui.MeasureText(_frameNotes[t].Text);
+            Span<PopupBox> boxes = stackalloc PopupBox[count];
             var shown = PopupLayout.Layout(place, ui.Width, ui.Height, ui.Scale, sizes, boxes);
             if (sample && shown > 0 && moving) DragSample(ui, boxes[0], place.Size);
             var p = ui.Palette;
@@ -250,12 +274,13 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             {
                 var box = boxes[b];
                 var k = box.Scale * s;
-                var alpha = starts[b] == long.MinValue ? (byte)255 : Fade(now - starts[b]);
-                var accent = kinds[b] switch { ToastKind.Success => p.Ok, ToastKind.Warning => p.Attention, ToastKind.Error => p.Warning, _ => p.Accent };
+                var note = _frameNotes[b];
+                var alpha = note.Start == long.MinValue ? (byte)255 : Fade(now - note.Start);
+                var accent = note.Kind switch { ToastKind.Success => p.Ok, ToastKind.Warning => p.Attention, ToastKind.Error => p.Warning, _ => p.Accent };
                 ui.DrawRect(box.X0, box.Y0, box.X1, box.Y1, night.WithAlpha((byte)(alpha * 0.88f)), PopupLayout.Rounding * k);
                 ui.DrawRect(box.X0, box.Y0, box.X0 + PopupLayout.Bar * k, box.Y1, accent.WithAlpha(alpha), PopupLayout.BarRounding * k);
-                ui.DrawText(box.X0 + PopupLayout.TextX * k, box.Y0 + PopupLayout.TextY * k, texts[b], p.Text.WithAlpha(alpha), fs * box.Scale);
-                if (starts[b] == long.MinValue && moving)   // the sample: an outline says it can be dragged
+                ui.DrawText(box.X0 + PopupLayout.TextX * k, box.Y0 + PopupLayout.TextY * k, note.Text, p.Text.WithAlpha(alpha), fs * box.Scale);
+                if (note.Start == long.MinValue && moving)   // the sample: an outline says it can be dragged
                     ui.DrawRect(box.X0, box.Y0, box.X1, box.Y1, accent, PopupLayout.Rounding * k, filled: false);
             }
         }

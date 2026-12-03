@@ -122,8 +122,8 @@ public sealed class PopupPlaceTests
     [Fact]
     public void Every_note_stays_fully_on_screen_at_every_resolution_and_UI_scale()
     {
-        (float W, float H)[] screens = [(640, 360), (800, 600), (1280, 720), (1920, 1080), (2560, 1080), (3440, 1440), (3840, 2160), (7680, 4320)];
-        float[] scales = [0.5f, 1, 1.25f, 1.5f, 2, 3];
+        (float W, float H)[] screens = [(1, 1), (320, 200), (640, 360), (800, 600), (853, 479), (1080, 1920), (1280, 720), (1366, 768), (1920, 1080), (2560, 1080), (3440, 1440), (3840, 2160), (7680, 4320)];
+        float[] scales = [0.5f, 0.667f, 1, 1.25f, 1.5f, 2, 2.75f, 3];
         (float, float)[] texts = [(180, 34), (520, 34), (60, 17), (1400, 70)];
         foreach (var (w, h) in screens)
         foreach (var scale in scales)
@@ -153,6 +153,27 @@ public sealed class PopupPlaceTests
         Assert.Equal(200, new PopupSettings { Size = 999 }.Normalized().Size);
         Assert.Equal(0, new PopupSettings { OffsetX = -5, OffsetY = float.PositiveInfinity }.Normalized().OffsetX);
         Assert.Equal(0, new PopupSettings { OffsetY = float.PositiveInfinity }.Normalized().OffsetY);
+    }
+
+    [Fact]
+    public void Reading_ownership_and_laying_out_notes_allocate_nothing_per_frame()
+    {
+        var place = At(PopupCorner.BottomRight, 12, 25, 150);
+        var texts = new[] { Text, Text };
+        var boxes = new PopupBox[texts.Length];
+        for (var i = 0; i < 100; i++)
+        {
+            _ = place.Own;
+            PopupLayout.Layout(place, 1920, 1080, 1, texts, boxes);
+        }
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1_000; i++)
+        {
+            _ = place.Own;
+            PopupLayout.Layout(place, 1920, 1080, 1, texts, boxes);
+        }
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(0, bytes);
     }
 
     [Fact]
