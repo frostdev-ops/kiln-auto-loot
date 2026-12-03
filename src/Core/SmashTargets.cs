@@ -103,6 +103,30 @@ internal static class SmashTargets
         !lowerName.Contains("_harvest") && !lowerName.Contains("plant_growth") && !t.Has("DefaultInventory") &&
         !lowerName.StartsWith("base_", StringComparison.Ordinal) && !Any(lowerName, ["deprecated", "unused", "test", "loot_node", "skillpoint", "container"]);
 
+    /// <summary>What a tree gives when it is brought down (0.2.24), as item ids: the items of the pickups its drop list
+    /// names (ResourceNodePickupDrops.drops[i].entity: the loose logs, resin and twigs) and the items it names directly
+    /// (drops[i].item), in their order. Its generic drop (pickupItemReference) names no item, so it adds nothing. Empty
+    /// when none is known. <paramref name="templates"/>: every template by GUID; <paramref name="items"/>: item id by
+    /// item GUID.</summary>
+    public static List<uint> TreeYield(TemplateFacts t, IReadOnlyDictionary<Guid, TemplateFacts> templates,
+        IReadOnlyDictionary<Guid, uint> items)
+    {
+        const string prefix = "ResourceNodePickupDrops.drops[";
+        var yield = new List<uint>();
+        foreach (var (key, value) in t.Values)
+        {
+            if (!key.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParse(value, out var g) || g == Guid.Empty) continue;
+            if (key.EndsWith("].entity", StringComparison.Ordinal) && templates.TryGetValue(g, out var drop))
+            {
+                foreach (var id in drop.Yield) if (id != 0 && !yield.Contains(id)) yield.Add(id);
+            }
+            else if (key.EndsWith("].item", StringComparison.Ordinal) && items.TryGetValue(g, out var item) && item != 0 &&
+                     !yield.Contains(item))
+                yield.Add(item);
+        }
+        return yield;
+    }
+
     /// <summary>A rock boulder: a stone resource node whose name says it is rock (coal and ore nodes also count as stone
     /// for the game's tools, but are not boulders).</summary>
     public static bool IsBoulder(TemplateFacts t, string lowerName) =>

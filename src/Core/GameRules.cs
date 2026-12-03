@@ -17,6 +17,11 @@ internal sealed record Classification(IReadOnlyList<TemplateRule> Templates, IRe
     /// game data showed of it and what the rules made of it (<see cref="TemplateRules.BaitNote"/>): the kiln.log line of a
     /// bait swarm the table lacks says why.</summary>
     public IReadOnlyDictionary<Guid, string> BaitNotes { get; init; } = new Dictionary<Guid, string>();
+
+    /// <summary>What each tree (<see cref="SmashKind.Tree"/>) gives when it is brought down, as item ids
+    /// (<see cref="SmashTargets.TreeYield"/>); a tree without a known yield is not in it. 0.2.24: a tree that would give a
+    /// skipped item stays standing.</summary>
+    public IReadOnlyDictionary<Guid, IReadOnlyList<uint>> TreeYields { get; init; } = new Dictionary<Guid, IReadOnlyList<uint>>();
 }
 
 internal static class GameRules
@@ -54,6 +59,9 @@ internal static class GameRules
         var rules = new List<TemplateRule>();
         var worldOnly = new List<Guid>();
         var smash = new Dictionary<Guid, SmashKind>();
+        var treeYields = new Dictionary<Guid, IReadOnlyList<uint>>();
+        Dictionary<Guid, TemplateFacts>? byGuid = null;
+        Dictionary<Guid, uint>? itemByGuid = null;
         var bait = new Dictionary<Guid, string>();
         foreach (var t in facts.Templates)
         {
@@ -61,13 +69,23 @@ internal static class GameRules
             if (CritterWatch.LooksLikeBait(t.Name)) bait.TryAdd(t.Guid, TemplateRules.BaitNote(t, context, rule));
             if (rule is { } r) rules.Add(r);
             else if (TemplateRules.IsWorldLootOnly(t, context)) worldOnly.Add(t.Guid);
-            if (SmashTargets.KindOf(t, buildable) is { } k) smash[t.Guid] = k;
+            if (SmashTargets.KindOf(t, buildable) is not { } k) continue;
+            smash[t.Guid] = k;
+            if (k != SmashKind.Tree) continue;
+            if (byGuid is null)
+            {
+                byGuid = new Dictionary<Guid, TemplateFacts>();
+                foreach (var x in facts.Templates) byGuid.TryAdd(x.Guid, x);
+                itemByGuid = new Dictionary<Guid, uint>();
+                foreach (var i in facts.Items) itemByGuid.TryAdd(i.Guid, i.Id);
+            }
+            if (SmashTargets.TreeYield(t, byGuid, itemByGuid!) is { Count: > 0 } ty) treeYields[t.Guid] = ty;
         }
 
         var given = new HashSet<uint>();
         foreach (var r in rules) foreach (var id in r.Yield) given.Add(id);
         var rows = facts.Items.Select(i => ItemRules.RowOf(i, given)).ToList();
         var quest = facts.Items.Where(ItemRules.IsQuestItem).Select(i => i.Id).Distinct().ToList();
-        return new Classification(rules, rows, quest, smash) { WorldLootOnly = worldOnly, BaitNotes = bait };
+        return new Classification(rules, rows, quest, smash) { WorldLootOnly = worldOnly, BaitNotes = bait, TreeYields = treeYields };
     }
 }

@@ -81,6 +81,31 @@ internal static class SmashRules
         return ByTemplate(kind, sw, nearBuildZone);
     }
 
+    /// <summary>Whether the player's item filter leaves a tree standing (0.2.24, IamSky009): the game hands what a felled
+    /// tree gives straight to whoever brought it down, so the skip list never saw the wood, resin and twigs. A tree is
+    /// judged as a bush or crop is (LootRules.Decide, a harvest): the whole yield comes at once, so in skip mode one
+    /// skipped item leaves it (<paramref name="item"/> = the first such item), and a tree whose yield is not known is
+    /// brought down (nothing on it is known to be skipped). With a picking filter (only mode, or gather focus, which
+    /// passes over the skip list) it needs at least one item the filter takes, and one whose yield is not known stays.
+    /// No filter (null): nothing is left for it. <see cref="ItemRefusal.None"/> = bring it down.</summary>
+    public static ItemRefusal TreeLeft(IReadOnlyList<uint> yield, ItemFilter? filter, out uint item)
+    {
+        item = 0;
+        if (filter is null) return ItemRefusal.None;
+        if (filter.Picks)
+        {
+            foreach (var id in yield) if (filter.Allows(id)) return ItemRefusal.None;
+            return filter.Unlisted;
+        }
+        foreach (var id in yield)
+            if (filter.Skip.Contains(id))
+            {
+                item = id;
+                return ItemRefusal.Skipped;
+            }
+        return ItemRefusal.None;
+    }
+
     /// <summary>The template's kind alone (0.2.16's rule).</summary>
     private static bool ByTemplate(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone)
     {

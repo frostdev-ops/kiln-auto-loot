@@ -25,35 +25,44 @@ internal enum SmashKind : byte
 
 internal sealed class SmashTable
 {
-    private volatile Dictionary<Guid, SmashKind> _byTemplate;
+    // the kinds and the trees' yields, swapped together
+    private sealed record Content(Dictionary<Guid, SmashKind> Kinds, Dictionary<Guid, IReadOnlyList<uint>> TreeYields);
 
-    private SmashTable(Dictionary<Guid, SmashKind> byTemplate) => _byTemplate = byTemplate;
+    private volatile Content _content;
+
+    private SmashTable(Dictionary<Guid, SmashKind> byTemplate) => _content = new(byTemplate, []);
 
     /// <summary>A new table with nothing in it (each Data gets its own, filled once the game data is read).</summary>
     public static SmashTable Empty => new([]);
 
-    public static SmashTable FromKinds(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds)
+    public static SmashTable FromKinds(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds,
+        IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null)
     {
         var t = Empty;
-        t.Fill(kinds);
+        t.Fill(kinds, treeYields);
         return t;
     }
 
-    /// <summary>Replaces the whole content.</summary>
-    public void Fill(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds)
+    /// <summary>Replaces the whole content: the kinds, and what each tree gives (<see cref="Core.Classification.TreeYields"/>).</summary>
+    public void Fill(IEnumerable<KeyValuePair<Guid, SmashKind>> kinds, IEnumerable<KeyValuePair<Guid, IReadOnlyList<uint>>>? treeYields = null)
     {
         var map = new Dictionary<Guid, SmashKind>();
         foreach (var (g, k) in kinds) map[g] = k;
-        _byTemplate = map;
+        var yields = new Dictionary<Guid, IReadOnlyList<uint>>();
+        if (treeYields is not null) foreach (var (g, y) in treeYields) yields[g] = y;
+        _content = new(map, yields);
     }
 
-    public IReadOnlyDictionary<Guid, SmashKind> All => _byTemplate;
+    public IReadOnlyDictionary<Guid, SmashKind> All => _content.Kinds;
 
-    public int Count => _byTemplate.Count;
+    public int Count => _content.Kinds.Count;
 
-    public bool TryGet(Guid template, out SmashKind kind) => _byTemplate.TryGetValue(template, out kind);
+    public bool TryGet(Guid template, out SmashKind kind) => _content.Kinds.TryGetValue(template, out kind);
 
-    public int CountOf(SmashKind kind) => _byTemplate.Values.Count(k => k == kind);
+    public int CountOf(SmashKind kind) => _content.Kinds.Values.Count(k => k == kind);
+
+    /// <summary>What a tree gives when it is brought down (item ids); empty when it is not known.</summary>
+    public IReadOnlyList<uint> TreeYield(Guid template) => _content.TreeYields.TryGetValue(template, out var y) ? y : [];
 
     /// <summary>Test fixtures: lines "guid&lt;TAB&gt;kind&lt;TAB&gt;name"; '#' starts a comment line; an unknown kind or a
     /// bad GUID skips the line.</summary>

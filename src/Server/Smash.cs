@@ -37,6 +37,10 @@
 //     id both have SpawnTime 0, so the kept answer may be the one before's (review of 0.2.17).
 //     The first time furniture in reach is left for that reason (or, without kiln.build, because "Also buildable
 //     furniture" is off) the player's game is told once per world session (Notice; it shows each notice once ever).
+//   - a tree is judged by what it gives as well (0.2.24, SmashRules.TreeLeft): the game hands a felled tree's wood, resin
+//     and twigs straight to whoever brought it down, past the skip list, so a tree that would give a skipped item stays
+//     standing, as a bush or crop the skip list leaves (with the only list or gather focus: one that gives nothing they
+//     take). Counted (TreesLeft) and noted once per player, template and reason like the furniture left.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -103,6 +107,10 @@ internal sealed class Smash
 
     internal SightTally Sights;
 
+    /// <summary>Trees the player's item filter left standing since the world started, one per look (0.2.24; counted as
+    /// the loot loop counts a bush its yield leaves): the counter log's smashTreesLeft=.</summary>
+    internal long TreesLeft;
+
     /// <summary>The first look of a world that line of sight could not answer (the check's reason, null when not
     /// known): LootServer's kiln.log line, once per world.</summary>
     public Action<string?>? FirstUnknown { get; set; }
@@ -158,7 +166,8 @@ internal sealed class Smash
 
     /// <summary>Told why nothing or a prop is left (the debug log while counterLog is on): the player, the template (null:
     /// the whole pass) and the reason. Once each time a player enters a save zone, and once per player, template and
-    /// reason in a world session for furniture players can build that the switch or a nearby base leaves standing.</summary>
+    /// reason in a world session for furniture players can build that the switch or a nearby base leaves standing, and for
+    /// a tree the item filter leaves (0.2.24).</summary>
     public Action<EntityId, Guid?, string>? Skipped { get; set; }
 
     public const string InSaveZoneNote = "in a base (a Flame Altar's safe zone): nothing is smashed while you stand there";
@@ -204,13 +213,16 @@ internal sealed class Smash
         _noted.Clear();
         _told.Clear();
         Sights = default;
+        TreesLeft = 0;
         _unknownSaid = false;
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
     /// Does nothing when auto loot (s.Looting, F9) or s.Smash is off or the limits forbid it. Only targets the player can
-    /// see are hit where line of sight decides, else only those inside the height window (heightAbove / heightBelow).</summary>
-    public void Run(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits)
+    /// see are hit where line of sight decides, else only those inside the height window (heightAbove / heightBelow).
+    /// <paramref name="filter"/>: the player's skip list, only list and gather focus (PlayerLoot.Filter); a tree that
+    /// would give what it leaves stays standing (SmashRules.TreeLeft). Null: no tree is left for its yield.</summary>
+    public void Run(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null)
     {
         _passes.Remove(player.Value);
         LastRun = default;
@@ -233,7 +245,7 @@ internal sealed class Smash
         }
         PruneTries(now);
         var pass = new Pass(_world.Within(_candidates, position, sw.Radius), now);   // nearest first
-        Slice(player, position, pass, s, sw, table, now);
+        Slice(player, position, pass, s, sw, table, now, filter);
         if (!pass.Done) _passes[player.Value] = pass;
     }
 
@@ -271,6 +283,23 @@ internal sealed class Smash
             Tell(player, SmashNotice.BuildablesOff);
     }
 
+    /// <summary>Why the item filter leaves a tree (SmashRules.TreeLeft), for the counter log's "smash: ... left" line.</summary>
+    private string TreeLeftNote(ItemRefusal refusal, uint item, bool yieldUnknown) => refusal switch
+    {
+        ItemRefusal.Skipped => $"a tree that gives {ItemName(item)} (on the skip list): not cut down, as a felled tree's yield goes straight to you",
+        ItemRefusal.NotFocus => yieldUnknown
+            ? "a tree whose yield is not known: not cut down while the gather focus is on"
+            : "a tree that gives nothing the gather focus takes: not cut down",
+        _ => yieldUnknown
+            ? "a tree whose yield is not known: not cut down with the only list"
+            : "a tree that gives nothing on the only list: not cut down",
+    };
+
+    private string ItemName(uint item) =>
+        Data?.Items is { } items && items.TryGet(item, out var row) && (row.English.Length > 0 ? row.English : row.Internal) is { Length: > 0 } name
+            ? name
+            : item.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     private void Note(EntityId player, Guid template, string why)
     {
         if (Skipped is null || _noted.Count >= MaxNotes || !_noted.Add((player.Value, template, why))) return;
@@ -299,7 +328,7 @@ internal sealed class Smash
     /// <summary>The next server step of the player's unfinished pass, tick thread; the switches, the limits and the save
     /// zone are checked again, the radius and the height window from <paramref name="position"/> (where the player is
     /// now), and a pass a second old gives way to the next one.</summary>
-    public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits)
+    public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null)
     {
         if (!_passes.TryGetValue(player.Value, out var pass)) return;
         var now = _nowMs();
@@ -310,14 +339,15 @@ internal sealed class Smash
             LastRun = default;
             return;
         }
-        Slice(player, position, pass, s, sw, Table, now);
+        Slice(player, position, pass, s, sw, Table, now, filter);
         if (pass.Done) _passes.Remove(player.Value);
     }
 
     /// <summary>One server step of a pass: from where it stopped, nearest first, until it has its 4, the list ends, the
     /// step's RunBudgetMicros are spent (all players together) or the step's rays are (smashing's share or the game's
     /// budget: then it stops at that target, to ask again).</summary>
-    private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now)
+    private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now,
+        ItemFilter? filter)
     {
         bool? near = null;
         bool NearBuildZone() => near ??= _world.NearBuildZone(player);
@@ -387,6 +417,18 @@ internal sealed class Smash
             {
                 NoteLeft(player, target.Template, kind, sw, from, near, NearBuildZone);
                 continue;
+            }
+            if (kind == SmashKind.Tree)
+            {
+                var yield = table.TreeYield(target.Template);
+                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped);
+                if (refusal != ItemRefusal.None)
+                {
+                    TreesLeft++;
+                    ProbeTrace.Note(e, $"smash: tree left by the item filter ({refusal}{(skipped != 0 ? $", item {skipped}" : "")})");
+                    Note(player, target.Template, TreeLeftNote(refusal, skipped, yield.Count == 0));
+                    continue;
+                }
             }
             if (!MayHit(target, now)) continue;
             // out of reach now (a pass that goes on after the player moved, or the radius was lowered): no ray for it

@@ -515,8 +515,8 @@ internal sealed class LootServer(Data data)
             _smash.Hit = _config.Value.CounterLog ? (t, kind, sw) => SmashLine(entity, t, kind, sw) : null;
             _smash.Skipped = _config.Value.CounterLog ? SmashLeftLine : null;
             var started = LootLoop.StopwatchMicros();
-            if (due) _smash.Run(entity, at, state.Settings, _config.Value.Limits);
-            else _smash.Resume(entity, at, state.Settings, _config.Value.Limits);
+            if (due) _smash.Run(entity, at, state.Settings, _config.Value.Limits, state.Filter);
+            else _smash.Resume(entity, at, state.Settings, _config.Value.Limits, state.Filter);
             var spent = LootLoop.StopwatchMicros() - started;
             if (spent > LootLoop.SlowStepMicros && _loop.SlowLineDue(now))
             {
@@ -539,7 +539,8 @@ internal sealed class LootServer(Data data)
         _diag?.Write($"smash: player {player} hit {Spawn.Template(t.Template)?.Name ?? t.Template.ToString()} as " +
                      $"{SmashTable.WordOf(kind)} (stones {B(sw.Stones)}, buildables {B(sw.Buildables)}, trees {B(sw.Trees)}, hives {B(sw.Hives)})");
 
-    /// <summary>counterLog: why a pass smashed nothing (a save zone) or left a buildable prop, once each (Smash.Skipped).</summary>
+    /// <summary>counterLog: why a pass smashed nothing (a save zone) or left a buildable prop or a tree the item filter
+    /// leaves (0.2.24), once each (Smash.Skipped).</summary>
     private void SmashLeftLine(EntityId player, Guid? template, string why) =>
         _diag?.Write(template is { } g
             ? $"smash: player {player} left {Spawn.Template(g)?.Name ?? g.ToString()}: {why}"
@@ -602,7 +603,7 @@ internal sealed class LootServer(Data data)
         var c = _loop.Counters;
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
-        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text());
+        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft}");
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
 

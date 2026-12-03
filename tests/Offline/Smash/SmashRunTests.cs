@@ -22,9 +22,15 @@ public sealed class SmashRunTests
     private static readonly EntityId Player = new(1);
     private static readonly WorldPosition Origin = new(0, 0, 0);
 
-    private static SmashTable Table() => SmashTable.Parse(new StringReader(
+    // 0.2.24: what the trees give (item ids): TTree logs, twigs and resin; TPalm palm wood; TTreeUnknown nothing known
+    private static readonly Guid TPalm = new("00000000-0000-0000-0000-00000000a008");
+    private static readonly Guid TTreeUnknown = new("00000000-0000-0000-0000-00000000a009");
+    private const uint Logs = 722268629, Twigs = 1798662696, Resin = 4109728689, PalmWood = 2955233340;
+
+    private static SmashTable Table() => SmashTable.FromKinds(SmashTable.Parse(new StringReader(
         $"# test\n{TSmash}\tsmash\tA\n{TShared}\tshared\tB\n{TStone}\tstone\tC\n{TTree}\ttree\tD\n{THive}\tbeehive\tE\n" +
-        $"{TStoneShared}\tstone-shared\tF\n{THiveShared}\tbeehive-shared\tG\n"));
+        $"{TStoneShared}\tstone-shared\tF\n{THiveShared}\tbeehive-shared\tG\n{TPalm}\ttree\tH\n{TTreeUnknown}\ttree\tI\n")).All,
+        new Dictionary<Guid, IReadOnlyList<uint>> { [TTree] = [Logs, Twigs, Resin], [TPalm] = [PalmWood] });
 
     private sealed class FakeWorld : ISmashWorld
     {
@@ -508,4 +514,131 @@ public sealed class SmashRunTests
         Assert.Equal(wasSmashable ? 0 : 1, _world.Hits.Count);
     }
 
+
+    // ---- 0.2.24, IamSky009: with "Cut down trees" on, the skip list was ignored. The game hands a felled tree's yield
+    // straight to whoever brought it down, so Logs, Twigs and Resin on the skip list still came. A tree is now judged as a
+    // bush or crop: one skipped item in its yield leaves the whole tree.
+
+    private static ItemFilter Filter(FilterMode mode = FilterMode.Skip, uint[]? skip = null, uint[]? only = null, uint focus = 0) =>
+        new(mode, new IgnoreList("", ItemTable.Empty()).WithIds(skip ?? []),
+            new IgnoreList("", ItemTable.Empty()).WithIds(only ?? []), focus);
+
+    private static PersonalSettings Felling() => S(x => x.FellTrees = true);
+
+    private void RunWith(ItemFilter filter, PersonalSettings? s = null)
+    {
+        _smash.BeginStep(1);
+        _smash.Run(Player, Origin, s ?? Felling(), new ServerLimits(), filter);
+    }
+
+    [Fact]
+    public void A_tree_whose_yield_holds_a_skipped_item_is_not_cut_down()
+    {
+        var notes = Notes();
+        var tree = _world.Add(TTree, 2);
+        RunWith(Filter(skip: [Resin]));   // one of its three items is enough, as for a bush
+        Assert.DoesNotContain(_world.Hits, h => h.Target == tree);
+        Assert.Equal(1, _smash.TreesLeft);
+        var (template, why) = Assert.Single(notes);
+        Assert.Equal(TTree, template);
+        Assert.Contains($"gives {Resin} (on the skip list)", why);   // the item's name, its id without an item table
+        Assert.Contains("not cut down", why);
+    }
+
+    [Fact]
+    public void A_tree_that_gives_nothing_skipped_is_still_cut_down()
+    {
+        var oak = _world.Add(TTree, 2);
+        var palm = _world.Add(TPalm, 3);
+        RunWith(Filter(skip: [Logs, Twigs, Resin]));   // the player's list: the palm gives none of them
+        Assert.Contains(_world.Hits, h => h.Target == palm);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == oak);
+        _now += 1000;
+        _world.Hits.Clear();
+        RunWith(Filter());                               // nothing on the skip list: every tree comes down
+        Assert.Contains(_world.Hits, h => h.Target == oak);
+    }
+
+    [Fact]
+    public void A_tree_whose_yield_is_not_known_is_cut_down_in_skip_mode_as_an_unknown_harvest_is_taken()
+    {
+        var tree = _world.Add(TTreeUnknown, 2);
+        RunWith(Filter(skip: [Logs]));
+        Assert.Contains(_world.Hits, h => h.Target == tree);
+        Assert.Equal(0, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void Without_fell_trees_the_skip_list_changes_nothing_for_other_props()
+    {
+        var barrel = _world.Add(TSmash, 2);
+        var tree = _world.Add(TTree, 3);
+        RunWith(Filter(skip: [Logs]), S());   // fellTrees off: the tree was never a target
+        Assert.Contains(_world.Hits, h => h.Target == barrel);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == tree);
+        Assert.Equal(0, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void Gather_focus_passes_over_the_skip_list_and_fells_only_trees_that_give_the_focus_item()
+    {
+        var notes = Notes();
+        var oak = _world.Add(TTree, 2);
+        var palm = _world.Add(TPalm, 3);
+        var unknown = _world.Add(TTreeUnknown, 4);
+        RunWith(Filter(skip: [Logs, Resin], focus: Logs));   // as a bush under focus: the skip list does not count
+        Assert.Contains(_world.Hits, h => h.Target == oak);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == palm);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == unknown);   // a picking filter needs a known yield
+        Assert.Equal(2, _smash.TreesLeft);
+        Assert.Contains(notes, n => n.Template == TPalm && n.Why.Contains("gather focus"));
+        Assert.Contains(notes, n => n.Template == TTreeUnknown && n.Why.Contains("not known"));
+    }
+
+    [Fact]
+    public void Only_mode_fells_only_trees_that_give_something_on_the_only_list()
+    {
+        var notes = Notes();
+        var oak = _world.Add(TTree, 2);
+        var palm = _world.Add(TPalm, 3);
+        var unknown = _world.Add(TTreeUnknown, 4);
+        RunWith(Filter(FilterMode.Only, skip: [Twigs], only: [Resin]));   // the skip list does not count in Only mode
+        Assert.Contains(_world.Hits, h => h.Target == oak);               // resin is on the only list: the whole tree
+        Assert.DoesNotContain(_world.Hits, h => h.Target == palm);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == unknown);
+        Assert.Contains(notes, n => n.Template == TPalm && n.Why.Contains("only list"));
+    }
+
+    [Fact]
+    public void A_tree_left_by_the_filter_is_noted_once_but_counted_each_pass()
+    {
+        var notes = Notes();
+        _world.Add(TTree, 2);
+        _world.Add(TTree, 3);
+        RunWith(Filter(skip: [Logs]));
+        _now += 1000;
+        RunWith(Filter(skip: [Logs]));
+        Assert.Single(notes);               // once per player, template and reason, like the furniture notes
+        Assert.Equal(4, _smash.TreesLeft);  // two trees, two passes
+        Assert.Empty(_world.Hits);
+        _smash.Stop();
+        Assert.Equal(0, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void A_pass_that_goes_on_in_the_next_step_keeps_the_filter()
+    {
+        _world.InspectCostMicros = global::KilnAutoLoot.Server.Smash.RunBudgetMicros;   // one look per step
+        _world.Add(TUnknown, 1);
+        var tree = _world.Add(TTree, 2);
+        RunWith(Filter(skip: [Logs]));
+        Assert.True(_smash.Pending(Player));
+        for (var i = 0; i < 3 && _smash.Pending(Player); i++)
+        {
+            _smash.BeginStep(1);
+            _smash.Resume(Player, Origin, Felling(), new ServerLimits(), Filter(skip: [Logs]));
+        }
+        Assert.DoesNotContain(_world.Hits, h => h.Target == tree);
+        Assert.Equal(1, _smash.TreesLeft);
+    }
 }

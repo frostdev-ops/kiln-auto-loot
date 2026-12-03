@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.24
+- **"Cut down trees" now listens to your skip list.** The game hands everything a felled tree gives (logs, twigs,
+  resin) straight to whoever brought it down, so with Logs, Twigs or Resin on your skip list they still landed in your
+  bag. Now a tree, stump or log that would give anything on your skip list stays standing, the same way a bush or crop
+  with a skipped harvest is left alone. Trees that give nothing you skip come down as before.
+- **With "Only" chosen**, only trees that give something on your only list come down; with F11 gather focus on, only
+  trees that give the focused item.
+- With the counter log on, `kiln-auto-loot.log` gets a `smash:` line for each kind of tree left this way, saying which
+  item kept it standing.
+- Thanks to IamSky009 for the report.
+
 ## 0.2.23
 - **Put the Skipped note where you want it, in the size you want.** F8 > Filters, under "Note when something is
   skipped", now has "Skipped note: place and size". Pick a corner of your screen on the small screen picture (top
