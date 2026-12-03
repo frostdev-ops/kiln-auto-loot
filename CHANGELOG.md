@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.23
+- **Put the Skipped note where you want it, in the size you want.** F8 > Filters, under "Note when something is
+  skipped", now has "Skipped note: place and size". Pick a corner of your screen on the small screen picture (top
+  left, top right, bottom left or bottom right), then move it away from that corner with the two sliders, or press
+  "Move on screen" and drag a sample note with the mouse to any spot: it is saved when you let go. The Size slider
+  makes the note's text, bar and box smaller or bigger (50 % to 200 %). "Reset position" puts it back where Kiln
+  shows its notes. The note always stays fully on your screen, at any resolution and UI scale.
+- **Nothing changes until you pick a place.** By default the note is Kiln's own, where Kiln shows its other notes,
+  exactly as in 0.2.22. Only the Skipped note moves; the other notes (inventory full, auto loot on or off) stay with
+  Kiln's. Your choice is saved in your own game (`kiln/config/kiln-auto-loot-popup-client.json`), for every world and
+  server, and is not part of a profile.
+- Thanks to HadToRegister for asking for it.
+
 ## 0.2.22
 - **Closed doors now count for "Only what I can see".** Line of sight only saw terrain and building blocks, so Auto
   Loot took (and smashed) things behind a closed door. With Kiln 0.2.0-dev.32.12 or newer on the server (your own game

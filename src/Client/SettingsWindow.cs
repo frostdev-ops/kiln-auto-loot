@@ -7,7 +7,8 @@
 // game's; the World page is editable when this game hosts and read-only (from the server's answer) when joined. Under
 // a personal setting the server applies differently, it says what the server uses. While "Loot corpses only" is on, the
 // settings it decides (SettingCatalog.CorpsesOnlyDecides) are greyed out under a short note, showing the player's own
-// values, which stay saved and cannot be changed until it is off again.
+// values, which stay saved and cannot be changed until it is off again. Under "Note when something is skipped", folded
+// away: where the Skipped note shows and how big (0.2.23, SkippedPopup).
 // Render thread (Draw); Open/Close from the key handlers (main thread).
 using System.Globalization;
 using Kiln;
@@ -22,7 +23,7 @@ internal sealed record WindowKeys(Func<string> Menu, Func<string> Toggle, Func<s
     Func<IEnumerable<string>> Fixed);
 
 internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys keys, FocusNotes focus,
-    Action<Net.CommandKind> command, SalvagePanel salvage, SightRayOverlay sightRays)
+    Action<Net.CommandKind> command, SalvagePanel salvage, SightRayOverlay sightRays, SkippedPopup popup)
 {
     private static readonly Color Orange = new(255, 166, 77);
     private static readonly Color OnGreen = new(140, 220, 150);
@@ -44,6 +45,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     private int? _stackDrag;
     private string _stackText = "";
     private bool _stackTextActive;
+    private PopupSettings? _popupEdit;      // a slider of the Skipped note's place is held: saved when let go
 
     public bool IsOpen => _window?.Open ?? false;
 
@@ -69,6 +71,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             _worldDrag.Clear();
             _stackDrag = null;
             _stackTextActive = false;
+            _popupEdit = null;
             _ignore.Reset();
             _only.Reset();
             _carry.Reset();
@@ -77,7 +80,11 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         _window.Show();
     }
 
-    public void Close() => _window?.Hide();
+    public void Close()
+    {
+        popup.SetMoving(false);
+        _window?.Hide();
+    }
 
     /// <summary>Opens the window (if closed) for the Salvage tab's confirm of the marked gear.</summary>
     public void OpenSalvageConfirm()
@@ -351,6 +358,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             ui.Tooltip(T("debugSightRaysHelp"));
             if (sightRays.SaveError is { } error) ui.TextWrapped(error);
         }
+        if (spec.Key == "skipNotice") DrawPopupPlace(ui, fs);
         // 0.2.8: the height window is the fallback where line of sight does not decide
         if (spec.Key == "heightBelow" && link.Info is { LineOfSight: true } && _edit.VisibleOnly)
             ui.TextWrapped(T("heightFallbackOnly"));
@@ -424,6 +432,166 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     {
         var (w, h) = ui.MeasureText(text);
         ui.DrawText(UiLayer.Window, it.MinX + (it.Width - w) / 2f, it.MinY + (it.Height - h) / 2f, text, ValueText);
+    }
+
+    // ---------------------------------------------------------------- the Skipped note's place and size (0.2.23)
+
+    /// <summary>Where the Skipped note shows and how big, folded away under its switch: Kiln's place (the default) or a
+    /// corner picked on a small picture of the screen (the note's spot drawn in it), the distance from that corner and
+    /// the size on sliders (greyed out at Kiln's place), Move on screen (drag a sample note) and Reset position. Every
+    /// change is in use at once; a slider is saved when let go.</summary>
+    private void DrawPopupPlace(UiDraw ui, float fs)
+    {
+        if (!ui.CollapsingHeader(T("popupHeading") + "###popupPlace")) return;
+        var place = (_popupEdit ?? popup.Current).Normalized();
+        var own = place.Own;
+        var moving = popup.Moving;
+
+        if (Choice(ui, T("popupDefault") + "###popupDefault", !own)) PickCorner(place, PopupCorner.Default);
+        ui.Tooltip(T("popupDefaultHelp"));
+        DrawCorners(ui, fs, place);
+
+        // the distance from the corner and the size: only with a corner (Kiln's place keeps Kiln's own)
+        var right = PopupLayout.Right(place.Corner);
+        var bottom = PopupLayout.Bottom(place.Corner);
+        var edit = place.Clone();
+        var x = edit.OffsetX;
+        var (xMoved, xDone) = PopupSlider(ui, fs, "##offsetX", ref x, 0, PopupLayout.MaxOffset, Percent(x),
+            T(right ? "popupFromRight" : "popupFromLeft"), T("popupOffsetHelp"), own);
+        var y = edit.OffsetY;
+        var (yMoved, yDone) = PopupSlider(ui, fs, "##offsetY", ref y, 0, PopupLayout.MaxOffset, Percent(y),
+            T(bottom ? "popupFromBottom" : "popupFromTop"), T("popupOffsetHelp"), own);
+        float size = edit.Size;
+        var (sizeMoved, sizeDone) = PopupSlider(ui, fs, "##size", ref size, PopupLayout.MinSize, PopupLayout.MaxSize,
+            Percent(MathF.Round(size / 5f) * 5f), T("popupSize"), T("popupSizeHelp"), own);
+        if (own && (xMoved || yMoved || sizeMoved))
+        {
+            edit.OffsetX = MathF.Round(x, 1);
+            edit.OffsetY = MathF.Round(y, 1);
+            edit.Size = (int)(MathF.Round(size / 5f) * 5f);
+            _popupEdit = edit.Normalized();
+        }
+        if ((xDone || yDone || sizeDone) && _popupEdit is { } done)
+        {
+            _popupEdit = null;
+            popup.Commit(done);
+        }
+        if (_popupEdit is { } held) popup.Preview(held);   // drawn (with the sample note) while the slider is held
+        if (!own) Muted(ui, T("popupPickFirst"));
+
+        if (ui.Button(T(moving ? "popupMoveDone" : "popupMove") + "###popupMove")) popup.SetMoving(!moving);
+        ui.Tooltip(T("popupMoveHelp"));
+        ui.SameLine();
+        if (ui.Button(T("popupReset") + "###popupReset"))
+        {
+            _popupEdit = null;
+            popup.SetMoving(false);
+            popup.Commit(place.ResetPosition());
+        }
+        ui.Tooltip(T("popupResetHelp"));
+        if (moving) ui.Text(OnGreen, T("popupMoveHint"));
+        if (popup.SaveError is { } error) ui.TextWrapped(error);
+    }
+
+    private void PickCorner(PopupSettings place, PopupCorner corner)
+    {
+        _popupEdit = null;
+        popup.Commit(new PopupSettings { Corner = corner, Size = place.Size });   // right in the corner: no offsets
+    }
+
+    private static string Percent(float v) => MathF.Round(v, 1).ToString("0.#", CultureInfo.InvariantCulture) + " %";
+
+    /// <summary>The corner picker: a small picture of the screen with the note's spot in it and a button in each corner
+    /// (the chosen one in the accent colour).
+    /// Without kiln.ui's layout calls: one button per corner in a row.</summary>
+    private void DrawCorners(UiDraw ui, float fs, PopupSettings place)
+    {
+        PopupCorner[] corners = [PopupCorner.TopLeft, PopupCorner.TopRight, PopupCorner.BottomLeft, PopupCorner.BottomRight];
+        if (!ui.HasLayout)
+        {
+            foreach (var corner in corners)
+            {
+                if (corner != PopupCorner.TopLeft) ui.SameLine();
+                if (Choice(ui, T("popupCorner." + corner) + "###" + corner, place.Corner == corner)) PickCorner(place, corner);
+            }
+            return;
+        }
+        var screenW = ui.Width > 0 ? ui.Width : 16f;
+        var screenH = ui.Height > 0 ? ui.Height : 9f;
+        var mw = fs * 12f;
+        var mh = mw * Math.Clamp(screenH / screenW, 0.4f, 1f);
+        var start = ui.Cursor;
+        ui.Space(mw, mh);
+        var area = ui.LastItem;
+        var after = ui.Cursor;
+        var p = ui.Palette;
+        var s = ui.Scale;
+        ui.DrawRect(UiLayer.Window, area.MinX, area.MinY, area.MaxX, area.MaxY, p.FrameBackground, 4 * s);
+        ui.DrawRect(UiLayer.Window, area.MinX, area.MinY, area.MaxX, area.MaxY, p.Border, 4 * s, Math.Max(1, s));
+        if (place.Own)
+        {
+            // the note's spot, as Layout puts a sample note on this screen
+            var text = NoticeText.For(NoticeKind.LeftBehind, T("popupSampleItem"), keys.Menu(), _german, Texts.Get) ?? "";
+            Span<PopupBox> box = stackalloc PopupBox[1];
+            if (PopupLayout.Layout(place, screenW, screenH, s, [ui.MeasureText(text)], box) == 1)
+            {
+                var b = box[0];
+                ui.DrawRect(UiLayer.Window, area.MinX + b.X0 / screenW * mw, area.MinY + b.Y0 / screenH * mh,
+                    area.MinX + b.X1 / screenW * mw, area.MinY + b.Y1 / screenH * mh, p.Accent.WithAlpha(200), 2 * s);
+            }
+        }
+        var cw = fs * 1.8f;
+        var ch = fs * 1.1f;
+        var pad = fs * 0.35f;
+        foreach (var corner in corners)
+        {
+            ui.SetCursor(start.X + (PopupLayout.Right(corner) ? mw - pad - cw : pad),
+                start.Y + (PopupLayout.Bottom(corner) ? mh - pad - ch : pad));
+            if (Choice(ui, "###corner" + corner, place.Corner == corner, cw, ch)) PickCorner(place, corner);
+            ui.Tooltip(T("popupCorner." + corner) + "\n" + T("popupCornerHelp"));
+        }
+        ui.SetCursor(after.X, after.Y);
+    }
+
+    /// <summary>A button that shows whether it is the one chosen (in the look's accent colour).</summary>
+    private static bool Choice(UiDraw ui, string label, bool chosen, float width = 0, float height = 0)
+    {
+        if (!chosen) return ui.Button(label, width, height);
+        var accent = ui.Palette.Accent;
+        using (ui.PushColor(UiColorSlot.Button, accent))
+        using (ui.PushColor(UiColorSlot.ButtonHovered, accent))
+            return ui.Button(label, width, height);
+    }
+
+    /// <summary>A slider with its value drawn over it, then the label; greyed out and unchanged while
+    /// <paramref name="enabled"/> is false. Returns (changed, released).</summary>
+    private static (bool Changed, bool Released) PopupSlider(UiDraw ui, float fs, string id, ref float v, float min, float max,
+        string shown, string label, string help, bool enabled)
+    {
+        var before = v;
+        bool changed;
+        UiItem it;
+        using (enabled ? default : ui.PushColor(UiColorSlot.SliderGrab, ui.Palette.TextMuted))
+        {
+            ui.NextItemWidth(fs * 10f);
+            if (ui.HasLayout)
+                using (ui.PushColor(UiColorSlot.Text, Clear)) changed = ui.Slider(id, ref v, min, max);
+            else changed = ui.Slider(id, ref v, min, max);
+            it = ui.LastItem;
+        }
+        if (!enabled)
+        {
+            v = before;   // shown, never changed
+            changed = false;
+        }
+        v = Math.Clamp(v, min, max);
+        if (ui.HasLayout) Centered(ui, it, shown);
+        ui.Tooltip(help);
+        ui.SameLine();
+        if (enabled) ui.Text(label);
+        else ui.TextDisabled(label);
+        ui.Tooltip(help);
+        return (changed, enabled && it.Deactivated);
     }
 
     // ---------------------------------------------------------------- world settings and limits

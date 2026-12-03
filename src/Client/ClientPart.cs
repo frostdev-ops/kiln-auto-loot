@@ -2,7 +2,8 @@
 // The player's game: the F8 window, the F9 key, the profile keys (next profile, no key by default; one per profile
 // when set), the gather focus key (F11), the notices, and telling the server when a game window is open.
 // The parts: SettingsLink (the settings file and the handoff to the server part),
-// SettingsWindow + IgnoreEditor (drawing), and the pure rules in KeyActions, WindowSignal, StackField, Notices.
+// SettingsWindow + IgnoreEditor (drawing), SkippedPopup (the Skipped note in the player's corner, 0.2.23), and the
+// pure rules in KeyActions, WindowSignal, StackField, Notices.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
@@ -21,6 +22,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private readonly ToastBook _toasts = new(new WallClock());
     private SeenNotices? _seenNotices;   // the one-time smash notices shown so far (Start)
     private SettingsWindow? _window;
+    private SkippedPopup? _popup;
     private KeyBinding? _menuKey, _toggleKey, _nextProfileKey, _focusKey, _salvageKey;
     private const string SalvageKeyId = "kiln-auto-loot.salvage";
     private SalvagePanel? _salvage;
@@ -52,8 +54,10 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         _link.Start(AutoLootMod.ModContext?.DataDirectory ?? ".", () => Texts.Get("profileMine", German));
         _seenNotices = new SeenNotices(AutoLootMod.ModContext?.DataDirectory ?? ".");
         _salvage = new SalvagePanel(data, SendSalvage, ServerHasSalvage);
+        _popup = new SkippedPopup(() => _window?.IsOpen ?? false, _link.Post, SampleNote);
+        _popup.Start();
         _window = new SettingsWindow(data, _link, new WindowKeys(() => MenuKeyName, () => ToggleKeyName,
-            () => NextProfileKeyName, () => FocusKeyName, () => FixedKeyNames), _focus, SendCommand, _salvage, sightRays);
+            () => NextProfileKeyName, () => FocusKeyName, () => FixedKeyNames), _focus, SendCommand, _salvage, sightRays, _popup);
         _link.PersonalChanged += _window.Reload;
         _link.ProfilesChanged += SyncProfileKeys;
         _link.ProfileSwitched += ToastProfile;
@@ -116,6 +120,8 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         if (_window is not null) _link.PersonalChanged -= _window.Reload;
         _window?.Dispose();
         _window = null;
+        _popup?.Stop();
+        _popup = null;
         _link.Stop();
     }
 
@@ -321,8 +327,22 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
             return;
         }
         string? name = m.Kind == NoticeKind.LeftBehind && data.Items.TryGet(m.ItemId, out var row) ? ItemTable.DisplayOf(row, german) : null;
-        if (NoticeText.For(m.Kind, name, MenuKeyName, german, Texts.Get) is { } text)
-            Toast(text, m.Kind == NoticeKind.InventoryFull ? ToastKind.Warning : ToastKind.Info);
+        if (NoticeText.For(m.Kind, name, MenuKeyName, german, Texts.Get) is not { } text) return;
+        var kind = m.Kind == NoticeKind.InventoryFull ? ToastKind.Warning : ToastKind.Info;
+        // the Skipped note in the player's corner (0.2.23); at the default place Kiln's toast, as before
+        if (m.Kind == NoticeKind.LeftBehind && _popup is { Own: true } popup)
+        {
+            if (_toasts.ShouldShow(text)) popup.Show(text, kind);
+            return;
+        }
+        Toast(text, kind);
+    }
+
+    /// <summary>The sample note of Move on screen: a Skipped note as the player would read it.</summary>
+    private string SampleNote()
+    {
+        var german = German;
+        return NoticeText.For(NoticeKind.LeftBehind, Texts.Get("popupSampleItem", german), MenuKeyName, german, Texts.Get) ?? "";
     }
 
     /// <param name="dedupe">server notices: not again while the same one is on screen (Notices.cs).</param>

@@ -90,7 +90,8 @@ notes run in each player's game.
 - Every change is saved at once and takes effect at once, except switching the whole mod off and on (that needs the
   world to start again).
 - Your own settings are in `kiln/config/kiln-auto-loot-client.json` (the active profile), your profiles in
-  `kiln/data/kiln-auto-loot/profiles.json`, the world's settings in `kiln-auto-loot-server.json`.
+  `kiln/data/kiln-auto-loot/profiles.json`, the world's settings in `kiln-auto-loot-server.json`. Where the Skipped
+  note shows and how big (F8 > Filters) is in `kiln/config/kiln-auto-loot-popup-client.json`.
 - When you host, the World tab sets the stack size, the backpack cheat and the limits for your players. On a dedicated
   server those come from the server's file, and the server can cap what each player chooses (the window shows it).
 - Players who join without the mod get the server's default settings.
