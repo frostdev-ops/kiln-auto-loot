@@ -46,7 +46,7 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
     /// cutSkipped, so a tree with a skipped item comes down only while its drops are held).</summary>
     public bool Covers(EntityId player) => _on.ContainsKey(player);
 
-    /// <summary>Once per step per player (LootServer.SmashStep): whether the choice is in effect for them now
+    /// <summary>Once per step per player (LootServer.SyncPickupHolds): whether the choice is in effect for them now
     /// (SmashRules.CutsSkippedTrees, once their own settings or the world's defaults apply). Going off, or a new filter
     /// while on, asks again about everything held for them.</summary>
     public void Set(PlayerLoot player, bool on)
@@ -69,6 +69,16 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
 
     /// <summary>The player left the world: nothing of theirs to ask again.</summary>
     public void Left(EntityId player) => _on.Remove(player);
+
+    /// <summary>The mod unloads while the world may keep running: forget our choices before reopening every receiver's
+    /// exposures. Another mod may still listen for pickups, so removing our subscription alone need not release them.</summary>
+    public void ReleaseAll()
+    {
+        if (_on.Count == 0) return;
+        var players = _on.Keys.ToArray();
+        _on.Clear();
+        foreach (var player in players) Reevaluate(player);
+    }
 
     /// <summary>The world stops: every hold goes with it.</summary>
     public void Clear()

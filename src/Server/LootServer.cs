@@ -139,6 +139,7 @@ internal sealed class LootServer(Data data)
     public void Stop()
     {
         if (!_started) return;
+        _hold.ReleaseAll();   // the world and other mods' pickup listeners can outlive this mod
         StopWorld("the mod unloads");
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
@@ -460,6 +461,7 @@ internal sealed class LootServer(Data data)
         if (!_enabled) return;
         try
         {
+            SyncPickupHolds();   // setting/filter changes must release refusals even if looting or smashing faults
             if (_looting) _loop.Step();
             var step = tick.Step;
             Salvage(s => s.Tick(step));
@@ -520,8 +522,11 @@ internal sealed class LootServer(Data data)
             if (_clock.NowMs >= _nextHeldLine) HeldLine();
             return;
         }
-        Salvage(s => s.Looted(e.Receiver, e.GroundEntity));
+        PickupLooted(e);
     }
+
+    // Keep the existing capture on the allowed path: C# otherwise allocates it even on a refused pickup's early return.
+    private void PickupLooted(ItemPickingUpEvent e) => Salvage(s => s.Looted(e.Receiver, e.GroundEntity));
 
     /// <summary>kiln.log, at most once a minute while walk-over pickups are refused: the last one and how many since.</summary>
     private void HeldLine()
@@ -573,6 +578,17 @@ internal sealed class LootServer(Data data)
         return works;
     }
 
+    /// <summary>Sync every player's pickup rule before any failure-prone loot or smash work, so a failed game read or
+    /// another player's failed smash cannot prevent a changed choice/filter from reopening remembered refusals.</summary>
+    private void SyncPickupHolds()
+    {
+        if (_loop is null || _config is null) return;
+        var limits = _config.Value.Limits;
+        var holdWorks = HoldWorks();
+        foreach (var (entity, state) in _loop.Players)
+            _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
+    }
+
     // SmashStep's players in this step, in turn order (kept to spare a list a step)
     private readonly List<(EntityId Entity, PlayerLoot State)> _smashOrder = [];
 
@@ -584,15 +600,12 @@ internal sealed class LootServer(Data data)
         if (_loop is null || _config is null) return;
         var now = _clock.NowMs;
         var limits = _config.Value.Limits;
-        var holdWorks = HoldWorks();
         _smashOrder.Clear();
         foreach (var (entity, state) in _loop.Players) _smashOrder.Add((entity, state));
         var first = _smash.BeginStep(_smashOrder.Count);
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
-            // 0.2.25: "Trees with skipped items: Cut down" follows the player's settings and filter every step
-            _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
             var due = now >= state.NextSmashMs;
             if (!due && !_smash.Pending(entity)) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings

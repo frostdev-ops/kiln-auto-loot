@@ -225,6 +225,106 @@ public sealed class PickupHoldTests
     }
 }
 
+public sealed class PickupHandlerReviewTests
+{
+    private const uint Twigs = 1798662696;
+    private const System.Reflection.BindingFlags PrivateInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+
+    private static void Set(LootServer server, string name, object value) =>
+        typeof(LootServer).GetField(name, PrivateInstance)!.SetValue(server, value);
+
+    private static T Get<T>(LootServer server, string name) =>
+        (T)typeof(LootServer).GetField(name, PrivateInstance)!.GetValue(server)!;
+
+    private static T Handler<T>(LootServer server, string name) where T : Delegate =>
+        typeof(LootServer).GetMethod(name, PrivateInstance)!.CreateDelegate<T>(server);
+
+    private static PlayerLoot Player(uint id) => new(new EntityId(id), new FakeClock())
+    {
+        Filter = ItemFilter.SkipOnly(new IgnoreList("", ItemTable.Empty()).WithIds([Twigs])),
+    };
+
+    private static ItemPickingUpEvent Pickup(EntityId receiver) => new(new DecisionId(1, 1),
+        new EventEntityKey(receiver.Value, false, 0, 1, 1, 1),
+        new EventEntityKey(100, false, 0, 2, 0, 0), new ItemId(Twigs), 1, null, 1);
+
+    [Fact]
+    public void The_real_refused_pickup_handler_allocates_nothing_without_a_log_line()
+    {
+        var server = new LootServer(new Data());
+        var player = Player(16);
+        Get<PickupHold>(server, "_hold").Set(player, true);
+        Set(server, "_nextHeldLine", long.MaxValue);
+        var handle = Handler<Action<ItemPickingUpEvent>>(server, "OnPickingUp");
+        for (var i = 0; i < 1000; i++) handle(Pickup(player.Entity));
+        var events = Enumerable.Range(0, 1000).Select(_ => Pickup(player.Entity)).ToArray();
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var e in events) handle(e);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.All(events, e => Assert.True(e.Canceled));
+        Assert.Equal(0, allocated);
+    }
+
+    [Fact]
+    public void Unloading_the_mod_asks_again_even_if_another_pickup_listener_keeps_the_world_running()
+    {
+        var server = new LootServer(new Data());
+        var asked = new List<EntityId>();
+        var hold = new PickupHold(asked.Add);
+        var a = Player(16);
+        var b = Player(17);
+        hold.Set(a, true);
+        hold.Set(b, true);
+        Assert.True(hold.Holds(a.Entity, Twigs));
+        Assert.True(hold.Holds(b.Entity, Twigs));
+        Set(server, "_hold", hold);
+        Set(server, "_started", true);
+        Set(server, "_running", true);
+
+        server.Stop();
+
+        Assert.False(hold.Any);
+        Assert.Equal([a.Entity, b.Entity], asked);
+    }
+
+    [Fact]
+    public void Turning_the_choice_off_releases_pickups_even_when_the_loot_step_throws()
+    {
+        var data = new Data();
+        var clock = new FakeClock();
+        var attempts = 0;
+        var loop = new LootLoop(new LootServerTests.FakeGame(), clock, data, (_, _) => { }, _ => { }, () =>
+        {
+            attempts++;
+            throw new InvalidOperationException("a game read failed");
+        });
+        var player = loop.Join(new EntityId(16));
+        loop.SetPersonal(player.Entity, new PersonalSettings { FellTrees = true, TreesWithSkipped = SkippedTrees.CutDown });
+        var asked = new List<EntityId>();
+        var hold = new PickupHold(asked.Add);
+        hold.Set(player, true);
+        loop.SetPersonal(player.Entity, new PersonalSettings { FellTrees = true });
+        var server = new LootServer(data);
+        var config = (ModConfig<ServerSettings>)Activator.CreateInstance(typeof(ModConfig<ServerSettings>), PrivateInstance,
+            binder: null, args: [null, "pickup-review", ConfigKind.Server], culture: null)!;
+        Set(server, "_config", config);
+        Set(server, "_loop", loop);
+        Set(server, "_hold", hold);
+        Set(server, "_running", true);
+        Set(server, "_enabled", true);
+        Set(server, "_looting", true);
+        var tick = Handler<TickHandler>(server, "OnTick");
+
+        tick(default);
+
+        Assert.Equal(1, attempts);
+        Assert.False(hold.Any);
+        Assert.Equal([player.Entity], asked);
+    }
+}
+
 public sealed class TreesWithSkippedSettingTests
 {
     [Fact]
