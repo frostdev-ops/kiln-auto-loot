@@ -214,6 +214,33 @@ public sealed class PickupHoldTests
     }
 
     [Fact]
+    public void A_player_without_the_choice_does_not_read_or_classify_the_drop()
+    {
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var drop = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        var hold = new PickupHold(_ => { });
+        hold.Set(rig.Loop.Players[rig.Player], true);
+
+        Assert.False(LootServer.HoldsCollected(rig.Loop, hold, new EntityId(99), drop.Id));
+        Assert.Equal(0, rig.Game.InspectCalls);
+    }
+
+    [Fact]
+    public void Containers_corpses_and_harvest_plants_are_not_collected_drops()
+    {
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var hold = new PickupHold(_ => { });
+        hold.Set(rig.Loop.Players[rig.Player], true);
+        foreach (var template in new[] { LoopRig.Chest, LoopRig.Corpse, LoopRig.Bush, LoopRig.FogNest, LoopRig.Goat })
+        {
+            var target = rig.Game.Add(template, 1, LoopRig.OfferInv);
+            Assert.False(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, target.Id));
+        }
+        Assert.False(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, new EntityId(9999)));
+        Assert.Equal(0, hold.Held);
+    }
+
+    [Fact]
     public void Judging_a_walk_over_pickup_allocates_nothing()
     {
         var a = Player(16, Filter(skip: [Twigs, Resin]));
@@ -304,6 +331,72 @@ public sealed class PickupHandlerReviewTests
 
         Assert.All(events, e => Assert.True(e.Canceled));
         Assert.Equal(0, allocated);
+    }
+
+    private static LootEvent Collected(EntityId player, EntityId drop, uint offer = 0, bool bypass = true,
+        bool injected = false)
+    {
+        var e = new LootEvent();
+        foreach (var (name, value) in new (string, object)[]
+                 { ("Guest", player), ("Host", drop), ("OfferId", offer), ("BypassInteraction", bypass),
+                   ("LootAll", true), ("Injected", injected) })
+            typeof(LootEvent).GetProperty(name)!.SetValue(e, value);
+        return e;
+    }
+
+    [Fact]
+    public void The_real_collected_drop_handler_does_not_allocate_a_closure_per_refusal()
+    {
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var drop = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        var server = new LootServer(rig.Data);
+        Set(server, "_loop", rig.Loop);
+        Get<PickupHold>(server, "_hold").Set(rig.Loop.Players[rig.Player], true);
+        Set(server, "_nextHeldLine", long.MaxValue);
+        var handle = Handler<Action<LootEvent>>(server, "OnLoot");
+        for (var i = 0; i < 1000; i++) handle(Collected(rig.Player, drop.Id));
+        var events = Enumerable.Range(0, 1000).Select(_ => Collected(rig.Player, drop.Id)).ToArray();
+        var inspections = rig.Game.InspectCalls;
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        foreach (var e in events) handle(e);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.All(events, e => Assert.True(e.Canceled));
+        Assert.Equal(inspections, rig.Game.InspectCalls);   // the template is cached, not inspected each step
+        Assert.Equal(0, allocated);   // the real Kiln pickup read still allocates its small byte buffer
+    }
+
+    [Fact]
+    public void The_real_collected_drop_handler_passes_E_injected_loot_and_other_players_and_rate_limits_its_log()
+    {
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var drop = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        var server = new LootServer(rig.Data);
+        Set(server, "_loop", rig.Loop);
+        var hold = Get<PickupHold>(server, "_hold");
+        hold.Set(rig.Loop.Players[rig.Player], true);
+        var handle = Handler<Action<LootEvent>>(server, "OnLoot");
+        foreach (var e in new[] { Collected(rig.Player, drop.Id, offer: 41, bypass: false),
+                     Collected(rig.Player, drop.Id, injected: true), Collected(new EntityId(99), drop.Id),
+                     Collected(new EntityId(2000), drop.Id) })
+        {
+            handle(e);
+            Assert.False(e.Canceled);
+        }
+        var clock = Get<TickClock>(server, "_clock");
+        handle(Collected(rig.Player, drop.Id));
+        var firstLine = Get<long>(server, "_heldAtLine");
+        for (var i = 0; i < 1000; i++) handle(Collected(rig.Player, drop.Id));
+        Assert.Equal(firstLine, Get<long>(server, "_heldAtLine"));
+        Assert.Equal(60_000, Get<long>(server, "_nextHeldLine") - clock.NowMs);
+        for (var i = 0; i < 6; i++) clock.Advance(10_000);   // TickClock caps a single advance at 10 s
+        handle(Collected(rig.Player, drop.Id));
+        Assert.Equal(hold.Held, Get<long>(server, "_heldAtLine"));
+        hold.Set(rig.Loop.Players[rig.Player], false);
+        var released = Collected(rig.Player, drop.Id);
+        handle(released);
+        Assert.False(released.Canceled);
     }
 
     [Fact]
@@ -450,8 +543,12 @@ public sealed class TreesWithSkippedSettingTests
         Assert.Contains("nothing you skip flies to you", help);                  // every walk-over pickup, said plainly
         Assert.Contains("from a tree or from anything else", help);
         Assert.Contains("Needs Cut down trees", help);
+        Assert.Contains("auto-collect loose loot", help);
+        Assert.Contains("area-loot key", help);
         var de = Texts.Help("treesWithSkipped", true);
         Assert.Contains("mit E nimmst du es trotzdem", de);
+        Assert.Contains("automatisch", de);
+        Assert.Contains("Taste zum Einsammeln", de);
         Assert.Contains("Trees with skipped items", Texts.Help("fellTrees", false));
         foreach (var text in new[] { help, de, Texts.Help("fellTrees", false), Texts.Help("fellTrees", true) })
         {

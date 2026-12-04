@@ -515,6 +515,12 @@ internal sealed class LootServer(Data data)
             if (_clock.NowMs >= _nextHeldLine) HeldLine();
             return;
         }
+        LootRequested(e);
+    }
+
+    // As for OnPickingUp: keep the salvage capture out of the handler so a refused take allocates no closure.
+    private void LootRequested(LootEvent e)
+    {
         if (!_running || !_enabled || !_looting || _loop is null || !e.ByPlayer || e.Canceled) return;
         Salvage(s => s.Looted(e.Guest, e.Host));   // the player's own and Auto Loot's: gear from it may meet a rule
         if (e.Injected) return;
@@ -537,7 +543,7 @@ internal sealed class LootServer(Data data)
     /// names no item lets the game take it, as before 0.2.29.</summary>
     internal static bool HoldsCollected(LootLoop? loop, PickupHold hold, EntityId player, EntityId drop)
     {
-        if (loop is null) return false;
+        if (loop is null || !hold.Covers(player)) return false;
         try { return loop.HandPickupItem(drop) is { } item && hold.Holds(player, item); }
         catch (Exception) { return false; }   // never fault the loot event
     }
