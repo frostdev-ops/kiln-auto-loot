@@ -130,7 +130,7 @@ rules and what a dedicated server can show without a player. Everything below ne
 - [ ] F9 (auto loot off) with "Smash things around me" still on: nothing breaks around you (0.1.7 kept smashing);
       F9 again: smashing comes back.
 - [ ] Chandeliers, telescopes, showcases, doors, ladders and anything of a quest stay whole.
-- [ ] 0.2.27 "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
+- [ ] 0.2.27 (experimental; publication blocked on failed replacements and unrelated digging in the credit window) "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
       `blast mining: watching 5 of 5 blast programs and 2 of 2 explosions` and then `blast mining: ready`. Turn it on,
       throw a bomb at a dirt slope: the crater looks the same as with the switch off, and Grassland Dirt arrives with
       the "+N" popup, about one per two cells removed (stone: one per five). An explosive arrow into stone: Stone
@@ -138,7 +138,7 @@ rules and what a dedicated server can show without a player. Everything below ne
       removed m1=<cells>; gave <n>x<item>` per blast, and the counter line `blast=<taken>/<dug>/...`.
 - [ ] Switch off: a bomb digs as before and gives nothing. World page "Mining with blasts allowed" off (host): nobody's
       blasts give anything, whatever they chose. A second player without the switch: their bombs give them nothing.
-- [ ] Full bag: the blast still digs; what does not fit is lost (counter line `blastItems=<given>/<short>`).
+- [ ] Full bag: the blast still digs; what does not fit drops at the blast. `blastItems=<given>/<short>` counts bag items and items that could neither fit nor drop.
 - [ ] On a server whose user group may not edit the world or a base: a bomb there digs exactly what it dug with the
       switch off (nothing where the game refuses it) and gives only what it removed.
 

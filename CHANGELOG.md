@@ -5,8 +5,10 @@
   your bombs and explosive arrows blow out of the ground goes into your bag, as if you had dug it with your pickaxe:
   stone, dirt, ore and the other ground materials, in the game's own amounts for each material. A bit left over from
   one blast counts toward your next one.
-- **Blasts break exactly what they broke before**, no more and no less, wherever they could before. Built blocks give
-  nothing extra. What does not fit in your bag is lost.
+- **Experimental, off by default.** Blasts can be delayed or fail, and nearby digging can affect the amount given.
+  Do not enable it in shared worlds while these cases are being checked. Built blocks give nothing extra.
+- **Full bag:** the materials that do not fit drop at the blast. If the game cannot make the drop either, those items
+  are lost. Blast work is limited to 64 queued or running digs and eight new digs per server step.
 - **Off until you turn it on.** Hosts can switch it off for everyone with **Mining with blasts allowed** on the World
   page (`allowBlastMining` in `kiln-auto-loot-server.json`).
 - On a server it is the server's version that counts: the server needs 0.2.27, and each player turns the switch on in

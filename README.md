@@ -2,8 +2,8 @@
 
 Automatic looting for Enshrouded, as a [Kiln](https://github.com/frostdev-ops/kiln) mod. Walk through the world and the
 mod picks up what lies around you, empties corpses and chests, harvests plants and ripe crops, and breaks barrels and
-crates in ruins. Quest items stay where they are, your own storage is never touched, and nothing is broken inside a
-base.
+crates in ruins. Quest items stay where they are, your own storage is never touched, and automatic smashing never
+breaks anything inside a base.
 
 The looting runs on the server world: a dedicated server, or your own game while you host. So it works for every
 player on a server that runs the mod, single player and co-op alike. The settings window, the toggle key and the short
@@ -53,9 +53,10 @@ notes run in each player's game.
   trees. ("Also buildable furniture" only counts on a server whose Kiln cannot tell who placed a prop.)
 - **Bombs and explosive arrows mine** (new in 0.2.27, **Smashing** page, off until you turn it on): what your bombs and
   explosive arrows blow out of the ground goes into your bag, as your pickaxe would give it (stone, dirt, ore and the
-  other ground materials, in the game's own amounts). Blasts break exactly what they broke before; what does not fit in
-  your bag is lost. Hosts can switch it off for everyone (**Mining with blasts allowed**, World page). Thanks to Pawz
-  for the idea.
+  other ground materials, in the game's own amounts). A full bag leaves the rest on the ground at the blast.
+  **Experimental:** blasts can be delayed or fail, and nearby digging can affect the amount given. Keep it off in
+  shared worlds while these cases are being checked. Hosts can switch it off for everyone (**Mining with blasts
+  allowed**, World page). Thanks to Pawz for the idea.
 - **Bigger stacks**: every stackable item up to 9999 by default (at most 65535, 0 = the game's own sizes).
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.
@@ -140,7 +141,8 @@ Enshrouded's update of 2026-12-01 (client 27063612, dedicated server 27054986) n
 loads there but misses most loose items) and a Kiln that knows that game build (0.2.0-dev.32.8 or later in the game,
 0.2.0-dev.32.4 or later on a dedicated server).
 
-Bombs and explosive arrows mine (0.2.27) works on the server's side and was tried with Kiln 0.2.0-dev.32.16 there. Where
+Bombs and explosive arrows mine (0.2.27) works on the server's side and was tried on game server build 27094742
+with Kiln 0.2.0-dev.32.16. The blast templates and programs are read from that world's game data by name. Where
 the server's Kiln cannot follow the game's blasts, `kiln/logs/kiln.log` says so at the world's start (`blast mining:
 off in this world: ...`) and blasts give what the game gives.
 
