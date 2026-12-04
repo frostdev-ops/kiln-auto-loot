@@ -209,6 +209,17 @@ public sealed class BlastMiningTests
     }
 
     [Fact]
+    public void An_already_run_foreign_native_may_no_longer_expose_its_actual_footprint()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        // Another wrapper ran the native nearby, then restored or changed its argument variables before this observer.
+        w.Cells[10][4] = w.Cells[10][5] = Voxel.Air;
+        var changed = Call(Shot(1000), 200, true, 17) with { Decided = true };
+        m.BeforeDig(changed); m.AfterDig(changed); Finish(m);
+        Assert.Empty(w.Given);
+    }
+
+    [Fact]
     public void A_changed_footprint_counts_as_interference_instead_of_trusting_stale_arguments()
     {
         var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step();

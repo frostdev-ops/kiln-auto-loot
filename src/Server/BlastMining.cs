@@ -175,6 +175,7 @@ internal sealed class BlastMining
         {
             if (_observations.Count == 0) return;
             Interlocked.Increment(ref _seen);
+            if (call.Decided) _unknown++; // an earlier wrapper may have run at a different, now hidden footprint
             var candidates = _observations.Where(o => !o.Seen && o.Program == call.Program &&
                 o.Shot.Player.Value == call.Player && Near(o.Shot.At, call.At)).Take(2).ToArray();
             Observation? candidate = candidates.Length == 1 ? candidates[0] : null;
