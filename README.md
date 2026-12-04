@@ -23,7 +23,8 @@ notes run in each player's game.
   for at a chest.
 - **Empties containers**: corpses of defeated enemies, bosses, mini bosses and elites included (switch **Bosses and
   mini bosses** or **Elite enemies** off to loot those yourself), chests, coffins, cupboards and heaps out in the
-  world. A fresh container waits a moment before it is opened (1 s by default), so the game has time to fill in its
+  world, the trash heaps and junk piles of camps and ruins and the old tool racks of mines too (since 0.2.28; heaps
+  rigged with a bomb stay for you). A fresh container waits a moment before it is opened (1 s by default), so the game has time to fill in its
   special loot. What it takes out arrives the way the game's own loot-all brings it, with
   the "+N" popup, so mods that react to what you pick up, such as Loot Leveler, see it too. When something stays behind
   (your skip list, a quest item, a bag rule), the rest moves stack by stack, and those stacks arrive that way only with

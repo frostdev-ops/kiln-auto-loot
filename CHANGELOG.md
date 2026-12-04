@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.28
+- **Trash heaps, junk piles and old tool racks are emptied** (reported by IamSky009). The heaps you search in
+  scavenger and Vukah camps and in ruins, and the racks of old tools in mines, were never touched: the mod neither
+  opened them nor broke them, and what was inside (often flint or scrap) stayed there until you searched them
+  yourself. They now count as containers under **Chests and containers**, like cupboards and shelves: the mod
+  searches them and takes what is inside, and anything on your skip list stays in the heap. Once a heap is empty it
+  goes, as when you search it by hand.
+- **Trash heaps with a bomb in them stay.** The scavengers' rigged heaps blow up when they go, so the mod leaves those
+  to you, as it does locked chests.
+
 ## 0.2.27
 - **New switch: "Bombs and explosive arrows mine"** (F8 > Smashing, under "Your bombs and arrows"). With it on, what
   your bombs and explosive arrows blow out of the ground goes into your bag, as if you had dug it with your pickaxe:

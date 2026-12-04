@@ -61,6 +61,10 @@ rules and what a dedicated server can show without a player. Everything below ne
       corpse too). 0.2.26: elite corpses (an armoured scavenger elite) follow "Elite enemies" instead: off, they stay;
       on, they empty also with "Bosses and mini bosses" off.
 - [ ] World chests, coffins, cupboards and heaps empty; your own chests and locked chests are never touched.
+- [ ] 0.2.28 (IamSky009): a trash heap in a scavenger or Vukah camp, a junk pile in ruins and a rack of old tools in a
+      mine are searched and emptied from a distance; with one of their items on the skip list, that item stays in the
+      heap and the rest arrives. A heap rigged with a bomb (scavenger camps) is left alone and nothing blows up.
+      Standing next to one, `/autoloot near` says `chest` for it in kiln.log (the bomb heap: `not in the mod's table`).
 - [ ] Quest items (map pieces, lore scrolls, instruments, eternal ammunition, the farmer hat) stay in containers while
       "leave quest items" is on, and come along when it is off.
 - [ ] While a chest, crafting station, dialogue, the inventory, the map or the pause menu is open, nothing is taken
