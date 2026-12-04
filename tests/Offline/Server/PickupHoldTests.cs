@@ -7,6 +7,7 @@ using Kiln;
 using KilnAutoLoot.Client;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
+using KilnAutoLoot.Offline.LootServerTests;
 using KilnAutoLoot.Server;
 using Xunit;
 using Texts = KilnAutoLoot.Core.Texts;
@@ -172,6 +173,44 @@ public sealed class PickupHoldTests
         hold.Set(p, on: false);
         Assert.False(hold.Any);
         Assert.Equal(2, hold.Released);
+    }
+
+    // ------------------------------------------------- 0.2.29: the game's own collection of a loose drop (LootEvent)
+
+    [Fact]
+    public void Only_the_game_s_own_collection_of_a_loose_drop_is_judged_never_an_E_press_or_a_mod_s_loot()
+    {
+        // the action sequence's take (auto-collect loose loot, the area-loot key): offer 0, bypassInteraction set
+        Assert.True(PickupHold.GameCollects(injected: false, byPlayer: true, offerId: 0, bypassInteraction: true));
+        // E (the interaction's game event): its offer id, bypassInteraction clear
+        Assert.False(PickupHold.GameCollects(injected: false, byPlayer: true, offerId: 41, bypassInteraction: false));
+        Assert.False(PickupHold.GameCollects(injected: false, byPlayer: true, offerId: 41, bypassInteraction: true));
+        Assert.False(PickupHold.GameCollects(injected: false, byPlayer: true, offerId: 0, bypassInteraction: false));
+        // a loot a mod sends (Auto Loot's own takes too) has the same flags, and is Injected
+        Assert.False(PickupHold.GameCollects(injected: true, byPlayer: true, offerId: 0, bypassInteraction: true));
+        // not a player's (a chest or a villager receiving)
+        Assert.False(PickupHold.GameCollects(injected: false, byPlayer: false, offerId: 0, bypassInteraction: true));
+    }
+
+    [Fact]
+    public void A_collected_drop_is_held_by_its_own_item_or_its_template_s_and_only_for_a_player_with_the_choice()
+    {
+        // the loop's fixture: Twigs = 1 (skipped), Apple = 6; LoopRig.Twig is a ground pickup whose template gives Twigs
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        rig.Game.UpdatedBuild();
+        var placed = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 0);      // the world's: its template's Twigs
+        var dropped = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);     // a fell's drop carrying Twigs
+        var apple = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 6);       // carrying an apple: not skipped
+        var hold = new PickupHold(_ => { });
+        Assert.False(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, dropped.Id));   // nobody has the choice
+        hold.Set(rig.Loop.Players[rig.Player], on: true);
+        Assert.True(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, placed.Id));
+        Assert.True(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, dropped.Id));
+        Assert.False(LootServer.HoldsCollected(rig.Loop, hold, rig.Player, apple.Id));
+        Assert.False(LootServer.HoldsCollected(rig.Loop, hold, new EntityId(99), dropped.Id));   // another player
+        Assert.False(LootServer.HoldsCollected(null, hold, rig.Player, dropped.Id));             // no world
+        Assert.Equal(2, hold.Held);
+        Assert.Equal((rig.Player, 1u, ItemRefusal.Skipped), hold.Last);
     }
 
     [Fact]

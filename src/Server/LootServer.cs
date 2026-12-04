@@ -503,9 +503,18 @@ internal sealed class LootServer(Data data)
 
     /// <summary>The player's own LootEvent (E pressed or held): never canceled, whatever the player's switches say (a
     /// single press of E and the hold-E sweep look the same here, and what a player takes by hand is theirs to take).
-    /// Noted for gather focus only. Pre, tick thread.</summary>
+    /// Noted for gather focus only. The game's own collection of a loose drop near the player (auto-collect loose loot,
+    /// the area-loot key: PickupHold.GameCollects) is refused when the player has "Trees with skipped items: Cut down" in
+    /// effect and their filter leaves the item (0.2.29), as a walk-over pickup is. Pre, tick thread.</summary>
     private void OnLoot(LootEvent e)
     {
+        if (_hold.Any && !e.Canceled && PickupHold.GameCollects(e.Injected, e.ByPlayer, e.OfferId, e.BypassInteraction) &&
+            HoldsCollected(_loop, _hold, e.Guest, e.Host))
+        {
+            e.Cancel();
+            if (_clock.NowMs >= _nextHeldLine) HeldLine();
+            return;
+        }
         if (!_running || !_enabled || !_looting || _loop is null || !e.ByPlayer || e.Canceled) return;
         Salvage(s => s.Looted(e.Guest, e.Host));   // the player's own and Auto Loot's: gear from it may meet a rule
         if (e.Injected) return;
@@ -521,6 +530,16 @@ internal sealed class LootServer(Data data)
                 Log?.Error(ex, "Kiln Auto Loot: noting a take by hand failed");
             }
         }
+    }
+
+    /// <summary>Whether PickupHold refuses the game's collection of <paramref name="drop"/> for <paramref name="player"/>:
+    /// the drop's item as a take by hand reads it (its own, or its template's on the updated game). A read that fails or
+    /// names no item lets the game take it, as before 0.2.29.</summary>
+    internal static bool HoldsCollected(LootLoop? loop, PickupHold hold, EntityId player, EntityId drop)
+    {
+        if (loop is null) return false;
+        try { return loop.HandPickupItem(drop) is { } item && hold.Holds(player, item); }
+        catch (Exception) { return false; }   // never fault the loot event
     }
 
     /// <summary>Items arrived in a player's inventory: confirms a pending hand take (gather focus). Tick thread.</summary>

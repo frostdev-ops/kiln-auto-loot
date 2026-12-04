@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: MIT
 // 0.2.25 (IamSky009's idea): "Trees with skipped items: Cut down, leave skipped items on the ground".
-// A tree Auto Loot brings down drops what it gives as loose pickups 2-5 m away, and the game's walk-over pickup flies
-// them to a player standing close (lab 2026-12-03, dev32/out/autoloot-0224/fellground-lab): that, not the felling, is
-// what put skipped wood in the bag. While a player has the choice in effect (SmashRules.CutsSkippedTrees), Kiln's
-// ItemPickingUpEvent (kiln.decisions, events.pickup) is canceled for every item that player's filter leaves, by the loot
-// loop's own rule (ItemFilter.Check: the skip list, the only list, the gather focus), so it stays on the ground. Taking
-// it by hand (E: LootEvent, an interaction pickup) is never refused.
+// A tree Auto Loot brings down drops what it gives as loose pickups 2-5 m away (lab 2026-12-03,
+// dev32/out/autoloot-0224/fellground-lab), and the game collects loose pickups near a player by itself: that, not the
+// felling, is what put skipped wood in the bag. While a player has the choice in effect (SmashRules.CutsSkippedTrees),
+// the game's own collection of every item that player's filter leaves, by the loot loop's own rule (ItemFilter.Check:
+// the skip list, the only list, the gather focus), is refused, so it stays on the ground. Taking it by hand (E) is never
+// refused. The game collects in two ways (static reading of client 27093864 and server 27094742), both refused:
+// - 0.2.29, the one tree drops take: the game's "auto-collect loose loot" option (read on the server from the player's
+//   input), or the area-loot key held. The player's action sequence pulls a drop within 1.75 m (3.5 m with the key) and
+//   at 0.5 m sends a LootInteractionEvent with offer 0 and bypassInteraction set; Kiln posts it as a LootEvent
+//   (GameCollects) that LootServer.OnLoot cancels. An E press always names its offer and never sets bypassInteraction;
+//   loots a mod sends are Injected. The game sends it again every step while the drop is that close (refused again, no
+//   memory), and lets the drop fall back when the player moves out of range. Tree drops carry an interaction offer, so
+//   the walk-over program below never sees them: 0.2.25-0.2.28 held them there only, and nothing was ever held.
+// - the walk-over program (loot_pickup_in_range: drops without an interaction offer): Kiln's ItemPickingUpEvent
+//   (kiln.decisions, events.pickup), canceled the same way.
 // Every walk-over pickup of such an item is refused, not only a tree's: the event names the receiver, the drop entity,
 // the item, the amount and where it lies, and no origin. A drop the game spawns has no spawn serial; its template would
 // take a Spawn.Inspect per event (a native call that allocates), and even then the loose wood, twig and resin pickups
@@ -15,8 +24,8 @@
 // player (or auto loot, smashing or felling does, or Loot corpses only comes on) and when their filter changes (settings,
 // gather focus), what was held is asked again at once (Decisions.ReevaluatePickup through the reevaluate callback), so
 // the game's next attempt follows the new rule.
-// Tick thread only. Holds runs once per sampled walk-over pickup: no allocation, no throw, and with nobody's choice in
-// effect nothing but the Any check.
+// Tick thread only. Holds runs once per sampled walk-over pickup or collected drop: no allocation, no throw, and with
+// nobody's choice in effect nothing but the Any check.
 using Kiln;
 using KilnAutoLoot.Core;
 
@@ -88,7 +97,14 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
         Last = default;
     }
 
-    /// <summary>One walk-over pickup (ItemPickingUpEvent, Pre): true = refuse it (Cancel), so the item stays on the
+    /// <summary>A LootEvent that is the game's own collection of a loose drop near a player (0.2.29): the action
+    /// sequence's LootInteractionEvent with offer 0 and bypassInteraction set, not sent by a mod. An E press (the
+    /// interaction's game event) always carries its offer id and leaves bypassInteraction clear.</summary>
+    public static bool GameCollects(bool injected, bool byPlayer, uint offerId, bool bypassInteraction) =>
+        !injected && byPlayer && offerId == 0 && bypassInteraction;
+
+    /// <summary>One walk-over pickup (ItemPickingUpEvent, Pre) or collected drop (a LootEvent that
+    /// <see cref="GameCollects"/>, Pre): true = refuse it (Cancel), so the item stays on the
     /// ground. Only for a receiver the choice is in effect for, and only an item their filter leaves (the loot loop's
     /// ItemFilter.Check: skip list, only list, gather focus); an item id of 0 (not known) is let through.</summary>
     public bool Holds(EntityId receiver, uint item)
