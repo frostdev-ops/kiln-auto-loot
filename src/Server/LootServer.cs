@@ -45,6 +45,12 @@ internal sealed class LootServer(Data data)
     private readonly TickClock _clock = new();
     private readonly Smash _smash = new(data);
     private readonly PickupHold _hold = new(ReevaluatePickup);   // 0.2.25: "Trees with skipped items: Cut down"
+    private readonly PullHold _pulls = new();                      // 0.2.30: and what it holds is not pulled either
+    private readonly PullHold.IWorld _pullWorld = new KilnPullWorld();
+    private IDisposable? _pullBinding;                              // the program, bound for one world
+    private Func<EntityId, uint?>? _pullItemOf;                     // the loop's HandPickupItem, made once per world
+    private bool _pullFaultSaid;
+    private long _nextPullErrorLog;
     private BlastMining? _blast;                                    // 0.2.27: bombs and explosive arrows mine
     private readonly List<uint> _blastPlayers = [];                // SyncBlastPlayers' list (kept to spare one a step)
     private readonly List<EventSubscription> _subscriptions = [];
@@ -142,6 +148,7 @@ internal sealed class LootServer(Data data)
     {
         if (!_started) return;
         _hold.ReleaseAll();   // the world and other mods' pickup listeners can outlive this mod
+        ReleasePulls();       // and the pickups kept from their pull: other players' auto-collect takes them again
         StopWorld("the mod unloads");
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
@@ -312,6 +319,7 @@ internal sealed class LootServer(Data data)
         loop.Moved = move => Salvage(s => s.MovedIn(move));
         _blast ??= new BlastMining(KeyLine);
         KeyLine(_blast.Start());   // 0.2.27: the game's blast programs watched, or why not
+        KeyLine(StartPulls(loop));   // 0.2.30: held drops kept from their pull, or why not
         loop.SalvageMark = () => _salvage?.HistoryMark;
         foreach (var p in _loop.Players.Keys) SendInfo(p);
         try { StatusLines.Add(Status, StatusId); }
@@ -334,6 +342,7 @@ internal sealed class LootServer(Data data)
         }
         _looting = false;
         _hold.Clear();
+        StopPulls();
         _blast?.Stop();
         _holdWorksSaid = null;
         _nextHeldLine = _heldAtLine = 0;
@@ -484,6 +493,7 @@ internal sealed class LootServer(Data data)
         try
         {
             SyncPickupHolds();   // setting/filter changes must release refusals even if looting or smashing faults
+            if (_looting) PullStep();   // before the step: a pickup tagged in the last one is released in the next
             if (_looting) _loop.Step();
             var step = tick.Step;
             Salvage(s => s.Tick(step));
@@ -636,6 +646,68 @@ internal sealed class LootServer(Data data)
             _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
     }
 
+    /// <summary>A world's start, with looting on (tick thread): binds the mod's system program (kiln.programs.json) that
+    /// adds AreaLootOverride to the pickups PullHold keeps from their pull, when kiln.world can run it and the game lays
+    /// both area-loot components out as Kiln.Game's types say. Any failure leaves 0.2.29's behaviour: the game still pulls
+    /// held drops, and their collection is still refused. The kiln.log line says which.</summary>
+    private string StartPulls(LootLoop loop)
+    {
+        StopPulls();
+        if (!Capabilities.Is("kiln.world") || !Capabilities.Is("world.find"))
+            return PullHold.WorksLine(false, !Capabilities.Is("kiln.world") ? $"kiln.world: {Capabilities.Why("kiln.world")}"
+                : $"world.find: {Capabilities.Why("world.find")}");
+        string? why;
+        try { why = Ecs.WhyNot<Ecs.AreaLoot>() ?? Ecs.WhyNot<Ecs.AreaLootOverride>(); }
+        catch (Exception e) { why = e.Message; }
+        if (why is not null) return PullHold.WorksLine(false, $"the game's area-loot components are not as Kiln knows them: {why}");
+        try { _pullBinding = EcsPrograms.Bind(PullHold.ProgramKey, _pulls.Run); }
+        catch (Exception e) { return PullHold.WorksLine(false, $"the mod's program is not bound: {e.Message}"); }
+        _pullItemOf = loop.HandPickupItem;
+        return PullHold.WorksLine(true, null);
+    }
+
+    /// <summary>A world's stop (tick thread): unbinds the program and forgets every kept pickup.</summary>
+    private void StopPulls()
+    {
+        var binding = _pullBinding;
+        _pullBinding = null;
+        _pullItemOf = null;
+        _pulls.Clear();
+        _pullFaultSaid = false;
+        try { binding?.Dispose(); }
+        catch (Exception e) { Log?.Warn($"Kiln Auto Loot: unbinding the program that keeps held drops in place: {e.Message}"); }
+    }
+
+    /// <summary>The mod unloads in a running world: every override it set is cleared before the program goes.</summary>
+    private void ReleasePulls()
+    {
+        if (!_running || _pullBinding is null) return;
+        try { _pulls.ReleaseAll(_pullWorld); }
+        catch (Exception e) { Log?.Warn($"Kiln Auto Loot: clearing the overrides on held drops at unload: {e.Message}"); }
+    }
+
+    /// <summary>Once per tick, after SyncPickupHolds and before the loot loop: PullHold's step. Never faults the tick; a
+    /// failure is logged at most once a minute and the loop goes on.</summary>
+    private void PullStep()
+    {
+        if (_pullBinding is null || _pullItemOf is null) return;
+        try
+        {
+            _pulls.Step(_pullWorld, _hold, _pullItemOf, _clock.NowMs);
+            if (_pulls.Fault is { } fault && !_pullFaultSaid)
+            {
+                _pullFaultSaid = true;
+                KeyLine(PullHold.WorksLine(false, fault));
+            }
+        }
+        catch (Exception e)
+        {
+            if (_clock.NowMs < _nextPullErrorLog) return;
+            _nextPullErrorLog = _clock.NowMs + 60_000;
+            Log?.Error(e, "Kiln Auto Loot: keeping held drops from their pull failed this step");
+        }
+    }
+
     /// <summary>Once per step: the players blast mining is in effect for (their switch and the server's, once their own
     /// settings or the world's defaults apply), then the observations queued by explosions since the last step (BlastMining).
     /// Before the loot loop; none of this can change or hold back a blast's dig.</summary>
@@ -781,6 +853,7 @@ internal sealed class LootServer(Data data)
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
         _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}" +
+                     $" pullStopped={_pulls.Stopped} pullAgain={_pulls.Again} pullRestored={_pulls.Restored} pullKept={_pulls.Count} pullAdded={_pulls.Added} pullRuns={_pulls.Runs}" +
                      (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastConflicts={b.Conflicts} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }

@@ -11,7 +11,8 @@
 //   at 0.5 m sends a LootInteractionEvent with offer 0 and bypassInteraction set; Kiln posts it as a LootEvent
 //   (GameCollects) that LootServer.OnLoot cancels. An E press always names its offer and never sets bypassInteraction;
 //   loots a mod sends are Injected. The game sends it again every step while the drop is that close (refused again, no
-//   memory), and lets the drop fall back when the player moves out of range. Tree drops carry an interaction offer, so
+//   memory). A refusal leaves the drop pulled: it followed the player in a pile (0.2.30: PullHold now stops the pull
+//   before it starts, and the refusal stays as the fallback). Tree drops carry an interaction offer, so
 //   the walk-over program below never sees them: 0.2.25-0.2.28 held them there only, and nothing was ever held.
 // - the walk-over program (loot_pickup_in_range: drops without an interaction offer): Kiln's ItemPickingUpEvent
 //   (kiln.decisions, events.pickup), canceled the same way.
@@ -116,6 +117,12 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
         Last = (receiver, item, why);
         return true;
     }
+
+    /// <summary>Whether <paramref name="receiver"/>'s filter leaves <paramref name="item"/> while the choice is in effect
+    /// for them: <see cref="Holds"/> without counting (PullHold asks it each step for drops the game pulls, and again for
+    /// those it keeps in place). An item id of 0 (not known) is not left.</summary>
+    public bool Leaves(EntityId receiver, uint item) =>
+        item != 0 && _on.TryGetValue(receiver, out var on) && on.Player.Filter.Check(item) != ItemRefusal.None;
 
     private void Reevaluate(EntityId player)
     {
