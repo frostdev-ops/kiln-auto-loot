@@ -72,7 +72,9 @@ public class TextsTests
         Assert.Contains("kiln-auto-loot-server.json", Texts.Get("defaultsNote", false));
         // 0.2.27: blast mining says what it gives and that blasts break what they broke before, in plain words
         Assert.Contains("as your pickaxe does", Texts.Help("blastMining", false));
-        Assert.Contains("exactly what they broke before", Texts.Help("blastMining", false));
+        Assert.Contains("Experimental", Texts.Help("blastMining", false));
+        Assert.Contains("ground", Texts.Help("blastMining", false));
+        Assert.Contains("Noch im Test", Texts.Help("blastMining", true));
         Assert.Contains("Spitzhacke", Texts.Help("blastMining", true));
         Assert.Contains("Off by default", Texts.Help("blastMining", false));
         Assert.Equal("smashing", Texts.SectionOf("blastMining"));

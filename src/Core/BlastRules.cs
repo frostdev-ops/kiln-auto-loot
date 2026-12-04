@@ -12,8 +12,9 @@
 // player, which removes the cells and gives nothing. The template has no other part (no effect, no sound of its own).
 // A player's dig (the pickaxe passes the player as root) goes through the game's checks for a player's building
 // cursor and action state, and the lab showed it refused for a blast's dig (Kiln's BuildEvent: RefusedByGame), so
-// blast mining keeps the game's own no-root dig (it breaks exactly what it broke before: the same terraform template
-// runs again a step later, once the cells are read, with the same player for the game's permission check) and adds
+// blast mining replays the game's no-root dig a step later, once the cells are read, with the same player for the
+// game's permission check. Known release blockers: a failed replay loses the dig, and unrelated terrain edits during
+// the read window can be credited to it. For a successfully observed isolated dig it adds
 // what the pickaxe would give for it: per terrain material,
 // the removed matter divided by that material's cells per item from the game's terraforming registry
 // (terrainPerLootItemExchangeRate, read by Kiln.Content's voxel material catalog), the part of an item that is left
@@ -27,10 +28,10 @@ namespace KilnAutoLoot.Core;
 /// <param name="At">The dig's centre (the call's transform).</param>
 /// <param name="Range">The dig's radius in metres.</param>
 /// <param name="Damage">Damage per hardness category (soft, slightly hard, moderately hard, hard, very hard).</param>
-/// <param name="Template">The terraform template that dug (its reference: <see cref="BlastRules.Terraforms"/>).</param>
+/// <param name="Template">The terraform template that dug (its reference: <see cref="BlastCatalog"/>).</param>
 /// <param name="Rooted">The game's dig had the player as its impact root (an explosive arrow's keeps it; a bomb's
 /// terraform is its own root).</param>
-internal readonly record struct BlastShot(EntityId Player, WorldPosition At, float Range, BlastDamage Damage, uint Template, bool Rooted = false);
+internal readonly record struct BlastShot(EntityId Player, WorldPosition At, float Range, BlastDamage Damage, uint Template, bool Rooted = false, Guid TemplateGuid = default, string? TemplateName = null);
 
 /// <summary>keen::ds::impact::DamageTerraformingSetup: five sint32, 20 bytes.</summary>
 internal readonly record struct BlastDamage(int Soft, int SlightlyHard, int ModeratelyHard, int Hard, int VeryHard)
@@ -52,39 +53,6 @@ internal readonly record struct BlastDamage(int Soft, int SlightlyHard, int Mode
 
 internal static class BlastRules
 {
-    /// <summary>The game's blast terraform programs blast mining watches (server build 26430253). Several templates share
-    /// them (barrels, meteors and enemies' blasts too); only a dig that a player's bomb or explosive arrow made is ever
-    /// taken over (<see cref="Terraforms"/>), so every other blast stays the game's.</summary>
-    public static readonly IReadOnlyList<(Guid Program, string What)> Programs =
-    [
-        (new Guid("577a3e7e-5431-4e4d-8127-b001ce24ed9e"), "bombs (Terraform_Explosion_TNT_T1)"),
-        (new Guid("ac32ceae-429f-4c01-b325-80360c29a3bd"), "bombs (Terraform_Explosion_TNT_T3)"),
-        (new Guid("1c75f803-6b0e-4bc8-9a07-6b85fb8df3a8"), "bombs (Terraform_Explosion_TNT_T4)"),
-        (new Guid("b13abb4f-f665-4d89-bb02-e10684380723"), "critter crawler bombs (Terraform_Explosion_CritterCrawler_T5)"),
-        (new Guid("ea4abbf1-6174-4e23-9bd4-0ec1a2820e45"), "explosive arrows (Terraform_Explosion_Arrow_Explosive)"),
-    ];
-
-    /// <summary>The explosion programs that spawn those terraform entities (the explosion's root is the player who threw
-    /// or shot it; the terraform it spawns is its own root). Watched at their spawnEntity calls to learn whose dig is
-    /// coming.</summary>
-    public static readonly IReadOnlyList<(Guid Program, string What)> Spawners =
-    [
-        (new Guid("80a2448f-945c-45f6-8fce-9b09ed61620c"), "bomb explosions (Explosion_Player_Tool_TNT_T1/T3/T4, _CritterCrawler_T5)"),
-        (new Guid("bddf8631-6be9-462e-b1d1-f35e03cc18ad"), "explosive arrow explosions (Explosion_Player_Arrow_Explosive)"),
-    ];
-
-    /// <summary>The terraform templates of the player's bombs and explosive arrows, by the template reference the
-    /// spawnEntity call carries (the GUID's first 32 bits). Blast mining runs the same template again for the dig it
-    /// took over.</summary>
-    public static readonly IReadOnlyDictionary<uint, (Guid Template, string Name)> Terraforms = new Dictionary<uint, (Guid, string)>
-    {
-        [0x1ddb5ab5] = (new Guid("1ddb5ab5-d732-4fe3-94dd-30ffbd51c14c"), "Terraform_Explosion_TNT_T1"),
-        [0x4581dbe8] = (new Guid("4581dbe8-c841-4666-a6b8-6d9164be1b5f"), "Terraform_Explosion_TNT_T3"),
-        [0x6fe67239] = (new Guid("6fe67239-0513-4c0a-b53e-ce4a992e4b9a"), "Terraform_Explosion_TNT_T4"),
-        [0xd78415fc] = (new Guid("d78415fc-5aeb-47d3-948c-620eac671c82"), "Terraform_Explosion_CritterCrawler_T5"),
-        [0xc5f251a8] = (new Guid("c5f251a8-0e0e-459c-8572-f81c0c9bb40d"), "Terraform_Explosion_Arrow_Explosive"),
-    };
-
     /// <summary>The ImpactHierarchy (parentImpactId, rootImpactId, weaponPideId, permissionCheckId: four uint32) a bomb's
     /// dig runs again with. The game's terraform, spawned by a player's bomb explosion, has no parent, itself as root (the
     /// engine fills a zero root with the entity) and the player as permissionCheckId, with the player's faction
@@ -100,9 +68,6 @@ internal static class BlastRules
 
     /// <summary>The players' faction (FactionType.Player), as the game's blast terraform has it.</summary>
     public const byte PlayerFaction = 7;
-
-    /// <summary>A template's name for the counter log ("0x..." for one not in <see cref="Terraforms"/>).</summary>
-    public static string NameOf(uint template) => Terraforms.TryGetValue(template, out var t) ? t.Name : $"0x{template:x8}";
 
     /// <summary>The terraforming native's arguments (args[] order: Kiln's tools/impact natives --show terraforming).</summary>
     public const int ArgRoot = 0, ArgTransform = 1, ArgType = 2, ArgDamage = 3, ArgRange = 5, MinArgs = 6;
@@ -229,7 +194,7 @@ internal sealed class BlastSpawns
 
     /// <summary>The oldest recent entry at (x, y, z) within <see cref="BlastRules.SpawnTolerance"/>, taken out; Player 0
     /// when there is none.</summary>
-    public (uint Player, uint Template) Take(long x, long y, long z, long nowMs)
+    public (uint Player, uint Template) Take(long x, long y, long z, long nowMs, uint expectedPlayer = 0)
     {
         lock (_lock)
         {
@@ -237,6 +202,7 @@ internal sealed class BlastSpawns
             for (var i = 0; i < _slots.Length; i++)
             {
                 var s = _slots[i];
+                if (expectedPlayer != 0 && s.Player != expectedPlayer) continue;
                 if (s.Player == 0 || nowMs - s.Ms > BlastRules.SpawnMaxAgeMs || nowMs < s.Ms) continue;
                 if (Math.Abs(s.X - x) > BlastRules.SpawnTolerance || Math.Abs(s.Y - y) > BlastRules.SpawnTolerance ||
                     Math.Abs(s.Z - z) > BlastRules.SpawnTolerance) continue;

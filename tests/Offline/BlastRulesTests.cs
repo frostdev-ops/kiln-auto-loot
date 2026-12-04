@@ -128,19 +128,6 @@ public sealed class BlastRulesTests
     }
 
     [Fact]
-    public void Terraform_references_are_their_templates_first_32_bits()
-    {
-        Assert.Equal(5, BlastRules.Terraforms.Count);
-        foreach (var (reference, (template, name)) in BlastRules.Terraforms)
-        {
-            Assert.Equal(reference, BitConverter.ToUInt32(template.ToByteArray(), 0));
-            Assert.StartsWith("Terraform_Explosion_", name);
-            Assert.Equal(name, BlastRules.NameOf(reference));
-        }
-        Assert.Equal("0x0000002a", BlastRules.NameOf(42));
-    }
-
-    [Fact]
     public void A_bombs_dig_runs_again_with_the_player_as_its_permission_check()
     {
         var h = BlastRules.Hierarchy(16);   // lab: the game's terraform read 00000000 <self> 00000000 10000000
@@ -165,6 +152,17 @@ public sealed class BlastRulesTests
         Assert.Equal((16u, 0x1ddb5ab5u), t.Take(10 * M + M / 32, 20 * M - M / 32, 30 * M, 1100));
         Assert.Equal((0u, 0u), t.Take(10 * M, 20 * M, 30 * M, 1100));   // taken once
         Assert.False(t.Any);
+    }
+
+    [Fact]
+    public void Coincident_blasts_do_not_take_another_players_spawn()
+    {
+        var table = new BlastSpawns();
+        table.Add(0, 0, 0, 16, 1, 1000);
+        table.Add(0, 0, 0, 17, 2, 1001);
+        Assert.Equal((17u, 2u), table.Take(0, 0, 0, 1002, 17));
+        Assert.Equal((0u, 0u), table.Take(0, 0, 0, 1002, 18));
+        Assert.Equal((16u, 1u), table.Take(0, 0, 0, 1002, 16));
     }
 
     [Fact]

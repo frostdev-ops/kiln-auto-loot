@@ -623,7 +623,7 @@ internal sealed class LootServer(Data data)
 
     /// <summary>counterLog: one line per blast taken over: where, what it removed (cells per material) and what it gave.</summary>
     private void BlastLine(BlastShot b, string? why, IReadOnlyDictionary<byte, long> removed, IReadOnlyList<(uint Item, int Count)> given) =>
-        _diag?.Write($"blast: player {b.Player} {BlastRules.NameOf(b.Template)} at {b.At.X:0.00},{b.At.Y:0.00},{b.At.Z:0.00} radius {b.Range:0.0} " +
+        _diag?.Write($"blast: player {b.Player} {b.TemplateName ?? $"0x{b.Template:x8}"} at {b.At.X:0.00},{b.At.Y:0.00},{b.At.Z:0.00} radius {b.Range:0.0} " +
                      $"damage {b.Damage}: " + (why is not null ? $"not counted ({why})" :
                          $"removed {(removed.Count == 0 ? "nothing" : string.Join(" ", removed.Select(kv => $"m{kv.Key}={kv.Value / 255.0:0.0}")))}; " +
                          $"gave {(given.Count == 0 ? "nothing" : string.Join(" ", given.Select(g => $"{g.Count}x{g.Item}")))}"));

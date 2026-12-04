@@ -15,6 +15,18 @@ namespace KilnAutoLoot.Offline;
 public sealed class SettingsMigrationTests
 {
     [Fact]
+    public void Version_0226_settings_do_not_enable_blast_mining()
+    {
+        var personal = SettingsJson.Read("""{"smash":true,"bosses":false,"elites":true}""")!;
+        Assert.False(personal.BlastMining);
+        Assert.True(personal.Smash);
+        var limits = JsonSerializer.Deserialize<ServerLimits>("""{"allowSmash":false}""", SettingsRules.JsonOptions)!;
+        Assert.True(limits.AllowBlastMining);
+        Assert.False(limits.AllowSmash);
+        Assert.False(SettingsRules.Clamp(personal, limits).BlastMining);
+    }
+
+    [Fact]
     public void An_old_settings_object_carries_crops_and_plants_over()
     {
         var o = JsonNode.Parse("""{"crops": false, "plants": false, "radius": 9}""")!.AsObject();

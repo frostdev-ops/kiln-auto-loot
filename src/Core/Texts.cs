@@ -154,8 +154,8 @@ public static class Texts
             "Breaks wild bee hives in range and picks up the honey. Some hives let wasps out. Never in a base. Needs Smash things around me.",
             "Zertrümmert wilde Bienenstöcke im Radius und sammelt den Honig ein. Aus manchen kommen Wespen. In einer Basis nie. Geht nur mit „Zertrümmern“."),
         new("blastMining", "smashing", "Bombs and explosive arrows mine", "Bomben und Sprengpfeile bauen ab",
-            "Your bombs and explosive arrows give you what they blow out of the ground, as your pickaxe does: stone, dirt, ore and the other ground materials, in the game's own amounts. They still break exactly what they broke before. What does not fit in your bag is lost. Works without the other switches on this page. Off by default.",
-            "Deine Bomben und Sprengpfeile geben dir, was sie aus dem Boden sprengen, wie deine Spitzhacke: Stein, Erde, Erz und die anderen Bodenmaterialien, in den Mengen des Spiels. Dabei zerstören sie genau das, was sie schon vorher zerstört haben. Was nicht mehr in deinen Rucksack passt, geht verloren. Geht auch ohne die anderen Schalter auf dieser Seite. Standardmäßig aus."),
+            "Your bombs and explosive arrows give ground materials, as your pickaxe does. A full bag leaves the rest on the ground. Experimental: blasts can be delayed or fail. Works without the other switches on this page. Off by default.",
+            "Deine Bomben und Sprengpfeile geben dir Bodenmaterialien wie deine Spitzhacke. Was nicht in den Rucksack passt, bleibt am Boden liegen. Noch im Test: Sprengungen können verzögert werden oder ausfallen. Geht auch ohne die anderen Schalter auf dieser Seite. Standardmäßig aus."),
 
         // Filters
         new("skipList", "filters", "Skip these items", "Diese Gegenstände auslassen",

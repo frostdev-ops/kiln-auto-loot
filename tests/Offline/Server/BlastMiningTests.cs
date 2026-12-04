@@ -24,6 +24,16 @@ public sealed class BlastMiningTests
         public readonly Dictionary<int, Voxel[]> Cells = [];
         public readonly List<BlastShot> Dug = [];
         public readonly List<(EntityId Player, uint Item, int Count)> Given = [];
+        public readonly List<(uint Item, int Count, WorldPosition At)> Dropped = [];
+
+        public bool DropFails, DelayGive;
+        public Action<int>? FinishGive;
+        public bool Drop(uint item, int count, WorldPosition at)
+        {
+            if (DropFails) return false;
+            Dropped.Add((item, count, at));
+            return true;
+        }
         public string? DigFails;
         public bool Unreadable, Left;
         public int Room = int.MaxValue;   // how many items fit in the bag
@@ -33,8 +43,9 @@ public sealed class BlastMiningTests
 
         public Voxel[]? Read(CellBox box) => Unreadable ? null : Cells.TryGetValue(box.X, out var c) ? [.. c] : null;
 
-        public string? Dig(BlastShot shot)
+        public string? Dig(BlastShot shot, out EntityId entity)
         {
+            entity = new EntityId((uint)Dug.Count + 10000);
             if (DigFails is not null) return DigFails;
             Dug.Add(shot);
             var c = Cells[(int)shot.At.X];
@@ -57,7 +68,8 @@ public sealed class BlastMiningTests
             var got = Math.Min(count, Room);
             Room -= got;
             Given.Add((player, item, count));
-            given(got);
+            if (DelayGive) FinishGive = given;
+            else given(got);
         }
 
         public bool InGame(EntityId player) => !Left;
@@ -234,12 +246,13 @@ public sealed class BlastMiningTests
     }
 
     [Fact]
-    public void What_does_not_fit_in_the_bag_is_counted_short()
+    public void Overflow_that_cannot_drop_is_counted_short()
     {
         var (blast, world, _, _) = Rig();
         world.Cells[10] = Of(Dirt, 8);
         world.DigCells = 8;
         world.Room = 3;
+        world.DropFails = true;
         var s = Shot(10);
         blast.Offer(s);
         blast.Step();
@@ -258,6 +271,83 @@ public sealed class BlastMiningTests
         Assert.False(blast.Offer(Shot(999)));
         Assert.Equal(1, blast.Full);
         Assert.Equal(BlastMining.MaxPending, blast.Taken);
+    }
+
+    [Fact]
+    public void Waiting_and_running_digs_still_use_queue_capacity()
+    {
+        var (blast, world, _, _) = Rig();
+        world.Cells[10] = Of(Dirt, 1000);
+        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
+        blast.Step();   // one flying, the others waiting on its cells
+        Assert.False(blast.Offer(Shot(20)));
+    }
+
+    [Fact]
+    public void One_step_starts_at_most_eight_digs()
+    {
+        var (blast, world, _, _) = Rig();
+        for (var i = 0; i < BlastMining.MaxPending; i++)
+        {
+            world.Cells[i] = Of(Dirt, 4);
+            Assert.True(blast.Offer(Shot(i)));
+        }
+        blast.Step();
+        Assert.Equal(8, world.Dug.Count);
+    }
+
+    [Fact]
+    public void Bag_overflow_falls_at_the_blast_instead_of_being_lost()
+    {
+        var (blast, world, _, _) = Rig();
+        world.Cells[10] = Of(Dirt, 8);
+        world.DigCells = 8;
+        world.Room = 3;
+        var s = Shot(10);
+        blast.Offer(s);
+        blast.Step();
+        Ran(blast, s);
+        blast.Step();
+        blast.Step();
+        Assert.Equal((DirtItem, 1, s.At), Assert.Single(world.Dropped));
+        Assert.Equal(0, blast.Short);
+    }
+
+    [Fact]
+    public void A_give_completed_after_the_world_stopped_drops_nothing()
+    {
+        var (blast, world, _, _) = Rig();
+        world.Cells[10] = Of(Dirt, 4);
+        world.DelayGive = true;
+        var s = Shot(10);
+        blast.Offer(s);
+        blast.Step();
+        Ran(blast, s);
+        blast.Step();
+        blast.Step();
+        Assert.NotNull(world.FinishGive);
+        blast.Stop();
+        world.FinishGive(0);
+        Assert.Empty(world.Dropped);
+        Assert.Equal(0, blast.Short);
+    }
+
+    [Fact]
+    public void Finished_digs_release_capacity()
+    {
+        var (blast, world, _, _) = Rig();
+        world.Cells[10] = Of(Dirt, 4);
+        var s = Shot(10);
+        blast.Offer(s);
+        blast.Step();
+        Ran(blast, s);
+        blast.Step();
+        blast.Step();
+        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
+        Assert.False(blast.Offer(Shot(10)));
+        blast.Stop();
+        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
+        Assert.False(blast.Offer(Shot(10)));
     }
 
     [Fact]
