@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.29
+- **Skipped tree drops no longer go into your bag when you walk near them.** With **Trees with skipped items:
+  Cut down, leave skipped items on the ground** chosen, the game's own collection of loose loot could still take
+  the wood, twigs or resin you skipped. That path now follows your skip list, only list or gather focus too.
+- **The area-loot key leaves those items too.** While the choice is in effect, skipped loose items stay behind
+  whether you walk near them with the game's **auto-collect loose loot** option on or hold the **area-loot key**.
+  This applies wherever the items came from, not only trees. **Press E on an item to take it yourself.**
+- The choice is still off by default and needs auto loot, smashing and tree felling on. Your other items, chests,
+  corpses and plant harvests are unchanged. On a server, update the server to 0.2.29; the minimum Kiln version is
+  unchanged (0.2.0-dev.31.35).
+
 ## 0.2.28
 - **Trash heaps, junk piles and old tool racks are emptied** (reported by IamSky009). The heaps you search in
   scavenger and Vukah camps and in ruins, and the racks of old tools in mines, were never touched: the mod neither

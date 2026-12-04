@@ -3,6 +3,26 @@
 The offline tests (`dotnet test tests/Offline`) and the lab test mods (`tests/LabTest`, `tests/LabSmash`) cover the
 rules and what a dedicated server can show without a player. Everything below needs a real player in a real world.
 
+## 0.2.29 walk-over fix: verification scope
+
+The review and release kit use offline tests only; no game or lab server was launched for 0.2.29.
+The regression tests cover the real `OnLoot` handler's cancellation, E and injected-loot exclusions, other players,
+turning the choice off, and the shared one-minute `pickup:` log limit. They also cover pickup/template item ids,
+container and harvest targets, missing items, and avoiding per-refusal closures and reads for unaffected players.
+The fake game allocation check does not measure Kiln's own small `World.ReadBytes` pickup buffer.
+
+Static reference: Kiln 32.16 (`780a6262`), `native/services/gameplay/intercept.cpp`: a canceled loot request is
+rewritten to `DeclinedInteraction` before the game handles it, so the loot request cannot move an item. This does
+not itself clear `AreaLoot{player}` or undo the game's pull animation. The earlier game analysis says the drop is
+asked for again each step and falls back out of range; that visual/tag cleanup has not been checked in a real game
+for this release. A skipped drop may still be pulled toward the player while they stay close. E pickup and tag
+cleanup after walking away remain in-game risks, not offline-proven results. Both hosted and dedicated worlds use
+this same server handler.
+
+`pickupHeld` counts refused attempts, not unique items: area loot can raise it every server step. The mod's
+`pickup:` line is shared across all items and limited to one per minute. Kiln's own `loot declined` messages are
+Debug-level and can be per attempt when Debug/Trace logging is enabled; the normal Info level excludes them.
+
 ## Setup
 1. Back up your save (stack sizes and felled trees change it).
 2. `dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/`, then import `dist/kiln-auto-loot-<version>.zip`

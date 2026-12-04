@@ -41,7 +41,8 @@ notes run in each player's game.
   wood, twigs and resin fly to whoever stands close), unless you pick **Trees with skipped items: Cut down, leave
   skipped items on the ground** (Smashing page): then those trees come down too and what you skip stays where it
   falls. While that is chosen, nothing you skip flies to you when you walk near it, from a tree or from anything else;
-  press E to take one. A corpse that keeps a skipped item stays where it fell (the game removes a corpse
+  the game's auto-collect loose loot option and the area-loot key leave it too (fixed in 0.2.29). Press E on an item
+  to take it yourself. A corpse that keeps a skipped item stays where it fell (the game removes a corpse
   only once it is empty); `kiln/logs/kiln.log` has a `loot:` line for each corpse, chest or creature pile that kept
   something, saying what and why. Old books lying in villages and ruins stay put unless you switch **Old books** on,
   and even then not in or near a base, where they may be part of the décor.
@@ -119,9 +120,10 @@ notes run in each player's game.
 - **Felled trees** may not grow back. Try tree felling in a test world, or back up your save.
 - **Trees with skipped items: Cut down** (new in 0.2.25, off by default) changes more than trees: while you have it,
   anything on your skip list (or, with Only or the gather focus, anything you don't take) stays on the ground instead
-  of flying to you when you walk over it, wherever it came from. E still takes it. On a server whose Kiln cannot keep
-  walk-over pickups on the ground, trees with a skipped item stay standing instead (`kiln/logs/kiln.log` says which at
-  the start of each world).
+  of going into your bag when you walk over it, wherever it came from. The game's auto-collect loose loot option
+  and the area-loot key leave it too (fixed in 0.2.29); E still takes it. On a server, update the server to 0.2.29.
+  On a server whose Kiln cannot keep walk-over pickups on the ground, trees with a skipped item stay standing instead
+  (`kiln/logs/kiln.log` says which at the start of each world).
 - **Fish** (off by default): the mod grabs fish swimming free, the ones you can grab by hand while swimming
   (Shimmerfin and Lakehopper, mostly in the Veilwater Basin's lakes), within your main radius, in sight (or within the
   height window where line of sight can't be checked).
