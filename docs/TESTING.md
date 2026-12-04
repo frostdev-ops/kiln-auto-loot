@@ -1,7 +1,41 @@
 # Testing Kiln Auto Loot in the game
 
-The offline tests (`dotnet test tests/Offline`) and the lab test mods (`tests/LabTest`, `tests/LabSmash`) cover the
+The offline tests (`flock /tmp/kiln-auto-loot-build.lock dotnet test tests/Offline -p:UseSharedCompilation=false`) and the lab test mods (`tests/LabTest`, `tests/LabSmash`) cover the
 rules and what a dedicated server can show without a player. Everything below needs a real player in a real world.
+
+## 0.2.30 held-drop fix: verification scope
+
+The release kit uses the full offline suite only; no game or live server was launched for 0.2.30. The baseline had
+1,367 tests; this release has 1,373. New review regressions cover a delayed add targeting a reused entity id, cleanup
+when the pull scan throws, a warmed allocation-free mod loop, the real query adapter's buffer growth, and an unknown
+template with a runtime DoNotSave tag (not enough to qualify).
+
+Static basis: client 27093864 and server 27094742; Kiln 32.17 at `7e64d38d`. The game tags through the player's action
+sequence, reads AreaLootOverride before tagging/collecting, and releases AreaLoot when its target lacks the player
+components. The mod points that target at the pickup itself, leaving release/physics cleanup to the game. Its host-only
+system program queues AreaLootOverride at the end of the step and rechecks SpawnTime immediately before each add,
+including retries after a full buffer. Tick-thread reads/stores and worker command-buffer writes follow Kiln's APIs.
+
+The persistence guard uses **Spawn.Template(...).NeverSaved == true**, Kiln's documented template DoNotSave guarantee,
+not merely a runtime tag. Unknown metadata fails closed. Existing overrides are not claimed. Overrides are cleared to
+zero (not structurally removed) when released or unloaded; their inert component remains until the drop disappears.
+The mod's ownership bookkeeping is not saved. A process crash cannot save these never-saved pickups. A hot reload clears
+active overrides; drops carrying an inert override from before the reload are conservatively left to 0.2.29 behaviour.
+
+The scan runs only while someone has the choice in effect; existing holds are checked once a second even with nobody
+holding. It uses one complete query walk, at most one buffer-growth retry, and reusable result buffers; work and memory
+scale with live tagged/held drops, with no fixed drop limit. The warmed fake-world mod-loop test checks zero managed
+allocations. It does **not** measure native query allocations or real-server timing; new holds and buffer growth allocate.
+
+Missing reads, a layout mismatch or an unreserved program leave 0.2.29's collection refusal intact and log the reason.
+Install the complete zip, including `kiln.programs.json`, then **restart the dedicated server or hosted game's process**:
+Kiln reserves declarations before its scheduler starts. Reloading code alone cannot add a new declaration. Hosted and
+dedicated worlds use the same server-only path; joined clients do not add components.
+
+**Still unverified in a game:** hosted/dedicated visual settling, E pickup, Auto Loot taking an excluded drop, save/restart,
+unload/reload and real-server cost. In shared worlds the override belongs to the item: while its skipping player stays
+within 7 m, other players' auto-collect and area-loot key leave it too; E and Auto Loot still work. The hold is rechecked
+once a second (including when the player leaves or moves beyond 7 m). No player-run test was requested or performed.
 
 ## 0.2.29 walk-over fix: verification scope
 
@@ -25,8 +59,8 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 
 ## Setup
 1. Back up your save (stack sizes and felled trees change it).
-2. `dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/`, then import `dist/kiln-auto-loot-<version>.zip`
-   in the Kiln Launcher's Library and switch it on in your profile (Kiln 0.2.0-dev.30.6 or later).
+2. `flock /tmp/kiln-auto-loot-build.lock dotnet build -c Release -t:KilnPack -p:UseSharedCompilation=false -p:KilnPackageOutputPath=dist/`, then import `dist/kiln-auto-loot-<version>.zip`
+   in the Kiln Launcher's Library and switch it on in your profile (Kiln 0.2.0-dev.31.35 or later).
 3. Set `"counterLog": true` in `kiln-auto-loot-server.json` (it is not in the F8 window): in the Kiln Launcher, Kiln
    Auto Loot > Configs > kiln-auto-loot-server, or by hand in your profile's config folder (`kiln/config/` without a
    profile). The mod then writes its counters every 5 s to `kiln/data/kiln-auto-loot/kiln-auto-loot.log`, from the

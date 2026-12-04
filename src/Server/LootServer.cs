@@ -653,9 +653,9 @@ internal sealed class LootServer(Data data)
     private string StartPulls(LootLoop loop)
     {
         StopPulls();
-        if (!Capabilities.Is("kiln.world") || !Capabilities.Is("world.find"))
+        if (!Capabilities.Is("kiln.world") || !WorldConcurrent.IsAvailable)
             return PullHold.WorksLine(false, !Capabilities.Is("kiln.world") ? $"kiln.world: {Capabilities.Why("kiln.world")}"
-                : $"world.find: {Capabilities.Why("world.find")}");
+                : $"world.ecs_read: {Capabilities.Why("world.ecs_read")}");
         string? why;
         try { why = Ecs.WhyNot<Ecs.AreaLoot>() ?? Ecs.WhyNot<Ecs.AreaLootOverride>(); }
         catch (Exception e) { why = e.Message; }

@@ -38,8 +38,8 @@ internal sealed class PullHold
     /// <summary>The game reads and writes PullHold needs; <see cref="KilnPullWorld"/> is the real one.</summary>
     internal interface IWorld
     {
-        /// <summary>Every pickup the game pulls now (World.Find of AreaLoot).</summary>
-        IReadOnlyList<EntityId> Pulled();
+        /// <summary>Every pickup the game pulls now (a reusable AreaLoot query buffer).</summary>
+        ReadOnlySpan<EntityId> Pulled();
 
         /// <summary>The entity <paramref name="drop"/> is pulled toward (AreaLoot.playerEntityId).</summary>
         bool TryPuller(EntityId drop, out EntityId player);
@@ -47,7 +47,7 @@ internal sealed class PullHold
         /// <summary>SpawnTime, 0 when none (gone): ids are reused, a stamp tells one entity from the next.</summary>
         long Stamp(EntityId entity);
 
-        /// <summary>The game never saves it (DoNotSave).</summary>
+        /// <summary>Its template is known never to be saved (DoNotSave; unknown fails closed).</summary>
         bool NeverSaved(EntityId drop);
 
         /// <summary>It carries an AreaLootOverride (its own, or one we added).</summary>
@@ -86,9 +86,9 @@ internal sealed class PullHold
 
     private readonly Dictionary<EntityId, Kept> _kept = new();
     private readonly List<EntityId> _gone = [];
-    private readonly ConcurrentQueue<(EntityId Drop, int Gen)> _adds = new();
+    private readonly ConcurrentQueue<(EntityId Drop, long Stamp, int Gen)> _adds = new();
     private int _gen;                                   // a world's stop or the mod's unload: older adds are dropped
-    private (EntityId Drop, int Gen) _last, _carry;     // the worker's: the add handed out last, and one to retry first
+    private (EntityId Drop, long Stamp, int Gen) _last, _carry; // the worker's: last add, and one to retry first
     private bool _carrying;
     private volatile string? _fault;
     private long _runs, _added;
@@ -123,11 +123,18 @@ internal sealed class PullHold
     /// <paramref name="itemOf"/> is the item of a pickup as a take by hand reads it (LootLoop.HandPickupItem).</summary>
     public void Step(IWorld world, PickupHold hold, Func<EntityId, uint?> itemOf, long nowMs)
     {
-        if (_fault is null && hold.Any) StopPulls(world, hold, itemOf);
-        if (_kept.Count > 0 && nowMs >= _nextRestore)
+        try
         {
-            _nextRestore = nowMs + RestoreEveryMs;
-            Restore(world, hold);
+            if (_fault is null && hold.Any) StopPulls(world, hold, itemOf);
+        }
+        finally
+        {
+            // A failed scan must not keep an existing override set after its player walks away.
+            if (_kept.Count > 0 && nowMs >= _nextRestore)
+            {
+                _nextRestore = nowMs + RestoreEveryMs;
+                Restore(world, hold);
+            }
         }
     }
 
@@ -156,14 +163,14 @@ internal sealed class PullHold
             {
                 if (!world.NeverSaved(drop) || world.HasOverride(drop)) continue;
                 if (!world.Release(drop)) continue;
-                _adds.Enqueue((drop, Volatile.Read(ref _gen)));
+                _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
                 _kept[drop] = new Kept { Player = player, Stamp = stamp, Item = item, Excluded = true };
             }
             else
             {
                 // ours, cleared earlier: set it again (or add it again if it is not there)
                 if (!world.Release(drop)) continue;
-                if (!world.SetExclude(drop, true)) _adds.Enqueue((drop, Volatile.Read(ref _gen)));
+                if (!world.SetExclude(drop, true)) _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
                 k.Player = player;
                 k.Excluded = true;
             }
@@ -237,12 +244,12 @@ internal sealed class PullHold
 
     /// <summary>The worker: the next pickup to add the override to (the one the step's full buffer refused first), or
     /// false. Adds queued before a world's stop or the mod's unload are dropped.</summary>
-    internal bool NextAdd(out EntityId drop)
+    internal bool NextAdd(out EntityId drop, out long stamp)
     {
         var gen = Volatile.Read(ref _gen);
         while (true)
         {
-            (EntityId Drop, int Gen) next;
+            (EntityId Drop, long Stamp, int Gen) next;
             if (_carrying)
             {
                 next = _carry;
@@ -251,11 +258,13 @@ internal sealed class PullHold
             else if (!_adds.TryDequeue(out next))
             {
                 drop = EntityId.None;
+                stamp = 0;
                 return false;
             }
             if (next.Gen != gen) continue;
             _last = next;
             drop = next.Drop;
+            stamp = next.Stamp;
             return true;
         }
     }
@@ -278,8 +287,10 @@ internal sealed class PullHold
         if (_fault is not null) return;
         try
         {
-            while (NextAdd(out var drop))
+            while (NextAdd(out var drop, out var stamp))
             {
+                // A full command buffer can delay this for several steps. Never add to a reused id.
+                if (!context.TryReadOther<long>(drop, "SpawnTime", out var current) || current != stamp) continue;
                 if (!context.QueueAdd(drop, OverrideComponent, Exclude))
                 {
                     Full();
@@ -305,13 +316,36 @@ internal sealed class PullHold
 }
 
 /// <summary>The game's side of <see cref="PullHold"/>: World reads, and raw stores the game reads in the coming step.
-/// LootServer binds the program only with kiln.world and world.find on and both components laid out as generated.</summary>
+/// LootServer binds the program only with kiln.world and world.ecs_read on and both components laid out as generated.</summary>
 internal sealed class KilnPullWorld : PullHold.IWorld
 {
     private const string Tag = "AreaLoot";
 
-#pragma warning disable KILN121 // LootServer checks kiln.world and world.find before it binds the program; it catches the rest
-    public IReadOnlyList<EntityId> Pulled() => World.Find(Tag);
+    private readonly EntityQuery _query = new(WorldKind.Server, Tag);
+    private ConcurrentEntity[] _refs = new ConcurrentEntity[128];
+    private EntityId[] _ids = new EntityId[128];
+
+#pragma warning disable KILN121 // LootServer checks kiln.world and world.ecs_read before it binds the program; it catches the rest
+    public ReadOnlySpan<EntityId> Pulled()
+    {
+        // One complete walk, at most one retry to grow. No per-tick result array or interface enumerator.
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var found = WorldConcurrent.Query(_query, _refs);
+            if (found.Status == ReadStatus.TooSmall)
+            {
+                var size = Math.Max(found.Required, checked(_refs.Length * 2));
+                _refs = new ConcurrentEntity[size];
+                _ids = new EntityId[size];
+                continue;
+            }
+            if (found.Status != ReadStatus.Ok)
+                throw new InvalidOperationException($"the held-drop query is {found.Status}");
+            for (var i = 0; i < found.Count; i++) _ids[i] = _refs[i].Id;
+            return _ids.AsSpan(0, found.Count);
+        }
+        throw new InvalidOperationException("the held-drop query kept growing");
+    }
 
     public bool TryPuller(EntityId drop, out EntityId player)
     {
@@ -326,7 +360,9 @@ internal sealed class KilnPullWorld : PullHold.IWorld
 
     public long Stamp(EntityId entity) => World.TryRead<long>(entity, "SpawnTime", out var t) ? t : 0;
 
-    public bool NeverSaved(EntityId drop) => World.Has(drop, "DoNotSave");
+    // Only a known template guarantee qualifies (docs/re/spawn.md, Persistence). Unknown fails closed.
+    public bool NeverSaved(EntityId drop) => Spawn.Inspect(drop)?.Template is { } template &&
+        Spawn.Template(template)?.NeverSaved == true;
 
     public bool HasOverride(EntityId drop) => World.Has(drop, PullHold.OverrideComponent);
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.2.30
+- **Skipped drops stop following you in a pile.** With **Trees with skipped items: Cut down, leave skipped items on
+  the ground** chosen, the loose drops it holds stay where they fall instead of being pulled after you. The skip
+  list, only list and gather focus all count, and this applies wherever the loose items came from, not only trees.
+- **Shared drops:** while you stay within 7 m of an item held this way, **other players' auto-collect and area-loot
+  key leave it too**. E and Auto Loot's own collection still work. Walking farther away, leaving, switching the
+  choice off, or changing your filter to take the item ends that hold within a second.
+- Only loose drops the game never saves are kept in place; drops with their own special collection rules are left
+  alone. If the server cannot stop the pull, 0.2.29's protection still keeps skipped items out of your bag, but they
+  may follow you. `kiln/logs/kiln.log` says which works when the world starts.
+- The choice stays off by default. **Update the server to 0.2.30 and restart it** (hosted: restart the game), so it can
+  load the new part of the mod. The minimum Kiln version is unchanged: **0.2.0-dev.31.35**.
+
 ## 0.2.29
 - **Skipped tree drops no longer go into your bag when you walk near them.** With **Trees with skipped items:
   Cut down, leave skipped items on the ground** chosen, the game's own collection of loose loot could still take

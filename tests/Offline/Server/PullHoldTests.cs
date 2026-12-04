@@ -5,6 +5,7 @@
 // it was set for no longer holds it, walks off or leaves, and when the mod unloads. FakePullWorld plays the game's part:
 // the tags, the overrides, the stamps, the positions, and area_loot's release of a tag that names no player.
 using Kiln;
+using Kiln.TestKit;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Offline.LootServerTests;
 using KilnAutoLoot.Server;
@@ -25,6 +26,7 @@ internal sealed class FakePullWorld : PullHold.IWorld
 
     public readonly Dictionary<EntityId, Ent> Entities = new();
     public int Finds, Releases;
+    public bool ThrowFind;
 
     public Ent Player(uint id, double x = 0) => Entities[new EntityId(id)] = new Ent { At = new WorldPosition(x, 0, 0) };
 
@@ -33,10 +35,16 @@ internal sealed class FakePullWorld : PullHold.IWorld
 
     public Ent this[uint id] => Entities[new EntityId(id)];
 
-    public IReadOnlyList<EntityId> Pulled()
+    private readonly List<EntityId> _pulled = [];
+
+    public ReadOnlySpan<EntityId> Pulled()
     {
         Finds++;
-        return Entities.Where(e => e.Value.Tag is not null).Select(e => e.Key).ToList();
+        if (ThrowFind) throw new InvalidOperationException("world.find is gone");
+        _pulled.Clear();
+        foreach (var (id, e) in Entities)
+            if (e.Tag is not null) _pulled.Add(id);
+        return System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_pulled);
     }
 
     public bool TryPuller(EntityId drop, out EntityId player)
@@ -78,8 +86,10 @@ internal sealed class FakePullWorld : PullHold.IWorld
         foreach (var (id, e) in Entities)
             if (e.Tag == id.Value) e.Tag = null;
         var added = new List<EntityId>();
-        while (pulls.NextAdd(out var drop))
+        while (pulls.NextAdd(out var drop, out var stamp))
         {
+            // The real worker reads its declared SpawnTime accessor immediately before QueueAdd.
+            if (Stamp(drop) != stamp) continue;
             if (added.Count == room)
             {
                 pulls.Full();
@@ -205,6 +215,18 @@ public sealed class PullHoldTests
         Step(5_000);
         Assert.Equal(0, _world.Finds);
         Assert.Equal(P, _world[Drop].Tag);
+    }
+
+    [Fact]
+    public void A_warmed_pull_scan_does_not_allocate_in_the_mod_loop()
+    {
+        Holding(P, Twigs);
+        Tagged(Drop, Twigs, taggedFor: Other);   // a steady nonempty scan, nothing newly held
+        Func<EntityId, uint?> itemOf = _ => Twigs;
+        for (var i = 0; i < 100; i++) _pulls.Step(_world, _hold, itemOf, _now);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++) _pulls.Step(_world, _hold, itemOf, _now);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
     }
 
     [Fact]
@@ -338,6 +360,38 @@ public sealed class PullHoldTests
         Assert.Equal([new EntityId(102)], _world.GameStep(_pulls));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_waiting_add_cannot_target_a_reused_entity_id(bool bufferWasFull)
+    {
+        Holding(P, Twigs);
+        Tagged(Drop, Twigs);
+        Step();
+        if (bufferWasFull) Assert.Empty(_world.GameStep(_pulls, room: 0));
+        var replacement = _world.Drop(Drop);     // another entity, possibly one the game saves
+        replacement.Stamp = 2;
+        replacement.NeverSaved = false;
+
+        Assert.Empty(_world.GameStep(_pulls));
+        Assert.Null(replacement.Override);
+        Assert.Equal(0, _pulls.Added);
+    }
+
+    [Fact]
+    public void A_failed_pull_scan_still_restores_overrides_after_the_player_walks_off()
+    {
+        Holding(P, Twigs);
+        var drop = Tagged(Drop, Twigs);
+        Step();
+        _world.GameStep(_pulls);
+        _world[P].At = new WorldPosition(20, 0, 0);
+        _world.ThrowFind = true;
+
+        Assert.Throws<InvalidOperationException>(() => Step(PullHold.RestoreEveryMs));
+        Assert.Equal((byte)0, drop.Override);
+    }
+
     [Fact]
     public void An_id_reused_while_still_kept_counts_as_a_new_drop()
     {
@@ -441,12 +495,49 @@ public sealed class PullHoldTests
         Assert.Single(programs.EnumerateObject());
         var program = programs.GetProperty(PullHold.ProgramKey);
         Assert.Equal(new[] { "system", "hostOnly" }, program.GetProperty("flags").EnumerateArray().Select(f => f.GetString()!));
-        Assert.Single(program.EnumerateObject());   // no entity lists: a system program
+        Assert.Equal(new[] { "SpawnTime" }, program.GetProperty("otherRead").EnumerateArray().Select(f => f.GetString()!));
+        Assert.Equal(2, program.EnumerateObject().Count());   // no entity lists: a system program
     }
+}
+
+public sealed class PullQueryMod : Mod
+{
+    public override void OnLoad() { }
 }
 
 public sealed class PullHoldServerTests
 {
+    [Fact]
+    public void An_unknown_template_is_not_treated_as_never_saved_from_a_runtime_tag_alone()
+    {
+        using var kiln = new KilnHarness();
+        var drop = kiln.Entities.Create();
+        kiln.Entities.SetBytes(drop, "DoNotSave", new byte[] { 1 });
+        Assert.False(kiln.Run(() => new KilnPullWorld().NeverSaved(drop)));
+    }
+
+    [Fact]
+    public void The_real_query_adapter_grows_and_returns_only_current_area_loot_entities()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<PullQueryMod>(new ModManifest("pull-query"));
+        kiln.Step();
+        var drops = new List<EntityId>();
+        for (var i = 0; i < 150; i++)
+        {
+            var drop = kiln.Entities.Create();
+            kiln.Entities.SetBytes(drop, "AreaLoot", BitConverter.GetBytes(16u));
+            drops.Add(drop);
+        }
+        kiln.Entities.Create();   // not tagged
+        kiln.As(mod, () =>
+        {
+            var world = new KilnPullWorld();
+            Assert.Equal(drops.OrderBy(d => d.Value), world.Pulled().ToArray());
+            Assert.Equal(drops.OrderBy(d => d.Value), world.Pulled().ToArray());
+        });
+    }
+
     private const System.Reflection.BindingFlags PrivateInstance = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
     private static void Set(LootServer server, string name, object? value) =>
@@ -562,7 +653,7 @@ public sealed class PullHoldServerTests
 
     private sealed class ThrowingWorld : PullHold.IWorld
     {
-        public IReadOnlyList<EntityId> Pulled() => throw new InvalidOperationException("world.find is gone");
+        public ReadOnlySpan<EntityId> Pulled() => throw new InvalidOperationException("world.find is gone");
         public bool TryPuller(EntityId drop, out EntityId player) => throw new InvalidOperationException();
         public long Stamp(EntityId entity) => throw new InvalidOperationException();
         public bool NeverSaved(EntityId drop) => throw new InvalidOperationException();
