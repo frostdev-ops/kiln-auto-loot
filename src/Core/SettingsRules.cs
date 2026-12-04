@@ -6,7 +6,7 @@ public static class SettingsRules
 {
     /// <summary>A copy of <paramref name="s"/>: every field to its [Range] (a NaN goes to the low end), every radius
     /// (radius, the group radii, enemyDistance) at most <see cref="ServerLimits.MaxRadius"/> with a group radius of 0
-    /// staying 0; smash, fellTrees, smashHives off unless the server allows them; language auto/en/de (else
+    /// staying 0; smash, fellTrees, smashHives, blastMining off unless the server allows them; language auto/en/de (else
     /// auto); a null skipList, onlyList or carryLimits becomes ""; heightAbove / heightBelow to 0-50, keepFreeSlots to
     /// 0-64; an itemFilter, minGearRarity or treesWithSkipped that is no known value goes to skip / common /
     /// leaveStanding.</summary>
@@ -26,6 +26,7 @@ public static class SettingsRules
         if (!limits.AllowSmash) c.Smash = false;
         if (!limits.AllowFelling) c.FellTrees = false;
         if (!limits.AllowHives) c.SmashHives = false;
+        if (!limits.AllowBlastMining) c.BlastMining = false;
         c.SkipList ??= "";
         c.OnlyList ??= "";
         c.CarryLimits ??= "";

@@ -25,7 +25,7 @@ public class TextsTests
     public void Every_setting_has_a_label_and_help_in_both_languages()
     {
         var keys = AllSettingKeys();
-        Assert.Equal(58, keys.Count);
+        Assert.Equal(60, keys.Count);   // 0.2.27: blastMining, allowBlastMining
         foreach (var k in keys)
             foreach (var g in new[] { false, true })
             {
@@ -70,6 +70,13 @@ public class TextsTests
         Assert.Contains("Warning: if the mod is removed or this is lowered", Texts.Help("maxStack", false));
         Assert.Contains("Achtung", Texts.Help("maxStack", true));
         Assert.Contains("kiln-auto-loot-server.json", Texts.Get("defaultsNote", false));
+        // 0.2.27: blast mining says what it gives and that blasts break what they broke before, in plain words
+        Assert.Contains("as your pickaxe does", Texts.Help("blastMining", false));
+        Assert.Contains("exactly what they broke before", Texts.Help("blastMining", false));
+        Assert.Contains("Spitzhacke", Texts.Help("blastMining", true));
+        Assert.Contains("Off by default", Texts.Help("blastMining", false));
+        Assert.Equal("smashing", Texts.SectionOf("blastMining"));
+        Assert.Equal("world", Texts.SectionOf("allowBlastMining"));
     }
 
     [Fact]
@@ -195,8 +202,8 @@ public class SettingsRulesTests
     public void Ranges_and_switches()
     {
         var s = new PersonalSettings { Radius = 0.2f, OpenDelay = 9, CropsRadius = -4, EnemyDistance = float.NaN,
-            Smash = true, FellTrees = true, SmashHives = true, Language = "fr", SkipList = null! };
-        var c = SettingsRules.Clamp(s, new ServerLimits { AllowSmash = false, AllowFelling = false, AllowHives = false });
+            Smash = true, FellTrees = true, SmashHives = true, BlastMining = true, Language = "fr", SkipList = null! };
+        var c = SettingsRules.Clamp(s, new ServerLimits { AllowSmash = false, AllowFelling = false, AllowHives = false, AllowBlastMining = false });
         Assert.Equal(1f, c.Radius);
         Assert.Equal(5f, c.OpenDelay);
         Assert.Equal(0f, c.CropsRadius);
@@ -204,12 +211,15 @@ public class SettingsRulesTests
         Assert.False(c.Smash);
         Assert.False(c.FellTrees);
         Assert.False(c.SmashHives);
+        Assert.False(c.BlastMining);
         Assert.Equal("auto", c.Language);
         Assert.Equal("", c.SkipList);
-        var open = SettingsRules.Clamp(new PersonalSettings { FellTrees = true, SmashHives = true }, new ServerLimits());
+        var open = SettingsRules.Clamp(new PersonalSettings { FellTrees = true, SmashHives = true, BlastMining = true }, new ServerLimits());
         Assert.True(open.Smash);
         Assert.True(open.FellTrees);
         Assert.True(open.SmashHives);
+        Assert.True(open.BlastMining);
+        Assert.False(new PersonalSettings().BlastMining);   // off until the player turns it on
         Assert.Equal(15f, open.Radius);
     }
 }

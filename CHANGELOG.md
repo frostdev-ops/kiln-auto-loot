@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.27
+- **New switch: "Bombs and explosive arrows mine"** (F8 > Smashing, under "Your bombs and arrows"). With it on, what
+  your bombs and explosive arrows blow out of the ground goes into your bag, as if you had dug it with your pickaxe:
+  stone, dirt, ore and the other ground materials, in the game's own amounts for each material. A bit left over from
+  one blast counts toward your next one.
+- **Blasts break exactly what they broke before**, no more and no less, wherever they could before. Built blocks give
+  nothing extra. What does not fit in your bag is lost.
+- **Off until you turn it on.** Hosts can switch it off for everyone with **Mining with blasts allowed** on the World
+  page (`allowBlastMining` in `kiln-auto-loot-server.json`).
+- On a server it is the server's version that counts: the server needs 0.2.27, and each player turns the switch on in
+  their own F8. `kiln/logs/kiln.log` says at the start of each world whether blasts can give materials there. With the
+  counter log on, `kiln-auto-loot.log` gets a `blast:` line for each blast, saying what it removed and what it gave.
+- Thanks to Pawz for the idea.
+
 ## 0.2.26
 - **Elites get their own switch.** "Bosses and elites" is now two switches on the F8 Containers page: **Bosses and mini
   bosses**, and right under it **Elite enemies**. Keep bosses off to loot their good drops yourself, and still let the

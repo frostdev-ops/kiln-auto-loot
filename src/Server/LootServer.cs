@@ -45,6 +45,8 @@ internal sealed class LootServer(Data data)
     private readonly TickClock _clock = new();
     private readonly Smash _smash = new(data);
     private readonly PickupHold _hold = new(ReevaluatePickup);   // 0.2.25: "Trees with skipped items: Cut down"
+    private BlastMining? _blast;                                    // 0.2.27: bombs and explosive arrows mine
+    private readonly List<uint> _blastPlayers = [];                // SyncBlastPlayers' list (kept to spare one a step)
     private readonly List<EventSubscription> _subscriptions = [];
     private readonly HashSet<EntityId> _badJsonLogged = [];
     private ModConfig<ServerSettings>? _config;
@@ -308,6 +310,8 @@ internal sealed class LootServer(Data data)
         KeyLine(SalvageAutoRules.Line(AutoSalvage.On));                                 // 0.2.21: the rules only mark
         KeyLine(CheckedTakes.Line(CheckedTakes.Installed, CheckedTakes.Available));   // 0.2.21: how salvage takes gear
         loop.Moved = move => Salvage(s => s.MovedIn(move));
+        _blast ??= new BlastMining(KeyLine);
+        KeyLine(_blast.Start());   // 0.2.27: the game's blast programs watched, or why not
         loop.SalvageMark = () => _salvage?.HistoryMark;
         foreach (var p in _loop.Players.Keys) SendInfo(p);
         try { StatusLines.Add(Status, StatusId); }
@@ -330,6 +334,7 @@ internal sealed class LootServer(Data data)
         }
         _looting = false;
         _hold.Clear();
+        _blast?.Stop();
         _holdWorksSaid = null;
         _nextHeldLine = _heldAtLine = 0;
         if (_enabled)
@@ -456,6 +461,15 @@ internal sealed class LootServer(Data data)
             {
                 _nextErrorLog = _clock.NowMs + 60_000;
                 Log?.Error(e, "Kiln Auto Loot: applying a player's settings failed");
+            }
+        }
+        try { SyncBlastPlayers(); }   // whose blasts are taken over, then last step's queued digs (also with the mod off: a taken blast still digs)
+        catch (Exception e)
+        {
+            if (_clock.NowMs >= _nextErrorLog)
+            {
+                _nextErrorLog = _clock.NowMs + 60_000;
+                Log?.Error(e, "Kiln Auto Loot: blast mining's step failed");
             }
         }
         if (!_enabled) return;
@@ -589,6 +603,31 @@ internal sealed class LootServer(Data data)
             _hold.Set(state, SmashRules.CutsSkippedTrees(state.Settings, limits, holdWorks) && _loop.Acts(entity));
     }
 
+    /// <summary>Once per step: the players blast mining is in effect for (their switch and the server's, once their own
+    /// settings or the world's defaults apply), then the digs the game's blasts queued since the last step (BlastMining).
+    /// Before the loot loop, so a loot or smash fault cannot hold a blast's dig back.</summary>
+    private void SyncBlastPlayers()
+    {
+        if (_blast is null) return;
+        _blastPlayers.Clear();
+        if (_enabled && _loop is not null && _config is not null && _looting)
+        {
+            var limits = _config.Value.Limits;
+            foreach (var (entity, state) in _loop.Players)
+                if (BlastRules.Mines(state.Settings, limits) && _loop.Acts(entity)) _blastPlayers.Add(entity.Value);
+        }
+        _blast.SetPlayers(_blastPlayers);
+        _blast.Ran = _config is { } c && c.Value.CounterLog ? BlastLine : null;
+        _blast.Step();   // always: a blast taken before its player turned it off still digs
+    }
+
+    /// <summary>counterLog: one line per blast taken over: where, what it removed (cells per material) and what it gave.</summary>
+    private void BlastLine(BlastShot b, string? why, IReadOnlyDictionary<byte, long> removed, IReadOnlyList<(uint Item, int Count)> given) =>
+        _diag?.Write($"blast: player {b.Player} {BlastRules.NameOf(b.Template)} at {b.At.X:0.00},{b.At.Y:0.00},{b.At.Z:0.00} radius {b.Range:0.0} " +
+                     $"damage {b.Damage}: " + (why is not null ? $"not counted ({why})" :
+                         $"removed {(removed.Count == 0 ? "nothing" : string.Join(" ", removed.Select(kv => $"m{kv.Key}={kv.Value / 255.0:0.0}")))}; " +
+                         $"gave {(given.Count == 0 ? "nothing" : string.Join(" ", given.Select(g => $"{g.Count}x{g.Item}")))}"));
+
     // SmashStep's players in this step, in turn order (kept to spare a list a step)
     private readonly List<(EntityId Entity, PlayerLoot State)> _smashOrder = [];
 
@@ -660,7 +699,7 @@ internal sealed class LootServer(Data data)
                      $"cropsInBase {B(s.CropsInBase)}, animalProduce {B(s.AnimalProduce)}, fish {B(s.Fish)}, " +
                      $"corpses {B(s.Corpses)}, bosses {B(s.Bosses)}, elites {B(s.Elites)}, chests {B(s.Chests)}, " +
                      $"smash {B(s.Smash)}, buildables {B(s.SmashBuildables)}, fellTrees {B(s.FellTrees)}, treesWithSkipped {s.TreesWithSkipped}, " +
-                     $"hives {B(s.SmashHives)}, radius {s.Radius:0} " +
+                     $"hives {B(s.SmashHives)}, blastMining {B(s.BlastMining)}, radius {s.Radius:0} " +
                      $"(ground {s.GroundRadius:0}, collectibles {s.CollectiblesRadius:0}, plants {s.PlantsRadius:0}, " +
                      $"crops {s.CropsRadius:0}, corpses {s.CorpsesRadius:0}, chests {s.ChestsRadius:0}), " +
                      $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, skip \"{SkipText(s.SkipList)}\", " +
@@ -708,7 +747,8 @@ internal sealed class LootServer(Data data)
         var c = _loop.Counters;
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
-        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}");
+        _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}" +
+                     (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
 

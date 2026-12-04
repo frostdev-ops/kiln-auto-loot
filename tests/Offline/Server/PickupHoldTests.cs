@@ -382,7 +382,7 @@ public sealed class TreesWithSkippedSettingTests
     public void The_window_shows_it_as_picker_buttons_right_under_cut_down_trees()
     {
         var smashing = SettingCatalog.Pages.Single(p => p.Key == "smashing").Settings.ToList();
-        Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives"], smashing.Select(s => s.Key));
+        Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives", "blastMining"], smashing.Select(s => s.Key));
         var spec = smashing.Single(s => s.Key == "treesWithSkipped");
         Assert.Equal(WidgetKind.Pick, spec.Kind);
         Assert.Equal(SettingOwner.Personal, spec.Owner);

@@ -7,7 +7,7 @@
 //   Label(settingKey, german), Help(settingKey, german)  settingKey = a settings key (Core/Settings.cs, camelCase).
 //   SectionOf(settingKey)       the page a setting is shown on (Client/SettingCatalog.cs), "file" = only in the file.
 //   Section(key, german)        page names (looting containers smashing filters where ranges world) and the group
-//                               headings inside a page (pickUp perGroup enemies limits height sight bag).
+//                               headings inside a page (pickUp perGroup enemies limits height sight bag blasts).
 //   Get(key, german), Format(key, german, args)  the window's and the notices' other strings ({0} = argument).
 //   ItemGroups                  the skip-list browser's groups: (Key = ItemRow.MenuGroup, "" = all; English; German).
 // An unknown key returns the key itself.
@@ -153,6 +153,9 @@ public static class Texts
         new("smashHives", "smashing", "Bee hives", "Bienenstöcke",
             "Breaks wild bee hives in range and picks up the honey. Some hives let wasps out. Never in a base. Needs Smash things around me.",
             "Zertrümmert wilde Bienenstöcke im Radius und sammelt den Honig ein. Aus manchen kommen Wespen. In einer Basis nie. Geht nur mit „Zertrümmern“."),
+        new("blastMining", "smashing", "Bombs and explosive arrows mine", "Bomben und Sprengpfeile bauen ab",
+            "Your bombs and explosive arrows give you what they blow out of the ground, as your pickaxe does: stone, dirt, ore and the other ground materials, in the game's own amounts. They still break exactly what they broke before. What does not fit in your bag is lost. Works without the other switches on this page. Off by default.",
+            "Deine Bomben und Sprengpfeile geben dir, was sie aus dem Boden sprengen, wie deine Spitzhacke: Stein, Erde, Erz und die anderen Bodenmaterialien, in den Mengen des Spiels. Dabei zerstören sie genau das, was sie schon vorher zerstört haben. Was nicht mehr in deinen Rucksack passt, geht verloren. Geht auch ohne die anderen Schalter auf dieser Seite. Standardmäßig aus."),
 
         // Filters
         new("skipList", "filters", "Skip these items", "Diese Gegenstände auslassen",
@@ -236,6 +239,9 @@ public static class Texts
         new("allowHives", "world", "Bee hives allowed", "Bienenstöcke erlaubt",
             "Off: no bee hives are smashed for anyone, whatever they chose.",
             "Aus: für niemanden werden Bienenstöcke zertrümmert, egal was eingestellt ist."),
+        new("allowBlastMining", "world", "Mining with blasts allowed", "Abbauen mit Sprengungen erlaubt",
+            "Off: nobody's bombs and explosive arrows give materials, whatever they chose.",
+            "Aus: Bomben und Sprengpfeile geben niemandem Materialien, egal was eingestellt ist."),
         new("allowSalvage", "world", "Salvage allowed", "Verwerten erlaubt",
             "Off: nobody can salvage gear through the mod, and salvage rules do nothing. The game's own Trash still works.",
             "Aus: niemand kann über die Mod Ausrüstung verwerten, und Verwertungsregeln tun nichts. Das Wegwerfen im Spiel geht weiter."),
@@ -286,6 +292,7 @@ public static class Texts
         ["height"] = ("How high and how deep", "Wie hoch und wie tief"),
         ["sight"] = ("What you can see", "Was du siehst"),
         ["bag"] = ("Your bag", "Dein Rucksack"),
+        ["blasts"] = ("Your bombs and arrows", "Deine Bomben und Pfeile"),
     };
 
     private static readonly Dictionary<string, (string En, string De)> Strings = new(StringComparer.Ordinal)

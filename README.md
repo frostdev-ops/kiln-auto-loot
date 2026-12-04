@@ -51,6 +51,11 @@ notes run in each player's game.
   is never smashed**, in a base or out in the world (Kiln tells them apart: the game marks what players build). The
   first time a player's furniture in reach stays, a note says so, once ever. Optional: bee hives, and, experimental,
   trees. ("Also buildable furniture" only counts on a server whose Kiln cannot tell who placed a prop.)
+- **Bombs and explosive arrows mine** (new in 0.2.27, **Smashing** page, off until you turn it on): what your bombs and
+  explosive arrows blow out of the ground goes into your bag, as your pickaxe would give it (stone, dirt, ore and the
+  other ground materials, in the game's own amounts). Blasts break exactly what they broke before; what does not fit in
+  your bag is lost. Hosts can switch it off for everyone (**Mining with blasts allowed**, World page). Thanks to Pawz
+  for the idea.
 - **Bigger stacks**: every stackable item up to 9999 by default (at most 65535, 0 = the game's own sizes).
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.
@@ -134,6 +139,10 @@ Kiln 0.2.0-dev.31.35 or later, on the server and (for the window, the keys and t
 Enshrouded's update of 2026-12-01 (client 27063612, dedicated server 27054986) needs Auto Loot 0.2.19 or later (0.2.18
 loads there but misses most loose items) and a Kiln that knows that game build (0.2.0-dev.32.8 or later in the game,
 0.2.0-dev.32.4 or later on a dedicated server).
+
+Bombs and explosive arrows mine (0.2.27) works on the server's side and was tried with Kiln 0.2.0-dev.32.16 there. Where
+the server's Kiln cannot follow the game's blasts, `kiln/logs/kiln.log` says so at the world's start (`blast mining:
+off in this world: ...`) and blasts give what the game gives.
 
 Loot Leveler and other mods that react to the game's pickups see the gear Auto Loot moves out of a chest or corpse
 (when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there) only with Kiln

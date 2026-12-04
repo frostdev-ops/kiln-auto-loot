@@ -177,10 +177,10 @@ public class SettingsJsonTests
         foreach (var key in new[] { "looting", "corpsesOnly", "radius", "takeInPlace", "visibleOnly", "groundLoot", "stones", "oldBooks",
                      "collectibles", "plants", "crops", "fish", "skipList", "skipNotice", "groundRadius", "collectiblesRadius", "plantsRadius",
                      "cropsRadius", "corpsesRadius", "chestsRadius", "enemyPause", "enemyDistance", "corpses", "bosses", "elites",
-                     "openDelay", "chests", "leaveQuestItems", "smash", "smashBuildables", "fellTrees", "smashHives", "language" })
+                     "openDelay", "chests", "leaveQuestItems", "smash", "smashBuildables", "fellTrees", "smashHives", "blastMining", "language" })
             Assert.Contains($"\"{key}\":", json);
         var limits = SettingsJson.WriteLimits(new ServerLimits());
-        foreach (var key in new[] { "maxRadius", "allowSmash", "allowFelling", "allowHives" })
+        foreach (var key in new[] { "maxRadius", "allowSmash", "allowFelling", "allowHives", "allowBlastMining" })
             Assert.Contains($"\"{key}\":", limits);
         var all = SettingsJson.Read("{\"looting\":false,\"openDelay\":2.5,\"fellTrees\":true,\"skipList\":\"#Food\",\"cropsRadius\":12}")!;
         Assert.False(all.Looting);
@@ -257,13 +257,14 @@ public class CatalogTests
         Assert.Equal(["looting", "corpsesOnly", "radius", "takeInPlace", "groundLoot", "stones", "oldBooks", "collectibles", "plants",
                       "critters", "crops", "cropsInBase", "animalProduce", "fish"], On("looting"));
         Assert.Equal(["corpses", "bosses", "elites", "chests", "openDelay", "leaveQuestItems"], On("containers"));
-        Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives"], On("smashing"));
+        Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives", "blastMining"], On("smashing"));
         Assert.Equal(["itemFilter", "skipList", "onlyList", "skipNotice", "minGearRarity"], On("filters"));
         Assert.Equal(["heightAbove", "heightBelow", "visibleOnly", "fillCarriedStacks", "keepFreeSlots", "carryLimits"], On("where"));
         Assert.Equal(["groundRadius", "collectiblesRadius", "plantsRadius", "cropsRadius", "corpsesRadius", "chestsRadius",
                       "enemyPause", "enemyDistance"], On("ranges"));
         Assert.Equal(["salvageConfirm", "salvageRules"], On("salvage"));   // no rule action while automatic salvage is off
-        Assert.Equal(["maxStack", "backpackCheat", "enabled", "maxRadius", "allowSmash", "allowFelling", "allowHives", "allowSalvage"], On("world"));
+        Assert.Equal(["maxStack", "backpackCheat", "enabled", "maxRadius", "allowSmash", "allowFelling", "allowHives", "allowSalvage",
+                      "allowBlastMining"], On("world"));
     }
 
     [Fact]

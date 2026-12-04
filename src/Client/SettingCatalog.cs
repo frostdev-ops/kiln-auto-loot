@@ -88,6 +88,8 @@ internal static class SettingCatalog
         new("smashing", [
             // what Cut down trees does with a tree that gives a skipped item, right under it (0.2.25)
             new(null, [B("smash"), B("smashBuildables"), B("fellTrees"), P("treesWithSkipped"), B("smashHives")]),
+            // what your own bombs and explosive arrows give (0.2.27): not the mod's smashing, so it needs no switch above
+            new("blasts", [B("blastMining")]),
         ]),
         // the switch first; then the list that decides, the other one folded away (SettingsWindow draws them in that order)
         new("filters", [
@@ -128,6 +130,7 @@ internal static class SettingCatalog
             new("limits", [
                 M("maxRadius", 1, 50, SettingOwner.Limit), B("allowSmash", SettingOwner.Limit),
                 B("allowFelling", SettingOwner.Limit), B("allowHives", SettingOwner.Limit), B("allowSalvage", SettingOwner.Limit),
+                B("allowBlastMining", SettingOwner.Limit),
             ]),
         ]),
     ];
