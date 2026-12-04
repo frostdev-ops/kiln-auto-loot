@@ -111,9 +111,10 @@ public class TemplateRulesTests
     private static readonly string[] LockedRandomChest = [.. LockedChest, "RandomLoot", "RandomLootContainer"];
     private static readonly string[] CampHeap = ["DefaultInventory", "InventorySetup", "InteractionOfferRuntime", "Destructible",
         "DestroyOnLoot", "RandomLootSlotCount"];
+    private static readonly string[] BombHeap = [.. CampHeap, "SpawnEntityOnDestroy"];
 
     [Fact]
-    public void Locked_world_chests_and_the_heaps_of_camps_and_mines_are_world_loot_for_salvage_but_never_taken()
+    public void Locked_world_chests_and_bomb_heaps_are_world_loot_for_salvage_but_never_taken()
     {
         var world = new[]
         {
@@ -121,10 +122,8 @@ public class TemplateRulesTests
             Facts.T("LootChest_Random_gold_water_locked_T5-T6_trigger", LockedRandomChest),
             Facts.T("LootChest_Locked_Armor_lvl05_Set2_Legs", LockedChest),
             Facts.T("LootChest_Locked_Materials_Early_Game", LockedChest),
-            Facts.T("Prop_Vukah_Camp_Drywood_TrashHeap01a_DONOTPLACE", CampHeap),
-            Facts.T("Prop_Scavenger_Camp_TrashHeap01c_bomb_DONOTPLACE", CampHeap),
-            Facts.T("Prop_Mines_oldTools_free_4m_02_earlyGame_DONOTPLACE", CampHeap),
-            Facts.T("Prop_Ancients_TrashhHeap_01_b_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Scavenger_Camp_TrashHeap01c_bomb_DONOTPLACE", BombHeap),
+            Facts.T("Prop_Scavenger_Camp_TrashHeap01d_bomb_DONOTPLACE", CampHeap),   // "bomb" alone keeps it too
         };
         var own = Facts.T("Prop_Decoration_T2_Storage_32_Chest", LockedChest);
         var notWorld = new[]
@@ -151,6 +150,47 @@ public class TemplateRulesTests
         Assert.True(table.IsWorldLoot(world[0].Guid));
         Assert.False(table.TryGet(world[0].Guid, out _));
         Assert.False(table.IsWorldLoot(own.Guid));
+    }
+
+    // IamSky009 2026-12-04: the searchable heaps of camps and mines (a mine's old tool rack with one flint in it) were
+    // never emptied: the world places them under "_DONOTPLACE" names, rule 1's development words
+    [Fact]
+    public void The_searchable_heaps_of_camps_and_mines_are_chests()
+    {
+        var heaps = new[]
+        {
+            Facts.T("Prop_Vukah_Camp_Drywood_TrashHeap01a_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Vukah_Camp_TrashHeap01b_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Scavenger_Camp_TrashHeap01c_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Mines_oldTools_free_4m_02_earlyGame_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Mines_oldTools_wall_4m_01_DONOTPLACE", CampHeap),
+            Facts.T("Prop_Ancients_TrashhHeap_01_b_DONOTPLACE", CampHeap),
+        };
+        var stay = new[]
+        {
+            Facts.T("Prop_Scavenger_Camp_TrashHeap01c_bomb_DONOTPLACE", BombHeap),             // blows up when it goes
+            Facts.T("Prop_Scavenger_Camp_TrashHeap01e_DONOTPLACE", BombHeap),                  // so does any that spawns on going
+            Facts.T("Prop_Vukah_Camp_TrashHeap01a_DONOTPLACE_DEPRECATED", CampHeap),           // another development word
+            Facts.T("TrashHeap_Test_DONOTPLACE", CampHeap),
+            Facts.T("_DONOTPLACE_Prop_Furniture_Crate_01_crafted", CampHeap),                  // a built piece
+            Facts.T("Base_TrashHeap_DONOTPLACE", CampHeap),                                    // a base template
+            Facts.T("Prop_Vukah_Camp_TrashHeap02a_DONOTPLACE", ["DefaultInventory", "InventorySetup", "Destructible", "DestroyOnLoot"]),   // nothing to search
+            Facts.T("Prop_Vukah_Camp_Quest_TrashHeap_DONOTPLACE", CampHeap),                   // the story's
+            Facts.T("Prop_Mines_oldTools_free_2m_01_DONOTPLACE", ["DefaultInventory", "InventorySetup", "InteractionOfferRuntime", "Destructible"]),   // not searched once and gone
+        };
+        var c = Facts.Run([.. heaps, .. stay]);
+        foreach (var t in heaps)
+        {
+            Assert.True(TemplateRules.IsWorldHeap(t), t.Name);
+            Assert.Equal(Group.Chest, Facts.Rule(c, t)?.Group);
+            Assert.DoesNotContain(t.Guid, c.WorldLootOnly);   // in the table: world loot for the salvage rules all the same
+        }
+        foreach (var t in stay) Assert.Null(Facts.Rule(c, t));
+
+        var table = TemplateTable.Empty();
+        table.Fill(c.Templates, c.WorldLootOnly);
+        Assert.True(table.IsWorldLoot(heaps[0].Guid));
+        Assert.True(table.IsWorldLoot(stay[0].Guid));   // the bomb heap: what a player takes from it is world loot
     }
 
     [Fact]

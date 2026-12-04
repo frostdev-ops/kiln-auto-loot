@@ -13,6 +13,8 @@
 //      with any other development word in its name (an unfinished "..._NOTFINISHED_DONOTUSE" yak).
 //   1. Work-in-progress and developer templates (deprecated, test, debug, placement helpers, cheats, unused) are never taken,
 //      and neither are base templates, except the generic drops resource nodes spawn and a confirmed live Vukah Ranger.
+//      The searchable heaps the world places in camps and mines under "_DONOTPLACE" names go on to rule 5 (IsWorldHeap,
+//      0.2.28), the ones that blow up excepted.
 //   2. Creatures (Actor + Health) are enemies (pause and, once dead, their corpse) or fish; villagers, summons, pets and
 //      farm animals are nothing. A fish is one swimming free that a player grabs by hand: built as the game's pickup
 //      (IsFreeFish). A fish a player let go (tame) stays free; a fish on the hook and a fishing spot are no creature
@@ -133,9 +135,8 @@ public static class TemplateRules
 
     /// <summary>World loot the mod never opens or takes (no rule above takes it), whose contents still come from the world
     /// for the salvage rules: locked world chests (a key or lockpicks, the player's own step) and the heaps of camps and
-    /// mines the world places under "_DONOTPLACE" names (scavenger and Vukah trash heaps, old tools, the ancients' trash
-    /// heaps), which rule 1 leaves as development names. Never the player's own storage, a built piece, a base template,
-    /// a quest object or another development template.</summary>
+    /// mines that blow up when they go (<see cref="IsWorldHeap"/>'s bomb heaps). Never the player's own storage, a built
+    /// piece, a base template, a quest object or another development template.</summary>
     public static bool IsWorldLootOnly(TemplateFacts t, Context c)
     {
         var name = t.Name.ToLowerInvariant();
@@ -150,6 +151,22 @@ public static class TemplateRules
 
     /// <summary>Not a development template (rule 1).</summary>
     public static bool IsWorkable(string name) => !AnyWord(name.ToLowerInvariant(), DevelopmentWords);
+
+    /// <summary>A searchable heap the world places in camps, ruins and mines under a "_DONOTPLACE" name (0.2.28,
+    /// IamSky009): the scavenger and Vukah trash heaps, the wooden junk piles, the old tool racks of mines and the
+    /// ancients' trash heaps. The world places a prop ("..._base") whose heap holds the loot: searched, the heap rolls its
+    /// loot into its inventory, and once looted it goes. Rule 1 left them as development names, so Auto Loot never
+    /// emptied them although rule 5 takes heaps as chests. A heap that blows up when it goes (the scavengers' bomb heaps: "bomb" in the name, a
+    /// SpawnEntityOnDestroy) stays, and so does any other development template, a built piece and a base template.</summary>
+    public static bool IsWorldHeap(TemplateFacts t)
+    {
+        var name = t.Name.ToLowerInvariant();
+        if (!name.Contains("donotplace", StringComparison.Ordinal) || IsBuiltPiece(t.Name) || IsBase(name)) return false;
+        if (AnyWord(name.Replace("donotplace", "", StringComparison.Ordinal), DevelopmentWords)) return false;
+        if (name.Contains("bomb", StringComparison.Ordinal) || t.Has("SpawnEntityOnDestroy")) return false;
+        return t.Has("InteractionOfferRuntime") && t.Has("InventorySetup") && t.Has("DefaultInventory") && t.Has("DestroyOnLoot") &&
+               t.Has("Destructible") && !t.Has("Actor") && !t.HasPickup();
+    }
 
     /// <summary>The rule for one template, or null when the mod leaves it alone. A plant or ground template a planted crop
     /// grows into is flagged grown: in a base it counts as a crop (LootRules.Decide). Ground loot and collectibles that
@@ -172,7 +189,7 @@ public static class TemplateRules
     {
         if (IsLivestock(t)) return Rule(t, Group.Livestock, TemplateFlags.None);
         var name = t.Name.ToLowerInvariant();
-        if (!IsWorkable(name)) return null;
+        if (!IsWorkable(name) && !IsWorldHeap(t)) return null;
         if (IsBase(name) && !c.Dropped.Contains(t.Guid))
         {
             // Normally a base is only inherited. The game actually spawns this Ranger under its base template, and
