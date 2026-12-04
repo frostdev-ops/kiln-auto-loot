@@ -22,7 +22,7 @@ internal sealed class BlastCatalog
     public required IReadOnlyList<(Guid Program, string What)> Programs { get; init; }
     public required IReadOnlyList<(Guid Program, string What)> Spawners { get; init; }
 
-    /// <summary>All required data must resolve before any call can be canceled. The delegate also makes this pure in tests.</summary>
+    /// <summary>All required data must resolve before any blast can be observed. The delegate also makes this pure in tests.</summary>
     public static BlastCatalog? Resolve(Func<string, (Guid Template, Guid Program)?> lookup)
     {
         var terraforms = new Dictionary<uint, (Guid, string)>();

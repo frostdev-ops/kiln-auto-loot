@@ -36,6 +36,18 @@ public sealed class BlastRulesTests
         Assert.Empty(BlastRules.Removed([], []));
     }
 
+    [Fact]
+    public void Credit_is_cropped_to_the_actual_volume_inside_the_template_snapshot()
+    {
+        var snapshot = new CellBox(-2, -2, -2, 2, 2, 2);
+        var credit = new CellBox(-1, -2, -2, 1, 2, 2);
+        var before = Enumerable.Repeat(Voxel.Of(Dirt), 8).ToArray();
+        var after = Enumerable.Repeat(Voxel.Air, 8).ToArray();
+        Assert.Equal(4 * 255, BlastRules.RemovedIn(before, after, snapshot, credit)[Dirt]);
+        Assert.Empty(BlastRules.RemovedIn(before, after, snapshot, new CellBox(0,0,0,2,2,2)));
+        Assert.Empty(BlastRules.RemovedIn(before[..4], after, snapshot, credit));
+    }
+
     // ---------------------------------------------------------------- items at the game's rate
 
     [Fact]

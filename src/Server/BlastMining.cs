@@ -1,596 +1,483 @@
 // SPDX-License-Identifier: MIT
-// 0.2.27 (Pawz's request): "Blast mining": what a player's bomb or explosive arrow breaks gives its materials, as the
-// player's pickaxe does (Core/BlastRules says how the game digs and where the numbers come from).
-//
-// Kiln 0.2.0-dev.29's attachments (Abilities.Natives.Attach) put handlers before two of the game's natives without
-// changing its programs:
-//  - spawnEntity in the bomb and explosive-arrow explosions (BlastCatalog.Spawners): when the explosion belongs to a
-//    player with blast mining in effect (its impact root, NativeContext.Root) and spawns one of their blast terraform
-//    templates, the spawn point is noted with the player (BlastSpawns), since a bomb's terraform entity is its own root;
-//  - terraforming in the blast terraform programs (BlastCatalog.Programs): a dig without a root argument at a noted point
-//    is read (point, radius, damage per hardness), kept from running (Cancel) and queued.
-// The next server step's Pre reads the cells around the dig and spawns the same terraform template at that point with the
-// game's hierarchy for it (Kiln's RunImpact: the player as its permission check, and as its root for an arrow's; the very
-// dig the game's blast makes, so the same cells break, wherever and for whomever the game's blasts break them); its
-// terraforming call is recognised by its point and let through, and a step after it ran the cells are read
-// again: the player gets each terrain material's item for the matter it lost, at the game's own cells per item.
-// Everything else stays the game's: other players' and enemies' blasts, barrels, meteors, digs that add, a call whose
-// arguments do not read as expected, a full queue, and any world where the attachments, the ECS bridge (the root) or
-// the material catalog are missing.
-// The handlers run on the thread that runs the game's Impact programs: no Kiln tick-thread API there, no allocation
-// besides the queue's, never a throw (a fault leaves the call to the game).
-using System.Collections.Concurrent;
+// Observe only. The explosion spawns its terraform entity in one step; before that entity runs in the next step,
+// Pre can read its template volume. The native's Before/After attachments only note calls and their arguments.
+// Post (after WaitWorldJobs) reads the cells again; the next Pre pays, after all Post build notices arrived.
+// Nothing here cancels, changes, holds or reruns any game action. A late/missing snapshot just gives no extra loot.
 using System.Runtime.InteropServices;
 using Kiln;
 using KilnAutoLoot.Core;
 
 namespace KilnAutoLoot.Server;
 
-/// <summary>What blast mining needs of the world (tick thread). <see cref="KilnBlastWorld"/> in the game; tests pass
-/// their own.</summary>
+internal readonly record struct BlastPlayerSession(uint Handle, ulong JoinedStep);
+
+/// <summary>One vanilla terraforming call; pure data copied by the attachments, never a retained NativeCall.</summary>
+internal readonly record struct BlastDigCall(uint Impact, uint Self, uint Site, uint Program, WorldPosition At,
+    float Range, BlastDamage Damage, uint Player, bool HasRoot = false, byte Type = BlastRules.Remove, bool Decided = false, bool FootprintKnown = true);
+
+/// <summary>Tick-thread reads and item delivery only. There deliberately is no API here to destroy terrain.</summary>
 internal interface IBlastWorld
 {
-    /// <summary>The cells around a dig (radius in metres).</summary>
     CellBox BoxAround(WorldPosition at, double half);
-    /// <summary>The cells of a box, or null when its tiles are not loaded.</summary>
     Voxel[]? Read(CellBox box);
-    /// <summary>Runs the dig (the shot's terraform template at its point, with no root); null, or why it could not
-    /// start.</summary>
-    string? Dig(BlastShot shot, out EntityId entity);
-    /// <summary>Null when the game's material table is read; else why not yet (or not at all).</summary>
     string? MaterialsMissing();
-    /// <summary>The item digging a material gives and the cells of it one item is; null for none.</summary>
     (uint Item, int CellsPerItem)? Yield(byte material);
-    /// <summary>Gives the items; <paramref name="given"/> gets how many fitted (on the tick thread, later).</summary>
     void Give(EntityId player, uint item, int count, Action<int> given);
-    /// <summary>Drops bag overflow at the blast; false if the game could not create the pickup.</summary>
     bool Drop(uint item, int count, WorldPosition at);
-    /// <summary>Whether the player is still in the game.</summary>
-    bool InGame(EntityId player);
+    BlastPlayerSession? Session(EntityId player);
+    Guid? TemplateOf(EntityId entity);
 }
 
 internal sealed class BlastMining
 {
-    /// <summary>Total queued, waiting and running digs at most; a blast past that stays the game's.</summary>
-    public const int MaxPending = 64;
-
-    /// <summary>At most this many terrain snapshots and replacement spawns start in one step.</summary>
-    public const int MaxStartsPerStep = 8;
-
-    /// <summary>Steps a dig waits for its terraforming call before its cells are read anyway.</summary>
-    public const int MaxWaitSteps = 30;
-
-    /// <summary>Steps after its terraforming call before a dig's cells are read again (the call's step, then one more).</summary>
-    public const int SettleSteps = 2;
-
-    private const string AttachCapability = "abilities.natives.attach";
-    private const string EcsCapability = "abilities.natives.ecs";
-
-    private BlastCatalog? _catalog;
+    public const int MaxPending = 64, MaxStartsPerStep = 8, MaxEdits = 512, MaxWaitSteps = 4;
     private readonly IBlastWorld _world;
     private readonly Action<string> _line;
-
-    // the players blast mining is in effect for (entity ids), replaced whole by the tick thread, read by the handlers
-    private volatile uint[] _players = [];
-    private readonly BlastSpawns _spawns = new();
-    // Replays by their actual entity: coincident vanilla calls must never consume a replay marker.
-    private readonly ConcurrentDictionary<uint, BlastShot> _ours = new();
-    private readonly ConcurrentQueue<BlastShot> _pending = new();
-    private int _pendingCount;
-    private int _session;   // late give completions must not drop items in a different world
-    // where blast mining's own digs ran (fixed point), from the terraforming handler
-    private readonly ConcurrentQueue<(long X, long Y, long Z)> _dugAt = new();
-    private volatile bool _taking;   // attached and the materials read: the handlers may take blasts
-    private bool _failSaid, _ecsOffSaid, _materialsSaid;
+    private readonly object _gate = new();
+    private readonly List<Observation> _observations = [];
+    private readonly List<Edit> _edits = [];
     private readonly List<NativeAttachment> _handles = [];
-    private int _digWatches, _spawnWatches;
+    private readonly List<EventSubscription> _subscriptions = [];
+    private readonly Dictionary<(uint Player, BlastPlayerSession Session, byte Material), long> _carry = [];
+    private readonly Dictionary<uint, (uint Program, float Radius)> _templates = [];
+    private BlastCatalog? _catalog;
+    private volatile uint[] _players = [];
+    private volatile bool _taking;
+    private bool _materialsSaid;
+    private long _sequence, _unknown;
+    private int _session;
+    private long _taken, _dug, _failed, _full, _faults, _unread, _items, _short, _seen, _matched, _conflicts;
+    private volatile string _skip = "";
 
-    private sealed class Flight
+    private sealed class Observation(BlastShot shot, uint program)
     {
-        public required BlastShot Shot;
-        public required EntityId Entity;
-        public required CellBox Box;
-        public required Voxel[]? Before;
-        public int Steps;
-        public int DoneSteps;   // steps since its terraforming call ran; 0 = not yet
+        public BlastShot Shot = shot;
+        public readonly uint Program = program;
+        public CellBox Box;
+        public Voxel[]? Before, After;
+        public BlastPlayerSession? PlayerSession;
+        public Edit? Own;
+        public long Start, Unknown;
+        public int Age;
+        public bool Seen, Completed, Invalid;
     }
 
-    private readonly List<Flight> _flying = [];
-    private readonly List<BlastShot> _waiting = [];
-    private readonly Dictionary<(uint Player, byte Material), long> _carry = [];
-    private long _taken, _dug, _failed, _full, _faults, _unread, _items, _short, _seen, _matched;
-    private volatile string _skip = "";   // why the newest blast of a player with it was left to the game (counter log)
-
-    public BlastMining(Action<string> line, IBlastWorld? world = null)
+    private sealed class Edit(long sequence, BlastDigCall call)
     {
-        _line = line;
-        _world = world ?? new KilnBlastWorld();
+        public readonly long Sequence = sequence;
+        public BlastDigCall Call = call;
+        public CellBox? Box;
+        public bool Finished;
     }
 
-    /// <summary>Blasts taken over since the world started (the game's dig canceled and queued).</summary>
+    public BlastMining(Action<string> line, IBlastWorld? world = null) { _line = line; _world = world ?? new KilnBlastWorld(); }
     public long Taken => Interlocked.Read(ref _taken);
-    /// <summary>Taken blasts dug again.</summary>
     public long Dug => Interlocked.Read(ref _dug);
-    /// <summary>Taken blasts whose program could not be started (that blast dug nothing).</summary>
     public long Failed => Interlocked.Read(ref _failed);
-    /// <summary>Blasts left to the game because the queue was full.</summary>
     public long Full => Interlocked.Read(ref _full);
-    /// <summary>Calls the handlers could not read (left to the game).</summary>
     public long Faults => Interlocked.Read(ref _faults);
-    /// <summary>Taken blasts whose cells could not be read (dug, but nothing counted).</summary>
     public long Unread => Interlocked.Read(ref _unread);
-    /// <summary>Items given for blasts.</summary>
     public long Items => Interlocked.Read(ref _items);
-    /// <summary>Items that neither fitted in the bag nor could be dropped.</summary>
     public long Short => Interlocked.Read(ref _short);
-    /// <summary>Blast digs the terraforming handler was called for.</summary>
     public long Seen => Interlocked.Read(ref _seen);
-    /// <summary>Blast digs tied to a player's explosion by their spawn point.</summary>
     public long Matched => Interlocked.Read(ref _matched);
-    /// <summary>Why the newest blast looked at was left to the game ("" when none was).</summary>
+    public long Conflicts => Interlocked.Read(ref _conflicts);
     public string Skip => _skip;
-
-    /// <summary>The handlers take blasts in this world.</summary>
     public bool Taking => _taking;
-
-    /// <summary>The players blast mining is in effect for now.</summary>
     public IReadOnlyList<uint> Players => _players;
-
-    /// <summary>Each dig once counted (tick thread): the dig, null or why it could not run, the matter removed per
-    /// material (fill units), the items given (item, count). The loot server writes it to the counter log.</summary>
     public Action<BlastShot, string?, IReadOnlyDictionary<byte, long>, IReadOnlyList<(uint Item, int Count)>>? Ran { get; set; }
 
-    // ---------------------------------------------------------------------------------------------- tick thread ------
-
-    /// <summary>Once per step: the players it is in effect for (BlastRules.Mines, once their own settings or the world's
-    /// defaults apply). The handlers' set is replaced only when it changed.</summary>
     public void SetPlayers(IReadOnlyCollection<uint> players)
     {
         var now = _players;
-        if (now.Length == players.Count)
-        {
-            var same = true;
-            foreach (var p in players)
-                if (Array.IndexOf(now, p) < 0) { same = false; break; }
-            if (same) return;
-        }
+        if (now.Length == players.Count && players.All(p => Array.IndexOf(now, p) >= 0)) return;
         _players = [.. players];
     }
 
-    /// <summary>Queues one taken dig (any thread). False when the queue is full: the caller leaves the blast to the
-    /// game.</summary>
-    public bool Offer(in BlastShot shot)
+    /// <summary>An explosion spawned a dig. A full table loses only the bonus, never the dig.</summary>
+    public bool Offer(in BlastShot shot, uint program = 0)
     {
-        if (Interlocked.Increment(ref _pendingCount) > MaxPending)
+        lock (_gate)
         {
-            Interlocked.Decrement(ref _pendingCount);
-            Interlocked.Increment(ref _full);
-            return false;
+            if (_observations.Count >= MaxPending) { Interlocked.Increment(ref _full); return false; }
+            _observations.Add(new Observation(shot, program));
+            Interlocked.Increment(ref _taken);
+            return true;
         }
-        _pending.Enqueue(shot);
-        Interlocked.Increment(ref _taken);
-        return true;
     }
 
-    /// <summary>Notes that one of blast mining's own digs ran at (x, y, z) (fixed point; any thread).</summary>
-    public void DugAt(long x, long y, long z) => _dugAt.Enqueue((x, y, z));
-
-    /// <summary>Each Pre (tick thread): counts the digs that ran, then reads and runs the queued ones.</summary>
+    /// <summary>Pre: finish last Post's measurements, then snapshot up to eight newly spawned digs.</summary>
     public void Step()
     {
         if (!_taking && _handles.Count > 0) _taking = Ready();
-        if (_handles.Count > 0 && !_ecsOffSaid && EcsOff())
-        {
-            _ecsOffSaid = true;   // the handlers read no root then: every blast stays the game's
-            _line($"blast mining: {EcsCapability} went off ({Capabilities.Why(EcsCapability)}): a blast's player cannot be read, so bombs and arrows give what the game gives in this world");
-        }
-        while (_dugAt.TryDequeue(out var d))
-        {
-            var at = BlastRules.PositionOf(d.X, d.Y, d.Z);
-            foreach (var f in _flying)
-                if (f.DoneSteps == 0 && Near(f.Shot.At, at)) { f.DoneSteps = 1; break; }
-        }
-        for (var i = 0; i < _flying.Count; i++)
-        {
-            var f = _flying[i];
-            f.Steps++;
-            if (f.DoneSteps > 0) f.DoneSteps++;
-            if (f.DoneSteps <= SettleSteps && f.Steps < MaxWaitSteps) continue;   // not run yet, or ran this step
-            _flying.RemoveAt(i--);
-            _ours.TryRemove(f.Entity.Value, out _);
-            try { Count(f); }
-            finally { Interlocked.Decrement(ref _pendingCount); }
-        }
-        while (_pending.TryDequeue(out var shot)) _waiting.Add(shot);
-        var started = new List<CellBox>();
+        Observation[] observations;
+        lock (_gate) observations = [.. _observations];
         var starts = 0;
-        for (var i = 0; i < _waiting.Count && starts < MaxStartsPerStep; i++)
+        foreach (var o in observations)
         {
-            var shot = _waiting[i];
-            CellBox? at = null;
-            try { at = _world.BoxAround(shot.At, shot.Range + 1.0); }
-            catch (Exception) { }   // kiln.build went off: the blast still digs, uncounted
-            var box = at ?? default;
-            // a dig whose cells another one is still changing waits for it, so each counts only its own
-            if (at is not null && (_flying.Any(f => BlastRules.Overlap(f.Box, box)) || started.Any(b => BlastRules.Overlap(b, box)))) continue;
-            _waiting.RemoveAt(i--);
-            starts++;
-            Voxel[]? before = null;
-            try { before = at is null ? null : _world.Read(box); }
-            catch (Exception) { }
-            // The spawned entity, not its point, identifies our replacement call.
-            var entity = EntityId.None;
-            string? why;
-            try { why = _world.Dig(shot, out entity); }
-            catch (Exception e) { why = e.Message; }
-            if (why is null && entity.IsNone) why = "the replacement has no entity";
-            if (why is not null)
+            if (o.Completed)
             {
-                Interlocked.Increment(ref _failed);
-                Interlocked.Decrement(ref _pendingCount);
-                Ran?.Invoke(shot, why, Empty, []);
-                if (!_failSaid)
-                {
-                    _failSaid = true;
-                    _line($"blast mining: a blast could not be dug for player {shot.Player} ({why}); it dug nothing (logged once per world)");
-                }
+                try { Count(o); }
+                catch (Exception) { Interlocked.Increment(ref _faults); }
+                finally { Remove(o); }
                 continue;
             }
-            _ours[entity.Value] = shot;
-            Interlocked.Increment(ref _dug);
-            started.Add(box);
-            _flying.Add(new Flight { Shot = shot, Entity = entity, Box = box, Before = before });
+            if (++o.Age > MaxWaitSteps || o.Invalid) { Interlocked.Increment(ref _unread); Remove(o); continue; }
+            if (o.Before is not null || o.Seen || starts >= MaxStartsPerStep) continue;
+            starts++;
+            try
+            {
+                o.Box = _world.BoxAround(o.Shot.At, o.Shot.Range + 1.0);
+                o.PlayerSession = _world.Session(o.Shot.Player);
+                lock (_gate) { o.Start = _sequence; o.Unknown = _unknown; }
+                o.Before = _world.Read(o.Box);
+                if (o.Before is null || o.Before.Length != o.Box.Count || o.PlayerSession is null) o.Invalid = true;
+            }
+            catch (Exception) { o.Invalid = true; Interlocked.Increment(ref _failed); }
+        }
+        PruneEdits();
+    }
+
+    /// <summary>Post: the game's jobs have finished. Read once, without extending the window into another sim step.</summary>
+    public void AfterStep()
+    {
+        Observation[] observations;
+        lock (_gate) observations = _observations.Where(o => o.Seen && !o.Completed).ToArray();
+        foreach (var o in observations)
+        {
+            try
+            {
+                if (!o.Invalid && o.Before is not null && o.Own is { Finished: true } own &&
+                    _world.TemplateOf(new EntityId(own.Call.Self)) == o.Shot.TemplateGuid)
+                    o.After = _world.Read(o.Box);
+            }
+            catch (Exception) { Interlocked.Increment(ref _failed); }
+            finally { o.Completed = true; }
         }
     }
 
-    private static readonly IReadOnlyDictionary<byte, long> Empty = new SortedDictionary<byte, long>();
-
-    private static bool Near(WorldPosition a, WorldPosition b) =>
-        Math.Abs(a.X - b.X) < 0.0625 && Math.Abs(a.Y - b.Y) < 0.0625 && Math.Abs(a.Z - b.Z) < 0.0625;
-
-    // the dig has run: what it removed, what that is worth, given to the player
-    private void Count(Flight f)
+    private void Remove(Observation o) { lock (_gate) _observations.Remove(o); }
+    private void PruneEdits()
     {
-        var session = _session;
-        Voxel[]? after = null;
-        if (f.Before is not null)
+        lock (_gate)
         {
-            try { after = _world.Read(f.Box); }
-            catch (Exception) { }
+            var active = _observations.Where(o => o.Before is not null).ToArray();
+            if (active.Length == 0) { _edits.Clear(); return; }
+            var oldest = active.Min(o => o.Start);
+            _edits.RemoveAll(e => e.Sequence <= oldest);
         }
-        if (f.Before is null || after is null)
+    }
+
+    /// <summary>Before ANY terraform, including pickaxes and blasts without the switch. It never decides the call.</summary>
+    public void BeforeDig(BlastDigCall call)
+    {
+        lock (_gate)
         {
-            Interlocked.Increment(ref _unread);
-            Ran?.Invoke(f.Shot, "its cells could not be read", Empty, []);
+            if (_observations.Count == 0) return;
+            Interlocked.Increment(ref _seen);
+            var candidates = _observations.Where(o => !o.Seen && o.Program == call.Program &&
+                o.Shot.Player.Value == call.Player && Near(o.Shot.At, call.At)).Take(2).ToArray();
+            Observation? candidate = candidates.Length == 1 ? candidates[0] : null;
+            if (candidates.Length > 1) foreach (var o in candidates) o.Invalid = true;
+            if (candidate is not null)
+            {
+                candidate.Seen = true;
+                if (candidate.Before is null || call.Decided || call.HasRoot || !call.FootprintKnown ||
+                    BlastRules.Refusal(call.Type, call.Range, call.Damage, call.At) is not null) candidate.Invalid = true;
+            }
+            var edit = AddEdit(call);
+            if (candidate is not null && !candidate.Invalid && edit is not null)
+            {
+                candidate.Own = edit;
+                Interlocked.Increment(ref _matched);
+            }
+        }
+    }
+
+    /// <summary>After ANY terraform: preserve its final footprint too, if another attachment changed an argument.</summary>
+    public void AfterDig(BlastDigCall call)
+    {
+        lock (_gate)
+        {
+            var edit = _edits.LastOrDefault(e => !e.Finished && e.Call.Impact == call.Impact &&
+                e.Call.Self == call.Self && e.Call.Site == call.Site);
+            if (edit is null) return;
+            // Keep both footprints if the call changed. The old one may already have run via CallOriginal in a wrapper.
+            if (edit.Call.At != call.At || edit.Call.Range != call.Range)
+            {
+                var previous = AddEdit(edit.Call);
+                if (previous is not null) previous.Finished = true;
+            }
+            if (!call.FootprintKnown || call.Type != BlastRules.Remove) _unknown++;
+            edit.Call = call;
+            edit.Finished = true;
+            var observation = _observations.FirstOrDefault(o => ReferenceEquals(o.Own, edit));
+            if (observation is not null)
+            {
+                observation.Shot = observation.Shot with { At = call.At, Range = call.Range, Damage = call.Damage };
+                if (call.HasRoot || !call.FootprintKnown || BlastRules.Refusal(call.Type, call.Range, call.Damage, call.At) is not null) observation.Invalid = true;
+                Interlocked.Increment(ref _dug);
+            }
+        }
+    }
+
+    private Edit? AddEdit(BlastDigCall call)
+    {
+        if (!_observations.Any(o => o.Before is not null)) return null;
+        if (!call.FootprintKnown || call.Type != BlastRules.Remove || !ValidFootprint(call.At, call.Range) || _edits.Count >= MaxEdits)
+        {
+            _unknown++; _edits.Clear(); return null;  // every active snapshot loses credit on lost edit coverage
+        }
+        var edit = new Edit(++_sequence, call);
+        _edits.Add(edit);
+        return edit;
+    }
+
+    /// <summary>A Kiln voxel write/edit, with exact cell bounds (the event is synchronous before the write).</summary>
+    public void Edited(CellBox box)
+    {
+        lock (_gate)
+        {
+            if (!_observations.Any(o => o.Before is not null)) return;
+            if (_edits.Count >= MaxEdits) { _unknown++; _edits.Clear(); return; }
+            _edits.Add(new Edit(++_sequence, default) { Box = box, Finished = true });
+        }
+    }
+
+    /// <summary>Unknown bounds/arguments or an unobservable call: under-credit, never infer that nothing changed.</summary>
+    public void UnknownEdit() { lock (_gate) if (_observations.Any(o => o.Before is not null)) _unknown++; }
+
+    private void Built(BuildEvent e)
+    {
+        lock (_gate)
+        {
+            if (!_observations.Any(o => o.Before is not null)) return;
+            // Rooted native calls (pickaxes) already have exact bounds in the edit ledger. No-root blasts do not
+            // produce BuildEvent: gameplay's hook requires its player argument. A direct, unobserved build edit taints
+            // the window instead of pretending its cursor point is its whole footprint.
+            if (e.Kind == BuildKind.Terraform && _edits.Any(x => x.Box is null && x.Call.HasRoot &&
+                x.Call.Player == e.Player.Value && Near(x.Call.At, e.Position))) return;
+            _unknown++;
+        }
+    }
+
+    public void Left(EntityId player)
+    {
+        lock (_gate) _observations.RemoveAll(o => o.Shot.Player == player);
+        foreach (var key in _carry.Keys.Where(k => k.Player == player.Value).ToArray()) _carry.Remove(key);
+    }
+
+    private static readonly IReadOnlyDictionary<byte, long> Empty = new SortedDictionary<byte, long>();
+    private void Count(Observation o)
+    {
+        string? why = null;
+        CellBox credit = default;
+        if (o.Invalid || o.Before is null || o.After is null || o.Before.Length != o.Box.Count || o.After.Length != o.Box.Count)
+            why = "no complete pre-dig and post-dig read";
+        else
+        {
+            credit = _world.BoxAround(o.Shot.At, o.Shot.Range + 1.0);
+            if (!BlastRules.Contains(o.Box, credit)) why = "the final dig extends outside its snapshot";
+            lock (_gate)
+            {
+                if (o.Unknown != _unknown) why = "an edit could not be bounded";
+                else foreach (var edit in _edits)
+                {
+                    if (edit.Sequence <= o.Start || ReferenceEquals(edit, o.Own)) continue;
+                    var box = edit.Box ?? _world.BoxAround(edit.Call.At, edit.Call.Range + 1.0);
+                    if (BlastRules.Overlap(credit, box)) { why = "another edit overlaps this dig"; break; }
+                }
+            }
+        }
+        if (why is not null)
+        {
+            if (why.Contains("edit", StringComparison.Ordinal)) Interlocked.Increment(ref _conflicts);
+            else Interlocked.Increment(ref _unread);
+            _skip = why;
+            Ran?.Invoke(o.Shot, why, Empty, []);
             return;
         }
-        var removed = BlastRules.Removed(f.Before, after);
+        var removed = BlastRules.RemovedIn(o.Before!, o.After!, o.Box, credit);
         var given = new List<(uint, int)>();
-        var player = f.Shot.Player;
-        if (_world.InGame(player))
+        var player = o.Shot.Player;
+        var session = _session;
+        if (Array.IndexOf(_players, player.Value) >= 0 && o.PlayerSession is { } identity && _world.Session(player) == identity)
         {
             foreach (var (material, fill) in removed)
             {
-                if (_world.Yield(material) is not { } y || y.Item == 0) continue;
-                var key = (player.Value, material);
-                var carry = _carry.TryGetValue(key, out var c) ? c : 0;
-                var n = BlastRules.Items(ref carry, fill, y.CellsPerItem);
+                if (_world.Yield(material) is not { Item: not 0 } yield) continue;
+                var key = (player.Value, identity, material);
+                var carry = _carry.GetValueOrDefault(key);
+                var count = BlastRules.Items(ref carry, fill, yield.CellsPerItem);
                 _carry[key] = carry;
-                if (n <= 0) continue;
-                given.Add((y.Item, n));
-                var want = n;
-                _world.Give(player, y.Item, n, got =>
+                if (count <= 0) continue;
+                given.Add((yield.Item, count));
+                _world.Give(player, yield.Item, count, got =>
                 {
-                    if (session != _session) return;
-                    got = Math.Clamp(got, 0, want);
+                    if (session != _session || _world.Session(player) != identity) return;
+                    got = Math.Clamp(got, 0, count);
                     Interlocked.Add(ref _items, got);
-                    var left = want - got;
-                    if (left <= 0) return;
-                    try { if (_world.Drop(y.Item, left, f.Shot.At)) return; }
-                    catch (Exception) { }
+                    var left = count - got;
+                    if (left == 0) return;
+                    try { if (_world.Drop(yield.Item, left, o.Shot.At)) return; } catch (Exception) { }
                     Interlocked.Add(ref _short, left);
                 });
             }
         }
-        Ran?.Invoke(f.Shot, null, removed, given);
+        Ran?.Invoke(o.Shot, null, removed, given);
     }
 
-    /// <summary>A server world's start (tick thread): attaches the handlers to the game's blast programs. Returns the
-    /// kiln.log line that says whether blasts can be taken over in this world.</summary>
     public string Start()
     {
         Stop();
-        _failSaid = _ecsOffSaid = _materialsSaid = false;
-        Interlocked.Exchange(ref _taken, 0);
-        Interlocked.Exchange(ref _dug, 0);
-        Interlocked.Exchange(ref _failed, 0);
-        Interlocked.Exchange(ref _full, 0);
-        Interlocked.Exchange(ref _faults, 0);
-        Interlocked.Exchange(ref _unread, 0);
-        Interlocked.Exchange(ref _items, 0);
-        Interlocked.Exchange(ref _short, 0);
-        Interlocked.Exchange(ref _seen, 0);
-        Interlocked.Exchange(ref _matched, 0);
-        _skip = "";
-        if (!Capabilities.Is(AttachCapability))
-            return $"blast mining: off in this world: {AttachCapability} is not available ({Capabilities.Why(AttachCapability)}); bombs and arrows give what the game gives";
-        // the ECS bridge (a blast's root) qualifies at the world's first Kiln native call, a watched blast's included:
-        // pending at the world's start is fine, only a refusal is final
-        if (EcsOff())
-            return $"blast mining: off in this world: {EcsCapability} is not available ({Capabilities.Why(EcsCapability)}), so a blast's player cannot be read; bombs and arrows give what the game gives";
+        _taken = _dug = _failed = _full = _faults = _unread = _items = _short = _seen = _matched = _conflicts = 0;
+        _skip = ""; _materialsSaid = false;
+        if (!Capabilities.Is("abilities.natives.attach") || !Capabilities.Is("kiln.gamedata"))
+            return "blast mining: off in this world: native observation or game data is unavailable";
         try
         {
-            if (!Capabilities.Is("kiln.gamedata")) return "blast mining: off in this world: game data is unavailable";
-            _catalog = BlastCatalog.Resolve(name =>
+#pragma warning disable KILN121 // all failures leave the game untouched
+            _catalog = BlastCatalog.Resolve(name => Content.Templates.Get(name) is { } t ? (t.Guid, t.Get("Impact.program").Guid) : null);
+            if (_catalog is null) return "blast mining: off in this world: blast templates or programs are missing";
+            foreach (var (reference, t) in _catalog.Terraforms)
             {
-#pragma warning disable KILN121 // capability checked above; a later loss is caught below
-                var t = Content.Templates.Get(name);
-                return t is null ? null : (t.Guid, t.Get("Impact.program").Guid);
+                var entry = Content.Templates.Get(t.Name)!;
+                var program = Abilities.Programs.IdOf(entry.Get("Impact.program").Guid);
+                var ranges = Abilities.Programs.Variables(program).Where(v => v.Type == BlastRules.FloatType && v.ConfigId != 0).ToArray();
+                if (ranges.Length != 1) throw new InvalidOperationException($"{t.Name}: no unique radius config");
+                var radius = (float)entry.GetNumber($"ImpactConfiguration.configValues.0x{ranges[0].ConfigId:x8}");
+                if (!ValidFootprint(default, radius) || radius > BlastRules.MaxRange) throw new InvalidOperationException($"{t.Name}: unsupported radius");
+                _templates.Add(reference, (program, radius));
+            }
+            foreach (var (program, _) in _catalog.Spawners)
+                Attach(Abilities.Programs.IdOf(program), "spawnEntity", NativeStage.After, OnSpawn);
+            // Every terraforming program, not just the five that earn loot. Pickaxes use a connected player argument.
+            Attach(0, "terraforming", NativeStage.Before, OnBeforeTerraforming);
+            Attach(0, "terraforming", NativeStage.After, OnAfterTerraforming);
+            _subscriptions.Add(Events.On<BuildEditingEvent>(e => Edited(e.Box)));
+            _subscriptions.Add(Events.On<BuildEvent>(Built));
 #pragma warning restore KILN121
-            });
+            _taking = Ready();
+            return $"blast mining: observing {_catalog.Programs.Count} blast programs and {_catalog.Spawners.Count} explosions; vanilla digs are untouched";
         }
-        catch (Exception e)
-        {
-            return $"blast mining: off in this world: blast templates could not be read ({e.Message})";
-        }
-        if (_catalog is null) return "blast mining: off in this world: blast templates or programs are missing";
-        var refused = new List<string>();
-        _digWatches = Watch(_catalog.Programs, "terraforming", NativeStage.Before, OnTerraforming, refused);
-        _spawnWatches = Watch(_catalog.Spawners, "spawnEntity", NativeStage.Before, OnSpawn, refused);
-        if (_digWatches == 0)
-        {
-            Stop();
-            return $"blast mining: off in this world: no blast program could be watched ({string.Join("; ", refused)})";
-        }
-        _taking = Ready();
-        return $"blast mining: watching {_digWatches} of {_catalog.Programs.Count} blast programs and {_spawnWatches} of " +
-               $"{_catalog.Spawners.Count} explosions" +
-               (refused.Count > 0 ? $" (not: {string.Join("; ", refused)})" : "") +
-               (_taking ? "" : "; waiting for the game's material table");
+        catch (Exception e) { Stop(); return $"blast mining: off in this world: {e.Message}"; }
     }
 
-    private int Watch(IReadOnlyList<(Guid Program, string What)> programs, string native, NativeStage stage, NativeWrapHandler handler, List<string> refused)
+    private void Attach(uint program, string native, NativeStage stage, NativeWrapHandler handler)
     {
-        var n = 0;
-        foreach (var (guid, what) in programs)
-        {
-            try
-            {
-#pragma warning disable KILN121 // checked by the caller: abilities.natives.attach
-                var r = Abilities.Natives.Attach(Abilities.Programs.IdOf(guid), native, stage, handler);
+#pragma warning disable KILN121 // Start checks the capability; its catch disposes a partial setup
+        var result = Abilities.Natives.Attach(program, native, stage, handler, priority: int.MinValue);
 #pragma warning restore KILN121
-                if (r.Ok && r.Handle is { } h) { _handles.Add(h); n++; }
-                else refused.Add($"{what}: {r.Reason}");
-            }
-            catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
-            {
-                refused.Add($"{what}: {e.Message}");
-            }
-        }
-        return n;
+        if (!result.Ok || result.Handle is null) throw new InvalidOperationException($"{native} {stage}: {result.Reason}");
+        _handles.Add(result.Handle);
     }
 
-    /// <summary>The world's stop (tick thread): detaches; queued and running digs are dropped (the world is going).</summary>
     public void Stop()
     {
-        _session++;
-        _taking = false;
-        foreach (var h in _handles)
-        {
-            try { h.Dispose(); }
-            catch (Exception) { }
-        }
+        _taking = false; _session++;
+        foreach (var h in _handles) { try { h.Dispose(); } catch (Exception) { } }
         _handles.Clear();
-        while (_pending.TryDequeue(out _)) { }
-        Interlocked.Exchange(ref _pendingCount, 0);
-        while (_dugAt.TryDequeue(out _)) { }
-        _flying.Clear();
-        _waiting.Clear();
-        _carry.Clear();
-        _spawns.Clear();
-        _ours.Clear();
-        _players = [];
+        foreach (var s in _subscriptions) s.Dispose();
+        _subscriptions.Clear();
+        lock (_gate) { _observations.Clear(); _edits.Clear(); _sequence = _unknown = 0; }
+        _carry.Clear(); _templates.Clear(); _catalog = null; _players = [];
     }
 
-    /// <summary>Where the attachments stand, for the counter log ("active 8", "pending 2, active 6").</summary>
-    public string States()
-    {
-        if (_handles.Count == 0) return "none";
-        var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
-        foreach (var h in _handles)
-        {
-            var s = h.State.ToString().ToLowerInvariant();
-            counts[s] = counts.TryGetValue(s, out var n) ? n + 1 : 1;
-        }
-        return string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}"));
-    }
-
-    private static bool EcsOff() => Capabilities.Get(EcsCapability).State == CapabilityState.Unavailable;
-
-    /// <summary>Whether a blast's player can be read now (abilities.natives.ecs: on, pending, off), for the counter log.</summary>
-    public static string EcsState() => Capabilities.Get(EcsCapability).State.ToString().ToLowerInvariant();
-
+    public string States() => _handles.Count == 0 ? "none" : string.Join(", ", _handles.GroupBy(h => h.State).Select(g => $"{g.Key.ToString().ToLowerInvariant()} {g.Count()}"));
+    public static string EcsState() => Capabilities.Get("abilities.natives.ecs").State.ToString().ToLowerInvariant();
     private bool Ready()
     {
         if (_world.MaterialsMissing() is { } why)
         {
-            if (!_materialsSaid)
-            {
-                _materialsSaid = true;
-                _line($"blast mining: the game's material table is not read yet ({why}); blasts stay the game's until it is");
-            }
+            if (!_materialsSaid) { _materialsSaid = true; _line($"blast mining: waiting for the game's material table ({why}); vanilla digs are untouched"); }
             return false;
         }
-        if (_materialsSaid) _line("blast mining: ready");
         return true;
     }
-
-    // ------------------------------------------------------------------------- the game's Impact program thread ------
+    private static bool ValidFootprint(WorldPosition at, double half) => double.IsFinite(at.X) && double.IsFinite(at.Y) && double.IsFinite(at.Z) && double.IsFinite(half) && half > 0 && half <= 256;
+    private static bool Near(WorldPosition a, WorldPosition b) => Math.Abs(a.X - b.X) < .0625 && Math.Abs(a.Y - b.Y) < .0625 && Math.Abs(a.Z - b.Z) < .0625;
 
     [StructLayout(LayoutKind.Sequential, Size = BlastRules.TransformSize)]
-    private struct RawTransform { public long X, Y, Z; }
-
-    [StructLayout(LayoutKind.Sequential, Size = BlastDamage.Size)]
-    private struct RawDamage { public int Soft, SlightlyHard, ModeratelyHard, Hard, VeryHard; }
-
-    /// <summary>Before spawnEntity in a watched explosion: notes a player's blast terraform and where it will dig.</summary>
+    private struct RawTransform
+    {
+        public long X, Y, Z;
+        public float Qx, Qy, Qz, Qw, ScaleX, ScaleY, ScaleZ;
+    }
+    [StructLayout(LayoutKind.Sequential, Size = BlastDamage.Size)] private struct RawDamage { public int A, B, C, D, E; }
     private void OnSpawn(ref NativeCall call)
     {
-        var players = _players;
-        if (players.Length == 0 || !_taking || call.Decided) return;
+        if (!_taking || _players.Length == 0 || call.ResultValue == 0) return;
         try
         {
-            if (call.ArgCount < BlastRules.SpawnMinArgs || !call.IsConnected(BlastRules.SpawnArgTemplate) ||
-                !call.IsConnected(BlastRules.SpawnArgTransform)) return;
-            if (call.VariableType(BlastRules.SpawnArgTemplate) != BlastRules.TemplateType) return;
-            var template = call.GetU32(BlastRules.SpawnArgTemplate);
-            if (_catalog is null || !_catalog.Terraforms.ContainsKey(template)) return;   // not a bomb's or an arrow's dig
-            var root = ImpactNativeAccess.Context(ref call).Root;
-            if (root.IsNone || Array.IndexOf(players, root.Value) < 0) return;
+            if (call.ArgCount < BlastRules.SpawnMinArgs || !call.IsConnected(BlastRules.SpawnArgTemplate) || call.VariableType(BlastRules.SpawnArgTemplate) != BlastRules.TemplateType) return;
+            var reference = call.GetU32(BlastRules.SpawnArgTemplate);
+            if (!_templates.TryGetValue(reference, out var data) || _catalog is null) return;
+            var player = ImpactNativeAccess.Context(ref call).Root;
+            if (player.IsNone || Array.IndexOf(_players, player.Value) < 0) return;
             ref var t = ref ImpactNativeAccess.Ref<RawTransform>(ref call, BlastRules.SpawnArgTransform, BlastRules.TransformType);
-            _spawns.Add(t.X, t.Y, t.Z, root.Value, template, Environment.TickCount64);
+            var template = _catalog.Terraforms[reference];
+            Offer(new BlastShot(player, BlastRules.PositionOf(t.X, t.Y, t.Z), data.Radius, default, reference, false, template.Template, template.Name), data.Program);
         }
-        catch (Exception)
-        {
-            Interlocked.Increment(ref _faults);   // the spawn is the game's either way; that dig stays the game's
-        }
+        catch (Exception) { Interlocked.Increment(ref _faults); }
     }
 
-    /// <summary>Before the game's terraforming native in a watched blast program.</summary>
-    private void OnTerraforming(ref NativeCall call)
+    private BlastDigCall ReadCall(ref NativeCall call)
     {
-        if (call.Decided) return;
-        var players = _players;
-        var ours = !_ours.IsEmpty;
-        if (players.Length == 0 && !ours) { Interlocked.Increment(ref _seen); return; }   // nobody has it: nothing but this check
-        try
-        {
-            if (call.ArgCount < BlastRules.MinArgs) { _skip = $"{call.ArgCount} arguments"; return; }
-            if (call.IsConnected(BlastRules.ArgRoot)) { _skip = "it has a root"; return; }   // a dig with a root is the game's own player dig
-            if (!call.IsConnected(BlastRules.ArgTransform)) { _skip = "an argument is not set"; return; }
-            ref var t = ref ImpactNativeAccess.Ref<RawTransform>(ref call, BlastRules.ArgTransform, BlastRules.TransformType);
-            var now = Environment.TickCount64;
-            if (ours && _ours.TryRemove(call.Self.Value, out var replay))
-            {
-                // A template reinitializes its configs. Restore the arguments of the canceled call, including a
-                // radius or damage changed by another attachment, rather than applying its defaults a second time.
-                ref var replayDamage = ref ImpactNativeAccess.Ref<RawDamage>(ref call, BlastRules.ArgDamage, BlastRules.DamageType);
-                replayDamage = new RawDamage { Soft = replay.Damage.Soft, SlightlyHard = replay.Damage.SlightlyHard,
-                    ModeratelyHard = replay.Damage.ModeratelyHard, Hard = replay.Damage.Hard, VeryHard = replay.Damage.VeryHard };
-                if (!call.SetFloat(BlastRules.ArgRange, replay.Range)) throw new InvalidOperationException("replacement radius is unreadable");
-                t.X = BlastRules.FixedOf(replay.At.X); t.Y = BlastRules.FixedOf(replay.At.Y); t.Z = BlastRules.FixedOf(replay.At.Z);
-                DugAt(t.X, t.Y, t.Z);   // blast mining's own dig: it runs, and its cells are read a step later
-                return;
-            }
-            Interlocked.Increment(ref _seen);
-            if (players.Length == 0) return;
-            if (!_taking) { _skip = "not ready"; return; }
-            if (!call.IsConnected(BlastRules.ArgType) || !call.IsConnected(BlastRules.ArgDamage) ||
-                !call.IsConnected(BlastRules.ArgRange)) { _skip = "an argument is not set"; return; }
-            // a bomb's terraform is its own root, an arrow's keeps the player: the explosion that spawned it at this point
-            // says whose it is either way
-            var context = ImpactNativeAccess.Context(ref call);
-            if (!context.TryRead<Ecs.ImpactHierarchy>(call.Self, out var h) ||
-                !context.TryRead<Ecs.Faction>(call.Self, out var faction)) return;
-            uint permission = h.permissionCheckId;
-            if (permission == 0 || (byte)faction.faction != BlastRules.PlayerFaction || h.weaponPideId.id != 0) return;
-            // Only replay the two exact hierarchies we know how to preserve. A different permission actor, parent,
-            // root, weapon or faction stays vanilla, rather than gaining this player's edit rights.
-            var rooted = h.rootImpactId.id == permission && h.parentImpactId.id == permission;
-            if (!rooted && (h.rootImpactId.id != call.Self.Value || h.parentImpactId.id != 0)) return;
-            var (player, template) = _spawns.Take(t.X, t.Y, t.Z, now, permission);
-            if (player == 0 || Array.IndexOf(players, player) < 0) { _skip = "no explosion of a player with it spawned it"; return; }   // an enemy's, a barrel's, the world's, another player's
-            Interlocked.Increment(ref _matched);
-            var type = ImpactNativeAccess.Ref<byte>(ref call, BlastRules.ArgType, BlastRules.TerraformingTypeType);
-            if (call.VariableType(BlastRules.ArgRange) != BlastRules.FloatType) { _skip = "its radius is not a number"; return; }
-            var range = call.GetFloat(BlastRules.ArgRange);
-            ref var d = ref ImpactNativeAccess.Ref<RawDamage>(ref call, BlastRules.ArgDamage, BlastRules.DamageType);
-            var at = BlastRules.PositionOf(t.X, t.Y, t.Z);
-            var damage = new BlastDamage(d.Soft, d.SlightlyHard, d.ModeratelyHard, d.Hard, d.VeryHard);
-            if (BlastRules.Refusal(type, range, damage, at) is { } why) { _skip = why; return; }
-            if (_catalog is null || !_catalog.Terraforms.TryGetValue(template, out var terra)) return;
-            if (!Offer(new BlastShot(new EntityId(player), at, range, damage, template, rooted, terra.Template, terra.Name))) { _skip = "the queue is full"; return; }
-            call.Cancel();   // the game's dig does not run; the same template digs at the same point in the next step
-        }
-        catch (Exception e)
-        {
-            Interlocked.Increment(ref _faults);   // the game's dig runs
-            _skip = "unreadable: " + e.GetType().Name;
-        }
+        if (call.ArgCount < BlastRules.MinArgs || !call.IsConnected(BlastRules.ArgRange) || call.VariableType(BlastRules.ArgRange) != BlastRules.FloatType)
+            throw new InvalidOperationException("unreadable terraform arguments");
+        ref var t = ref ImpactNativeAccess.Ref<RawTransform>(ref call, BlastRules.ArgTransform, BlastRules.TransformType);
+        ref var d = ref ImpactNativeAccess.Ref<RawDamage>(ref call, BlastRules.ArgDamage, BlastRules.DamageType);
+        var type = ImpactNativeAccess.Ref<byte>(ref call, BlastRules.ArgType, BlastRules.TerraformingTypeType);
+        var hasRoot = call.IsConnected(BlastRules.ArgRoot);
+        uint player = hasRoot ? call.GetU32(BlastRules.ArgRoot) : 0;
+        if (!hasRoot && ImpactNativeAccess.Context(ref call).TryRead<Ecs.ImpactHierarchy>(call.Self, out var h)) player = h.permissionCheckId;
+        return new(call.ImpactId, call.Self.Value, call.Site, call.ProgramId, BlastRules.PositionOf(t.X, t.Y, t.Z),
+            call.GetFloat(BlastRules.ArgRange), new(d.A, d.B, d.C, d.D, d.E), player, hasRoot, type, call.Decided,
+            t.ScaleX == 1f && t.ScaleY == 1f && t.ScaleZ == 1f);
+    }
+    private void OnBeforeTerraforming(ref NativeCall call)
+    {
+        lock (_gate) if (_observations.Count == 0) return;
+        try { BeforeDig(ReadCall(ref call)); }
+        catch (Exception) { UnknownEdit(); Interlocked.Increment(ref _faults); }
+    }
+    private void OnAfterTerraforming(ref NativeCall call)
+    {
+        lock (_gate) if (_observations.Count == 0) return;
+        try { AfterDig(ReadCall(ref call)); }
+        catch (Exception) { UnknownEdit(); Interlocked.Increment(ref _faults); }
     }
 }
 
-/// <summary>Kiln's world for blast mining (tick thread).</summary>
 internal sealed class KilnBlastWorld : IBlastWorld
 {
     private const string Tag = "kiln-auto-loot-blast";
     private VoxelMaterialCatalog? _materials;
-
-#pragma warning disable KILN121 // MaterialsMissing asks for kiln.build first; a later loss throws, and the caller digs uncounted
+#pragma warning disable KILN121 // all callers catch loss of these optional services and simply skip credit
     public CellBox BoxAround(WorldPosition at, double half) => Build.BoxAround(at, half, half, half);
-
     public Voxel[]? Read(CellBox box) => Build.TryRead(box, out var cells) ? cells : null;
+    public Guid? TemplateOf(EntityId entity) => Spawn.Inspect(entity)?.Template;
+    public BlastPlayerSession? Session(EntityId player) => Kiln.Players.Find(player) is { State: PlayerState.InGame } p ? new(p.Handle, p.JoinedStep) : null;
 #pragma warning restore KILN121
-
-    /// <summary>Kiln's RunImpact: the blast's own terraform template at the dig's point with the game's hierarchy and
-    /// faction for it (BlastRules.Hierarchy: a bomb's with the player as its permission check, an arrow's with the
-    /// player as root). Its program and configs are the game's: the same dig the canceled call would have made.</summary>
-    public string? Dig(BlastShot s, out EntityId entity)
-    {
-        entity = EntityId.None;
-        if (s.TemplateGuid == Guid.Empty) return "the blast template did not resolve";
-        var task = Abilities.RunImpact(s.TemplateGuid, s.At, s.Rooted
-            ? new ImpactOptions { Root = s.Player, Tag = Tag }
-            : new ImpactOptions
-            {
-                Root = EntityId.None,
-                Faction = BlastRules.PlayerFaction,
-                Components = [SpawnComponent.Of("ImpactHierarchy", BlastRules.Hierarchy(s.Player.Value))],
-                Tag = Tag,
-            });
-        if (task.IsFaulted) return task.Exception?.GetBaseException().Message ?? "faulted";
-        entity = task.Result;
-        return null;
-    }
-
     public string? MaterialsMissing()
     {
-        if (!Capabilities.Is("kiln.build")) return "kiln.build is not available: " + Capabilities.Why("kiln.build");
+        if (!Capabilities.Is("kiln.build")) return Capabilities.Why("kiln.build");
         if (_materials is { Available: true }) return null;
-        try
-        {
-            _materials = Content.TryGetVoxelMaterials("en-us");
-        }
-        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException)
-        {
-            return e.Message;
-        }
-        return _materials switch
-        {
-            null => "being read",
-            { Available: false } m => m.Reason,
-            _ => null,
-        };
+        try { _materials = Content.TryGetVoxelMaterials("en-us"); }
+        catch (Exception e) { return e.Message; }
+        return _materials is { Available: true } ? null : _materials?.Reason ?? "being read";
     }
-
-    public (uint Item, int CellsPerItem)? Yield(byte material) =>
-        _materials?.Get(material) is { LootItem.IsNone: false, ExchangeRate: { } rate } m && rate > 0 ? (m.LootItem.Value, rate) : null;
-
+    public (uint Item, int CellsPerItem)? Yield(byte material) => _materials?.Get(material) is { LootItem.IsNone: false, ExchangeRate: > 0 } m ? (m.LootItem.Value, m.ExchangeRate!.Value) : null;
     public void Give(EntityId player, uint item, int count, Action<int> given) => _ = GiveAsync(player, item, count, given);
-
     private static async Task GiveAsync(EntityId player, uint item, int count, Action<int> given)
     {
         var got = 0;
-        try { got = (await Kiln.Items.Give(player, new ItemId(item), count, null, GiveOptions.Notify)).Done; }
-        catch (Exception) { }
+        try { got = (await Kiln.Items.Give(player, new ItemId(item), count, null, GiveOptions.Notify)).Done; } catch (Exception) { }
         given(got);
     }
-
     public bool Drop(uint item, int count, WorldPosition at)
     {
         if (!Capabilities.Is("spawn.world")) return false;
-        // A pickup holds at most 65535. Terrain reads are bounded, so even the largest accepted blast needs only a
-        // handful of these. Do not track transient loot as a mod-owned entity for cleanup.
         while (count > 0)
         {
             var n = Math.Min(count, 65535);
@@ -600,9 +487,4 @@ internal sealed class KilnBlastWorld : IBlastWorld
         }
         return true;
     }
-
-    public bool InGame(EntityId player) =>
-#pragma warning disable KILN121 // the loot server runs blast mining only with kiln.players on
-        Kiln.Players.Find(player) is { State: PlayerState.InGame };
-#pragma warning restore KILN121
 }

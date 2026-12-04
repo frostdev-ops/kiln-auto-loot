@@ -83,7 +83,7 @@ public sealed class PersonalSettings
     [Comment("With fellTrees: a tree that would give something your skip list leaves (with itemFilter only or the gather focus: something they do not take). leaveStanding = it stays standing. cutDown = it comes down, and what you skip stays on the ground: while this is chosen, nothing you skip flies to you when you walk over it (from trees or anything else); press E to take it. A tree that gives nothing you take stays standing either way.")]
     public SkippedTrees TreesWithSkipped { get; set; } = SkippedTrees.LeaveStanding;
     [Comment("Break wild bee hives around you (some let wasps out).")] public bool SmashHives { get; set; }
-    [Comment("Your bombs and explosive arrows give you what they blow out of the ground, as your pickaxe does: stone, dirt, ore and the other ground materials, in the game's own amounts. A full bag leaves the rest on the ground. Experimental: blasts can be delayed or fail. Off by default.")]
+    [Comment("Your bombs and explosive arrows give you what they blow out of the ground, as your pickaxe does: stone, dirt, ore and the other ground materials, in the game's own amounts. A full bag leaves the rest on the ground. Digging stays unchanged. Overlapping digs or ground that cannot be checked give no extra materials. Off by default.")]
     public bool BlastMining { get; set; }
 
     // Salvage (gear into runes, the game's own Trash yield)

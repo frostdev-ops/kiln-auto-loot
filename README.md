@@ -54,9 +54,10 @@ notes run in each player's game.
 - **Bombs and explosive arrows mine** (new in 0.2.27, **Smashing** page, off until you turn it on): what your bombs and
   explosive arrows blow out of the ground goes into your bag, as your pickaxe would give it (stone, dirt, ore and the
   other ground materials, in the game's own amounts). A full bag leaves the rest on the ground at the blast.
-  **Experimental:** blasts can be delayed or fail, and nearby digging can affect the amount given. Keep it off in
-  shared worlds while these cases are being checked. Hosts can switch it off for everyone (**Mining with blasts
-  allowed**, World page). Thanks to Pawz for the idea.
+  The game's digging is untouched: the mod only checks the ground before and after it, never stops or repeats it.
+  If another dig overlaps, or the ground cannot be checked, that blast gives no extra materials. This avoids counting
+  the same ground twice. Hosts can switch it off for everyone (**Mining with blasts allowed**, World page). Thanks to
+  Pawz for the idea.
 - **Bigger stacks**: every stackable item up to 9999 by default (at most 65535, 0 = the game's own sizes).
 - **Pauses** while a game window is open (a chest, crafting, a dialogue, the inventory, the map, the pause menu), and,
   if you switch it on, while an enemy is near.

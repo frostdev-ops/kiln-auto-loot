@@ -1,29 +1,14 @@
 // SPDX-License-Identifier: MIT
-// 0.2.27 (Pawz's request): "Blast mining": what a player's bomb or explosive arrow breaks gives its materials, as the
-// player's pickaxe does. The pure part: whose blasts, which of the game's programs, reading one blast's dig from the
-// game's terraforming call, what it removed and how many items that is. The Kiln glue is Server/BlastMining.
-//
-// How the game digs (read with Kiln's tools/impact from the server's own programs, build 26430253; lab-checked): a
-// bomb's projectile spawns Explosion_Player_Tool_TNT_T* (program 80a2448f, root = the player), which spawns
-// Terraform_Explosion_TNT_T* with breakImpactHierarchy = true, so the terraform entity is its own root; an explosive
-// arrow's Explosion_Player_Arrow_Explosive (program bddf8631) spawns Terraform_Explosion_Arrow_Explosive the same way.
-// The terraform entity runs a four-call program (getSelf, getTransform, applyOffset with zero offsets, then
-// terraforming(root, transform, type, damage, material, range, ...)) with root left unconnected: the game's dig with no
-// player, which removes the cells and gives nothing. The template has no other part (no effect, no sound of its own).
-// A player's dig (the pickaxe passes the player as root) goes through the game's checks for a player's building
-// cursor and action state, and the lab showed it refused for a blast's dig (Kiln's BuildEvent: RefusedByGame), so
-// blast mining replays the game's no-root dig a step later, once the cells are read, with the same player for the
-// game's permission check. Known release blockers: a failed replay loses the dig, and unrelated terrain edits during
-// the read window can be credited to it. For a successfully observed isolated dig it adds
-// what the pickaxe would give for it: per terrain material,
-// the removed matter divided by that material's cells per item from the game's terraforming registry
-// (terrainPerLootItemExchangeRate, read by Kiln.Content's voxel material catalog), the part of an item that is left
-// over kept for the player's next blast.
+// Blast mining observes the game's dig; it never cancels, edits or replays it. A template snapshot is read in Pre
+// after its explosion spawned it, then again in Post after the world's jobs finish. The global terraforming hooks
+// cover other blasts and rooted player digs; building events cover other edits. Overlaps and incomplete observations
+// give no bonus. The pure helpers count only the actual dig's cells, convert fill using the game's material rates,
+// and retain fractions for the same player session. Server/BlastMining owns the observation window.
 using Kiln;
 
 namespace KilnAutoLoot.Core;
 
-/// <summary>One blast's dig, as the game's terraforming call had it, taken over for a player.</summary>
+/// <summary>One predicted or observed vanilla blast dig and its owning player.</summary>
 /// <param name="Player">The player whose bomb or arrow it was.</param>
 /// <param name="At">The dig's centre (the call's transform).</param>
 /// <param name="Range">The dig's radius in metres.</param>
@@ -142,6 +127,32 @@ internal static class BlastRules
             if (gone == 0) continue;
             lost[b.Material] = (lost.TryGetValue(b.Material, out var v) ? v : 0) + gone;
         }
+        return lost;
+    }
+
+    /// <summary>Whether the entire inner cell box was in the snapshot.</summary>
+    public static bool Contains(CellBox outer, CellBox inner) =>
+        inner.X >= outer.X && inner.Y >= outer.Y && inner.Z >= outer.Z &&
+        (long)inner.X + inner.SizeX <= (long)outer.X + outer.SizeX &&
+        (long)inner.Y + inner.SizeY <= (long)outer.Y + outer.SizeY &&
+        (long)inner.Z + inner.SizeZ <= (long)outer.Z + outer.SizeZ;
+
+    /// <summary>Only measured removal inside the actual dig's cell volume, not the larger predicted template box.</summary>
+    public static SortedDictionary<byte, long> RemovedIn(ReadOnlySpan<Voxel> before, ReadOnlySpan<Voxel> after,
+        CellBox snapshot, CellBox credit)
+    {
+        var lost = new SortedDictionary<byte, long>();
+        if (!Contains(snapshot, credit) || before.Length != snapshot.Count || after.Length != snapshot.Count) return lost;
+        for (var z = credit.Z; z < credit.Z + credit.SizeZ; z++)
+            for (var y = credit.Y; y < credit.Y + credit.SizeY; y++)
+                for (var x = credit.X; x < credit.X + credit.SizeX; x++)
+                {
+                    var i = x - snapshot.X + snapshot.SizeX * (y - snapshot.Y + snapshot.SizeY * (z - snapshot.Z));
+                    var b = before[i]; var a = after[i];
+                    if (b.Fill == 0 || b.Material == 0 || b.Material > LastTerrain) continue;
+                    var gone = a.Material != b.Material ? b.Fill : Math.Max(0, b.Fill - a.Fill);
+                    if (gone > 0) lost[b.Material] = lost.GetValueOrDefault(b.Material) + gone;
+                }
         return lost;
     }
 

@@ -130,8 +130,8 @@ rules and what a dedicated server can show without a player. Everything below ne
 - [ ] F9 (auto loot off) with "Smash things around me" still on: nothing breaks around you (0.1.7 kept smashing);
       F9 again: smashing comes back.
 - [ ] Chandeliers, telescopes, showcases, doors, ladders and anything of a quest stay whole.
-- [ ] 0.2.27 (experimental; publication blocked on failed replacements and unrelated digging in the credit window) "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
-      `blast mining: watching 5 of 5 blast programs and 2 of 2 explosions` and then `blast mining: ready`. Turn it on,
+- [ ] 0.2.27 (observe-only; off by default) "Bombs and explosive arrows mine" (Smashing page, off by default). kiln.log at the world's start:
+      `blast mining: observing 5 blast programs and 2 explosions; vanilla digs are untouched`. Turn it on,
       throw a bomb at a dirt slope: the crater looks the same as with the switch off, and Grassland Dirt arrives with
       the "+N" popup, about one per two cells removed (stone: one per five). An explosive arrow into stone: Stone
       arrives. With the counter log on, `kiln-auto-loot.log` has `blast: player <id> Terraform_Explosion_TNT_T1 at ...

@@ -1,379 +1,304 @@
 // SPDX-License-Identifier: MIT
-// 0.2.27 (Pawz): blast mining's queue on the tick thread, with a world of its own instead of the game's. A taken blast
-// is read, dug again (the game's same dig), and once that dig has run (or after the wait) read again: the player gets
-// the removed ground's items at the game's cells per item, the rest kept for their next blast. Digs whose cells
-// overlap wait for each other; a dig that cannot start, cells that cannot be read, a player who left and a full bag
-// give what they can and say so in the counters.
+// The fake GAME destroys cells. IBlastWorld cannot dig: observation failures never control the vanilla action.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Server;
-using Xunit;
 
 namespace KilnAutoLoot.Offline.BlastMiningTests;
 
 public sealed class BlastMiningTests
 {
     private const uint DirtItem = 1001, StoneItem = 1002;
-    private const byte Dirt = 1, Stone = 2, Wall = 157;
     private static readonly EntityId Player = new(16);
+    private static readonly Guid Template = new("1ddb5ab5-d732-4fe3-94dd-30ffbd51c14c");
     private static readonly BlastDamage Hit = new(3000, 2500, 2000, 1500, 25);
+    private static BlastShot Shot(double x = 10) => new(Player, new(x, 0, 0), 2.5f, Hit, 1, false, Template);
+    private static BlastDigCall Call(BlastShot shot, uint self = 100, bool rooted = false, uint player = 16) =>
+        new(self, self, 1, 0, shot.At, shot.Range, shot.Damage, player, rooted);
 
-    /// <summary>A world of one box per dig point: Dig empties <see cref="DigCells"/> cells of it, keyed by the dig's x.</summary>
     private sealed class FakeWorld : IBlastWorld
     {
         public readonly Dictionary<int, Voxel[]> Cells = [];
-        public readonly List<BlastShot> Dug = [];
         public readonly List<(EntityId Player, uint Item, int Count)> Given = [];
         public readonly List<(uint Item, int Count, WorldPosition At)> Dropped = [];
-
-        public bool DropFails, DelayGive;
+        public int Reads, DigCells = 4, Room = int.MaxValue;
+        public bool ReadThrows, Unreadable, DropFails, DelayGive, Gone, WrongTemplate;
+        public BlastPlayerSession? Identity = new(16, 1);
         public Action<int>? FinishGive;
+        public CellBox BoxAround(WorldPosition at, double half) => new((int)at.X, 0, 0, 2, 2, 2);
+        public Voxel[]? Read(CellBox box)
+        {
+            Reads++;
+            if (ReadThrows) throw new InvalidOperationException("injected observation failure");
+            return Unreadable || !Cells.TryGetValue(box.X, out var c) ? null : [.. c];
+        }
+        public void VanillaDig(BlastShot shot)
+        {
+            var cells = Cells[(int)shot.At.X];
+            for (var i = 0; i < DigCells; i++) cells[i] = Voxel.Air;
+        }
+        public string? MaterialsMissing() => null;
+        public (uint Item, int CellsPerItem)? Yield(byte m) => m switch { 1 => (DirtItem, 2), 2 => (StoneItem, 5), _ => null };
+        public void Give(EntityId p, uint item, int count, Action<int> given)
+        {
+            var got = Math.Min(count, Room); Room -= got; Given.Add((p, item, count));
+            if (DelayGive) FinishGive = given; else given(got);
+        }
         public bool Drop(uint item, int count, WorldPosition at)
         {
             if (DropFails) return false;
-            Dropped.Add((item, count, at));
-            return true;
+            Dropped.Add((item, count, at)); return true;
         }
-        public string? DigFails;
-        public bool Unreadable, Left;
-        public int Room = int.MaxValue;   // how many items fit in the bag
-        public int DigCells = 4;
-
-        public CellBox BoxAround(WorldPosition at, double half) => new((int)at.X, 0, 0, 1, 1, 1);
-
-        public Voxel[]? Read(CellBox box) => Unreadable ? null : Cells.TryGetValue(box.X, out var c) ? [.. c] : null;
-
-        public string? Dig(BlastShot shot, out EntityId entity)
-        {
-            entity = new EntityId((uint)Dug.Count + 10000);
-            if (DigFails is not null) return DigFails;
-            Dug.Add(shot);
-            var c = Cells[(int)shot.At.X];
-            for (int i = 0, n = 0; i < c.Length && n < DigCells; i++)
-                if (c[i].Fill > 0) { c[i] = Voxel.Air; n++; }
-            return null;
-        }
-
-        public string? MaterialsMissing() => null;
-
-        public (uint Item, int CellsPerItem)? Yield(byte material) => material switch
-        {
-            Dirt => (DirtItem, 2),
-            Stone => (StoneItem, 5),
-            _ => null,
-        };
-
-        public void Give(EntityId player, uint item, int count, Action<int> given)
-        {
-            var got = Math.Min(count, Room);
-            Room -= got;
-            Given.Add((player, item, count));
-            if (DelayGive) FinishGive = given;
-            else given(got);
-        }
-
-        public bool InGame(EntityId player) => !Left;
+        public BlastPlayerSession? Session(EntityId p) => Identity;
+        public Guid? TemplateOf(EntityId e) => Gone ? null : WrongTemplate ? Guid.Empty : Template;
     }
-
-    private static Voxel[] Of(byte material, int n) => [.. Enumerable.Repeat(Voxel.Of(material), n)];
-
-    private static BlastShot Shot(double x, uint template = 0x1ddb5ab5) => new(Player, new WorldPosition(x, 888.5, 1153.75), 2.5f, Hit, template);
-
-    private static (BlastMining Blast, FakeWorld World, List<string> Lines, List<(BlastShot Shot, string? Why, IReadOnlyDictionary<byte, long> Removed, IReadOnlyList<(uint Item, int Count)> Given)> Ran) Rig()
+    private static (BlastMining Mining, FakeWorld World) Rig(byte material = 1)
     {
-        var world = new FakeWorld();
-        var lines = new List<string>();
-        var blast = new BlastMining(lines.Add, world);
-        var ran = new List<(BlastShot, string?, IReadOnlyDictionary<byte, long>, IReadOnlyList<(uint, int)>)>();
-        blast.Ran = (s, why, removed, given) => ran.Add((s, why, removed, given));
-        return (blast, world, lines, ran);
+        var w = new FakeWorld(); w.Cells[10] = Enumerable.Repeat(Voxel.Of(material), 8).ToArray();
+        var m = new BlastMining(_ => { }, w); m.SetPlayers([16u]); return (m, w);
     }
-
-    /// <summary>Its dig's terraforming call ran (what the handler notes for blast mining's own digs).</summary>
-    private static void Ran(BlastMining blast, BlastShot s) =>
-        blast.DugAt(BlastRules.FixedOf(s.At.X), BlastRules.FixedOf(s.At.Y), BlastRules.FixedOf(s.At.Z));
+    private static void Apply(BlastMining m, FakeWorld w, BlastShot s, uint self = 100)
+    {
+        m.BeforeDig(Call(s, self));
+        w.VanillaDig(s);              // never conditional on the observer's admission or success
+        m.AfterDig(Call(s, self));
+    }
+    private static void Finish(BlastMining m) { m.AfterStep(); m.Step(); }
 
     [Fact]
-    public void A_taken_blast_is_dug_again_and_gives_the_ground_it_removed()
+    public void Vanilla_digs_once_and_the_observer_gives_only_its_measured_removal()
     {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 6);
-        var s = Shot(10);
-        Assert.True(blast.Offer(s));
-        Assert.Equal(1, blast.Taken);
-        blast.Step();                         // read, then dug again
-        Assert.Equal(1, blast.Dug);
-        Assert.Equal(s, Assert.Single(world.Dug));
-        Ran(blast, s);
-        blast.Step();                         // its call ran in this step: the cells are read in the next
-        Assert.Empty(ran);
-        blast.Step();
-        var r = Assert.Single(ran);
-        Assert.Null(r.Why);
-        Assert.Equal(4 * 255, r.Removed[Dirt]);
-        Assert.Equal((DirtItem, 2), Assert.Single(r.Given));   // 4 cells at 2 per item
-        Assert.Equal((Player, DirtItem, 2), Assert.Single(world.Given));
-        Assert.Equal(2, blast.Items);
-        Assert.Equal(0, blast.Short);
+        var (m, w) = Rig(); var s = Shot();
+        Assert.True(m.Offer(s)); m.Step(); Apply(m, w, s); Finish(m);
+        Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0));
+        Assert.Equal((Player, DirtItem, 2), Assert.Single(w.Given));
+        Assert.Equal(1, m.Dug); Assert.Equal(2, m.Items);
+        Assert.DoesNotContain(typeof(IBlastWorld).GetMethods(), f => f.Name == "Dig");
+    }
+
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public void Failed_before_or_after_read_cannot_lose_the_four_cell_vanilla_crater(bool before)
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s);
+        w.ReadThrows = before; m.Step(); Apply(m, w, s);
+        w.ReadThrows = !before; Finish(m);
+        Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0)); Assert.Empty(w.Given);
     }
 
     [Fact]
-    public void A_dig_whose_call_is_not_seen_is_read_after_the_wait()
+    public void A_dig_before_its_snapshot_runs_normally_but_earns_no_bonus()
     {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Stone, 10);
-        world.DigCells = 10;
-        blast.Offer(Shot(10));
-        for (var i = 0; i < BlastMining.MaxWaitSteps; i++) blast.Step();
-        Assert.Empty(ran);
-        blast.Step();
-        Assert.Equal((StoneItem, 2), Assert.Single(Assert.Single(ran).Given));
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); Apply(m, w, s); Finish(m);
+        Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0)); Assert.Empty(w.Given);
     }
 
     [Fact]
-    public void What_is_left_of_an_item_waits_for_the_players_next_blast()
+    public void A_full_observation_queue_does_not_cancel_vanilla()
     {
-        var (blast, world, _, ran) = Rig();
-        world.DigCells = 3;
-        for (var k = 0; k < 2; k++)
-        {
-            var s = Shot(10 + k);
-            world.Cells[10 + k] = Of(Dirt, 3);
-            blast.Offer(s);
-            blast.Step();
-            Ran(blast, s);
-            blast.Step();
-            blast.Step();
-        }
-        Assert.Equal(2, ran.Count);
-        Assert.Equal(1, Assert.Single(ran[0].Given).Count);   // 3 cells: one item, one cell kept
-        Assert.Equal(2, Assert.Single(ran[1].Given).Count);   // 3 + 1 cells: two items
-        Assert.Equal(3, blast.Items);
+        var (m, w) = Rig();
+        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(m.Offer(Shot(i + 100)));
+        Assert.False(m.Offer(Shot())); Apply(m, w, Shot());
+        Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0)); Assert.Equal(1, m.Full);
     }
 
     [Fact]
-    public void Overlapping_digs_wait_for_each_other_so_each_counts_its_own()
+    public void One_pre_reads_at_most_eight_new_volumes_and_running_ones_still_use_capacity()
     {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 8);
-        var a = Shot(10.2);
-        var b = Shot(10.4);   // the same box
-        blast.Offer(a);
-        blast.Offer(b);
-        blast.Step();
-        Assert.Equal(1, blast.Dug);           // b waits
-        Ran(blast, a);
-        blast.Step();
-        blast.Step();                         // a counted, then b starts in the same step
-        Assert.Single(ran);
-        Assert.Equal(2, blast.Dug);
-        Ran(blast, b);
-        blast.Step();
-        blast.Step();
-        Assert.Equal(2, ran.Count);
-        Assert.Equal(4 * 255, ran[0].Removed[Dirt]);
-        Assert.Equal(4 * 255, ran[1].Removed[Dirt]);
-    }
-
-    [Fact]
-    public void Ground_only_building_blocks_give_nothing()
-    {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Wall, 4);
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        var r = Assert.Single(ran);
-        Assert.Empty(r.Removed);
-        Assert.Empty(r.Given);
-        Assert.Empty(world.Given);
-    }
-
-    [Fact]
-    public void A_dig_that_cannot_start_is_counted_and_said_once()
-    {
-        var (blast, world, lines, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        world.Cells[20] = Of(Dirt, 4);
-        world.DigFails = "no spawn";
-        blast.Offer(Shot(10));
-        blast.Offer(Shot(20));
-        blast.Step();
-        Assert.Equal(2, blast.Failed);
-        Assert.Equal(0, blast.Dug);
-        Assert.All(ran, r => Assert.Equal("no spawn", r.Why));
-        Assert.Single(lines, l => l.Contains("could not be dug", StringComparison.Ordinal));
-        Assert.Empty(world.Given);
-    }
-
-    [Fact]
-    public void Unreadable_cells_still_dig_but_count_nothing()
-    {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        world.Unreadable = true;
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Assert.Single(world.Dug);
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        Assert.Equal(1, blast.Unread);
-        Assert.NotNull(Assert.Single(ran).Why);
-        Assert.Empty(world.Given);
-    }
-
-    [Fact]
-    public void A_player_who_left_gets_nothing_and_keeps_no_part()
-    {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        world.Left = true;
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        var r = Assert.Single(ran);
-        Assert.Equal(4 * 255, r.Removed[Dirt]);
-        Assert.Empty(r.Given);
-        Assert.Empty(world.Given);
-    }
-
-    [Fact]
-    public void Overflow_that_cannot_drop_is_counted_short()
-    {
-        var (blast, world, _, _) = Rig();
-        world.Cells[10] = Of(Dirt, 8);
-        world.DigCells = 8;
-        world.Room = 3;
-        world.DropFails = true;
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        Assert.Equal(3, blast.Items);
-        Assert.Equal(1, blast.Short);
-    }
-
-    [Fact]
-    public void A_full_queue_leaves_the_blast_to_the_game()
-    {
-        var (blast, _, _, _) = Rig();
-        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(i)));
-        Assert.False(blast.Offer(Shot(999)));
-        Assert.Equal(1, blast.Full);
-        Assert.Equal(BlastMining.MaxPending, blast.Taken);
-    }
-
-    [Fact]
-    public void Waiting_and_running_digs_still_use_queue_capacity()
-    {
-        var (blast, world, _, _) = Rig();
-        world.Cells[10] = Of(Dirt, 1000);
-        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
-        blast.Step();   // one flying, the others waiting on its cells
-        Assert.False(blast.Offer(Shot(20)));
-    }
-
-    [Fact]
-    public void One_step_starts_at_most_eight_digs()
-    {
-        var (blast, world, _, _) = Rig();
+        var (m, w) = Rig();
         for (var i = 0; i < BlastMining.MaxPending; i++)
         {
-            world.Cells[i] = Of(Dirt, 4);
-            Assert.True(blast.Offer(Shot(i)));
+            w.Cells[i + 100] = Enumerable.Repeat(Voxel.Of(1), 8).ToArray(); m.Offer(Shot(i + 100));
         }
-        blast.Step();
-        Assert.Equal(8, world.Dug.Count);
+        m.Step(); Assert.Equal(8, w.Reads); Assert.False(m.Offer(Shot()));
     }
 
     [Fact]
-    public void Bag_overflow_falls_at_the_blast_instead_of_being_lost()
+    public void Stop_between_snapshot_and_native_cannot_lose_vanilla()
     {
-        var (blast, world, _, _) = Rig();
-        world.Cells[10] = Of(Dirt, 8);
-        world.DigCells = 8;
-        world.Room = 3;
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        Assert.Equal((DirtItem, 1, s.At), Assert.Single(world.Dropped));
-        Assert.Equal(0, blast.Short);
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); m.Stop(); Apply(m, w, s); Finish(m);
+        Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0)); Assert.Empty(w.Given);
+    }
+
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public void An_overlapping_vanilla_dig_before_or_after_our_native_is_never_credited(bool before)
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step();
+        var other = Call(s, 200, rooted: true, player: 17);
+        if (before) { m.BeforeDig(other); m.AfterDig(other); }
+        Apply(m, w, s);
+        w.Cells[10][4] = w.Cells[10][5] = Voxel.Air;
+        if (!before) { m.BeforeDig(other); m.AfterDig(other); }
+        Finish(m);
+        Assert.Empty(w.Given); Assert.Equal(0, m.Items); Assert.Equal(1, m.Conflicts);
     }
 
     [Fact]
-    public void A_give_completed_after_the_world_stopped_drops_nothing()
+    public void Unrelated_digs_away_from_the_volume_do_not_lose_credit()
     {
-        var (blast, world, _, _) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        world.DelayGive = true;
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        Assert.NotNull(world.FinishGive);
-        blast.Stop();
-        world.FinishGive(0);
-        Assert.Empty(world.Dropped);
-        Assert.Equal(0, blast.Short);
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        var other = Call(Shot(1000), 200, true, 17); m.BeforeDig(other); m.AfterDig(other); Finish(m);
+        Assert.Equal(2, Assert.Single(w.Given).Count);
     }
 
     [Fact]
-    public void Finished_digs_release_capacity()
+    public void Two_coincident_player_blasts_under_credit_instead_of_double_counting()
     {
-        var (blast, world, _, _) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        var s = Shot(10);
-        blast.Offer(s);
-        blast.Step();
-        Ran(blast, s);
-        blast.Step();
-        blast.Step();
-        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
-        Assert.False(blast.Offer(Shot(10)));
-        blast.Stop();
-        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(blast.Offer(Shot(10)));
-        Assert.False(blast.Offer(Shot(10)));
+        var (m, w) = Rig(); var s = Shot(); m.SetPlayers([16u, 17u]);
+        m.Offer(s); m.Offer(s with { Player = new(17) }); m.Step();
+        Apply(m, w, s); m.BeforeDig(Call(s, 200, player: 17)); m.AfterDig(Call(s, 200, player: 17)); Finish(m);
+        Assert.Empty(w.Given); Assert.Equal(2, m.Conflicts);
+    }
+
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public void Exact_Kiln_edit_boxes_exclude_only_overlapping_windows(bool overlap)
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        m.Edited(new CellBox(overlap ? 10 : 1000, 0, 0, 1, 1, 1)); Finish(m);
+        Assert.Equal(overlap ? 0 : 2, m.Items);
     }
 
     [Fact]
-    public void Stop_drops_queued_and_running_digs()
+    public void Add_or_flatten_calls_have_other_radius_arguments_and_must_not_use_the_remove_radius()
     {
-        var (blast, world, _, ran) = Rig();
-        world.Cells[10] = Of(Dirt, 4);
-        blast.Offer(Shot(10));
-        blast.Step();
-        blast.Offer(Shot(20));
-        blast.Stop();
-        for (var i = 0; i <= BlastMining.MaxWaitSteps; i++) blast.Step();
-        Assert.Empty(ran);
-        Assert.Single(world.Dug);
-        Assert.Empty(blast.Players);
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        var flatten = Call(Shot(1000), 200, true, 17) with { Type = 2 };
+        m.BeforeDig(flatten); m.AfterDig(flatten); Finish(m);
+        Assert.Empty(w.Given); // unknown true footprint: conservative refusal, not the unrelated remove radius
     }
 
     [Fact]
-    public void The_players_set_is_replaced_only_when_it_changed()
+    public void A_scaled_or_otherwise_unknown_foreign_footprint_cannot_be_assumed_far_away()
     {
-        var (blast, _, _, _) = Rig();
-        blast.SetPlayers([16u, 17u]);
-        var first = blast.Players;
-        blast.SetPlayers([17u, 16u]);
-        Assert.Same(first, blast.Players);
-        blast.SetPlayers([16u]);
-        Assert.Equal(new uint[] { 16 }, blast.Players);
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        var scaled = Call(Shot(1000), 200, true, 17) with { FootprintKnown = false };
+        m.BeforeDig(scaled); m.AfterDig(scaled); Finish(m); Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void Unbounded_or_lost_edit_coverage_never_assumes_the_window_was_quiet()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        m.UnknownEdit(); Finish(m); Assert.Empty(w.Given); Assert.Equal(1, m.Conflicts);
+    }
+
+    [Fact]
+    public void Edit_ledger_overflow_skips_credit_and_still_preserves_the_crater()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        for (var i = 0; i <= BlastMining.MaxEdits; i++) m.Edited(new CellBox(1000, 0, 0, 1, 1, 1));
+        Finish(m); Assert.Empty(w.Given); Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0));
+    }
+
+    [Fact]
+    public void A_build_notice_after_the_Post_read_still_prevents_contaminated_credit()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        w.Cells[10][4] = w.Cells[10][5] = Voxel.Air;
+        m.AfterStep(); m.UnknownEdit(); m.Step(); Assert.Empty(w.Given);
+    }
+
+    [Theory]
+    [InlineData(true)] [InlineData(false)]
+    public void Wrong_or_gone_original_entity_cannot_steal_an_observation(bool gone)
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        w.Gone = gone; w.WrongTemplate = !gone; Finish(m); Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void A_changed_footprint_counts_as_interference_instead_of_trusting_stale_arguments()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step();
+        m.BeforeDig(Call(s)); w.VanillaDig(s); m.AfterDig(Call(s) with { Range = 1 }); Finish(m);
+        Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void Duplicate_calls_cannot_pay_twice()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        var other = Call(s) with { Site = 2 }; m.BeforeDig(other); m.AfterDig(other); Finish(m);
+        Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void Fractions_carry_only_within_the_same_player_session()
+    {
+        var (m, w) = Rig(); var s = Shot(); w.DigCells = 3;
+        for (var i = 0; i < 2; i++)
+        {
+            w.Cells[10] = Enumerable.Repeat(Voxel.Of(1), 8).ToArray(); m.Offer(s); m.Step(); Apply(m, w, s); Finish(m);
+        }
+        Assert.Equal(new[] { 1, 2 }, w.Given.Select(g => g.Count));
+    }
+
+    [Fact]
+    public void A_reused_player_entity_gets_neither_an_old_credit_nor_its_fraction()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s);
+        w.Identity = new(32, 100); Finish(m); Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void A_player_leaving_drops_observations_without_changing_the_dig()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); m.Left(Player); Apply(m, w, s); Finish(m);
+        Assert.Empty(w.Given); Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0));
+    }
+
+    [Fact]
+    public void Turning_the_switch_off_leaves_vanilla_and_gives_no_pending_bonus()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); m.SetPlayers([]); Apply(m, w, s); Finish(m);
+        Assert.Empty(w.Given); Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0));
+    }
+
+    [Fact]
+    public void Full_bag_overflow_drops_at_the_blast()
+    {
+        var (m, w) = Rig(); var s = Shot(); w.DigCells = 8; w.Room = 3;
+        m.Offer(s); m.Step(); Apply(m, w, s); Finish(m);
+        Assert.Equal((DirtItem, 1, s.At), Assert.Single(w.Dropped)); Assert.Equal(3, m.Items); Assert.Equal(0, m.Short);
+    }
+
+    [Fact]
+    public void A_failed_drop_is_counted_short()
+    {
+        var (m, w) = Rig(); var s = Shot(); w.DigCells = 8; w.Room = 3; w.DropFails = true;
+        m.Offer(s); m.Step(); Apply(m, w, s); Finish(m); Assert.Equal(1, m.Short);
+    }
+
+    [Fact]
+    public void A_late_give_callback_never_drops_into_another_world()
+    {
+        var (m, w) = Rig(); var s = Shot(); w.DelayGive = true;
+        m.Offer(s); m.Step(); Apply(m, w, s); Finish(m); Assert.NotNull(w.FinishGive);
+        m.Stop(); w.FinishGive(0); Assert.Empty(w.Dropped);
+    }
+
+    [Fact]
+    public void Missing_tiles_still_allow_the_game_to_destroy_terrain()
+    {
+        var (m, w) = Rig(); var s = Shot(); w.Unreadable = true;
+        m.Offer(s); m.Step(); Apply(m, w, s); Finish(m);
+        Assert.Empty(w.Given); Assert.Equal(4, w.Cells[10].Count(v => v.Fill == 0));
+    }
+
+    [Fact]
+    public void Building_blocks_give_nothing()
+    {
+        var (m, w) = Rig(157); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s); Finish(m); Assert.Empty(w.Given);
+    }
+
+    [Fact]
+    public void Finished_or_expired_observations_release_capacity()
+    {
+        var (m, w) = Rig(); var s = Shot(); m.Offer(s); m.Step(); Apply(m, w, s); Finish(m);
+        for (var i = 0; i < BlastMining.MaxPending; i++) Assert.True(m.Offer(Shot(i + 100)));
+        for (var i = 0; i <= BlastMining.MaxWaitSteps; i++) m.Step();
+        Assert.True(m.Offer(s));
     }
 }

@@ -134,7 +134,7 @@ internal sealed class LootServer(Data data)
         AutoLootMod.Hub.PersonalReceived += OnPersonal;
         AutoLootMod.Hub.ClientStateReceived += OnClientState;
         AutoLootMod.Hub.CommandReceived += OnCommand;
-        if (_context is not null) _context.Tick.Pre += OnTick;
+        if (_context is not null) { _context.Tick.Pre += OnTick; _context.Tick.Post += OnBlastPost; }
         if (IsServerWorld && Lifecycle.IsServerRunning) StartWorld("loaded while the server runs");
     }
 
@@ -150,7 +150,7 @@ internal sealed class LootServer(Data data)
         AutoLootMod.Hub.ClientStateReceived -= OnClientState;
         AutoLootMod.Hub.CommandReceived -= OnCommand;
         AutoLootMod.Hub.SalvageCmdReceived -= OnSalvageCmd;
-        if (_context is not null) _context.Tick.Pre -= OnTick;
+        if (_context is not null) { _context.Tick.Pre -= OnTick; _context.Tick.Post -= OnBlastPost; }
         _diag?.Dispose();
         _diag = null;
         _started = false;
@@ -383,6 +383,7 @@ internal sealed class LootServer(Data data)
     {
         _badJsonLogged.Remove(p.Entity);
         _hold.Left(p.Entity);
+        _blast?.Left(p.Entity);
         Salvage(s => s.Left(p.Entity));
         if (_loop is null) return;
         _loop.Leave(p.Entity);
@@ -449,6 +450,13 @@ internal sealed class LootServer(Data data)
 
     // ---------------------------------------------------------------- tick, takes by hand, smash, diagnostics
 
+    private void OnBlastPost(in TickInfo tick)
+    {
+        if (!_running) return;
+        try { _blast?.AfterStep(); }
+        catch (Exception e) { Log?.Error(e, "Kiln Auto Loot: blast observation read failed; vanilla digging is unchanged"); }
+    }
+
     private void OnTick(in TickInfo tick)
     {
         _clock.Advance(tick.WallDeltaMs);
@@ -463,7 +471,7 @@ internal sealed class LootServer(Data data)
                 Log?.Error(e, "Kiln Auto Loot: applying a player's settings failed");
             }
         }
-        try { SyncBlastPlayers(); }   // whose blasts are taken over, then last step's queued digs (also with the mod off: a taken blast still digs)
+        try { SyncBlastPlayers(); }   // observe only: count last step, then read before the newly spawned vanilla digs
         catch (Exception e)
         {
             if (_clock.NowMs >= _nextErrorLog)
@@ -604,8 +612,8 @@ internal sealed class LootServer(Data data)
     }
 
     /// <summary>Once per step: the players blast mining is in effect for (their switch and the server's, once their own
-    /// settings or the world's defaults apply), then the digs the game's blasts queued since the last step (BlastMining).
-    /// Before the loot loop, so a loot or smash fault cannot hold a blast's dig back.</summary>
+    /// settings or the world's defaults apply), then the observations queued by explosions since the last step (BlastMining).
+    /// Before the loot loop; none of this can change or hold back a blast's dig.</summary>
     private void SyncBlastPlayers()
     {
         if (_blast is null) return;
@@ -618,10 +626,10 @@ internal sealed class LootServer(Data data)
         }
         _blast.SetPlayers(_blastPlayers);
         _blast.Ran = _config is { } c && c.Value.CounterLog ? BlastLine : null;
-        _blast.Step();   // always: a blast taken before its player turned it off still digs
+        _blast.Step();   // always drain observations; the game does all digging regardless
     }
 
-    /// <summary>counterLog: one line per blast taken over: where, what it removed (cells per material) and what it gave.</summary>
+    /// <summary>counterLog: one line per observed blast: where, what it removed (cells per material) and what it gave.</summary>
     private void BlastLine(BlastShot b, string? why, IReadOnlyDictionary<byte, long> removed, IReadOnlyList<(uint Item, int Count)> given) =>
         _diag?.Write($"blast: player {b.Player} {b.TemplateName ?? $"0x{b.Template:x8}"} at {b.At.X:0.00},{b.At.Y:0.00},{b.At.Z:0.00} radius {b.Range:0.0} " +
                      $"damage {b.Damage}: " + (why is not null ? $"not counted ({why})" :
@@ -748,7 +756,7 @@ internal sealed class LootServer(Data data)
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
         _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}" +
-                     (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
+                     (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastConflicts={b.Conflicts} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
 
