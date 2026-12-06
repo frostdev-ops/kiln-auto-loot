@@ -28,8 +28,11 @@ internal sealed class FakeWorldContent : IWorldContent
     public bool Ready { get; set; } = true;
     public bool StackGuard { get; private set; }   // as kiln.content: on once a max stack was raised, until the process ends
     public Action? Handler { get; private set; }
-    public string? Refuse { get; set; }
-    public int Reverts, Backpacks, ItemReads, ReadPasses;
+    // as kiln.content's apply_parsed_pack (packs.cpp): a refused field is an error and every other field of the document
+    // still applies; an id the registry does not hold is a warning ("matches nothing")
+    public uint? Refuse { get; set; }
+    public uint? Missing { get; set; }
+    public int Reverts, Backpacks, ItemReads, ReadPasses, LastApplied;
 
     public void OnReady(Action handler) => Handler = handler;
 
@@ -55,19 +58,32 @@ internal sealed class FakeWorldContent : IWorldContent
     public ContentApplied Apply(string json, string source)
     {
         Documents.Add((json, source));
-        if (Refuse is { } refused) return new ContentApplied(0, [refused], []);
         using var doc = JsonDocument.Parse(json);
         Assert.Equal(1, doc.RootElement.GetProperty("format").GetInt32());
         var applied = 0;
+        var errors = new List<string>();
+        var warnings = new List<string>();
         foreach (var p in doc.RootElement.GetProperty("items").EnumerateObject())
         {
             Assert.StartsWith("0x", p.Name, StringComparison.Ordinal);   // kiln.content reads "0x…" as the entry's id
-            var item = Table.Single(i => i.Id == Convert.ToUInt32(p.Name[2..], 16));
+            var id = Convert.ToUInt32(p.Name[2..], 16);
+            if (id == Missing)
+            {
+                warnings.Add($"items {p.Name}: matches nothing");
+                continue;
+            }
+            if (id == Refuse)
+            {
+                errors.Add($"items {p.Name}: maxStackSize: out of range");
+                continue;
+            }
+            var item = Table.Single(i => i.Id == id);
             item.Mine = p.Value.GetProperty(WorldDataRules.MaxStackField).GetInt32();
             if (item.Mine > item.Original) StackGuard = true;
             applied++;
         }
-        return new ContentApplied(applied, [], []);
+        LastApplied = applied;
+        return new ContentApplied(applied, errors, warnings);
     }
 
     public int ApplyBackpack()
@@ -279,17 +295,48 @@ public sealed class WorldDataTests
     public void A_refused_document_takes_the_whole_layer_off()
     {
         var c = Representative();
-        c.Refuse = "items 0x2b0c0004: maxStackSize: out of range";
+        c.Refuse = 0x2b0c0038;   // game size 9998: raised, and in the middle of the document
         var (layer, info, warn) = Layer(c);
         layer.Apply(Settings(9999, backpack: true));
         c.FireReady();
 
+        // kiln.content set every other item of the document; the mod took all of them off again, as a refused write did
+        Assert.True(c.LastApplied > 0);
         Assert.Empty(info);
-        Assert.Contains("out of range", Assert.Single(warn));
+        Assert.Contains("items 0x2b0c0038: maxStackSize: out of range", Assert.Single(warn));
         Assert.Equal(2, c.Reverts);   // before and after
         Assert.Equal(0, c.Backpacks);
         Assert.Equal(0, layer.AppliedStackSize);
         Assert.Equal(Representative().Stacks(), c.Stacks());
+
+        // the same settings again do not retry (as 0.2.30); a changed wish does, and with nothing refused it applies
+        layer.Apply(Settings(9999, backpack: true));
+        Assert.Single(c.Documents);
+        c.Refuse = null;
+        layer.Apply(Settings(500));
+        var expected = Representative();
+        PerItem(expected, 500);
+        Assert.Equal(expected.Stacks(), c.Stacks());
+        Assert.Equal(500, layer.AppliedStackSize);
+    }
+
+    [Fact]
+    public void An_item_kiln_content_does_not_find_leaves_the_rest_raised_and_is_named()
+    {
+        var c = Representative();
+        c.Missing = 0x2b0c0008;   // game size 2: raised
+        var expected = Representative();
+        var raised = PerItem(expected, 9999);
+        expected.Table.Single(i => i.Id == 0x2b0c0008).Mine = null;
+        var (layer, info, warn) = Layer(c);
+        layer.Apply(Settings(9999));
+        c.FireReady();
+
+        Assert.Empty(warn);
+        Assert.Contains($": {raised - 1} items raised in one write (", Assert.Single(info));
+        Assert.Contains($"(kiln.content set {raised - 1} of {raised}: items 0x2b0c0008: matches nothing)", info[0]);
+        Assert.Equal(expected.Stacks(), c.Stacks());
+        Assert.Equal(9999, layer.AppliedStackSize);
     }
 
     [Fact]
