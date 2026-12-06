@@ -13,6 +13,9 @@ taken/saved/ownOverride/noRelease` (looks each gate left to the game) and `pullQ
 per world in `kiln-auto-loot.log` (`held drops: the search for drops the game pulls failed (...)`). Never saved now also
 accepts DoNotSave in the game's own template data when Kiln's template flag is unknown. In a player's log, `pullStopped`
 rising with `pickupHeld` means it works; `pullAsked` rising with `pullStopped=0` names the gate in `pullSkips`.
+A failed read of a scanned drop also counts in `pullQueryFails`; refused drops are still processed. A refused-drop
+read failure does not prevent later hand-offs from being processed and is reported through the existing once-a-minute
+error log. The once-per-world scan message is still written if a hand-off or cleanup throws in that same step.
 Offline tests only; no game was launched.
 
 ## 0.2.30 held-drop fix: verification scope

@@ -697,16 +697,20 @@ internal sealed class LootServer(Data data)
         if (_pullBinding is null || _pullItemOf is null) return;
         try
         {
-            _pulls.Step(_pullWorld, _hold, _pullItemOf, _clock.NowMs);
-            if (_pulls.Fault is { } fault && !_pullFaultSaid)
+            try { _pulls.Step(_pullWorld, _hold, _pullItemOf, _clock.NowMs); }
+            finally
             {
-                _pullFaultSaid = true;
-                KeyLine(PullHold.WorksLine(false, fault));
-            }
-            if (_pulls.QueryError is { } why && !_pullQuerySaid)
-            {
-                _pullQuerySaid = true;
-                KeyLine(PullHold.QueryLine(why));
+                // A failed hand-off or restore must not hide the scan's first failure (or the worker's fault).
+                if (_pulls.Fault is { } fault && !_pullFaultSaid)
+                {
+                    _pullFaultSaid = true;
+                    KeyLine(PullHold.WorksLine(false, fault));
+                }
+                if (_pulls.QueryError is { } why && !_pullQuerySaid)
+                {
+                    _pullQuerySaid = true;
+                    KeyLine(PullHold.QueryLine(why));
+                }
             }
         }
         catch (Exception e)

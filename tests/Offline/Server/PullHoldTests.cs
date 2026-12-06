@@ -889,6 +889,37 @@ public sealed class PullHoldServerTests
     }
 
     [Fact]
+    public void A_failed_hand_off_still_reports_the_first_scan_failure()
+    {
+        var server = new LootServer(new Data());
+        var hold = new PickupHold(_ => { });
+        hold.Set(new PlayerLoot(new EntityId(16), new FakeClock())
+            { Filter = ItemFilter.SkipOnly(new IgnoreList("", ItemTable.Empty()).WithIds([1])) }, on: true);
+        var pulls = new PullHold();
+        Set(server, "_hold", hold);
+        Set(server, "_pulls", pulls);
+        Set(server, "_pullWorld", new ThrowingWorld());
+        Set(server, "_pullBinding", new Binding());
+        Set(server, "_pullItemOf", (Func<EntityId, uint?>)(_ => 1));
+        pulls.Refused(new EntityId(100));
+
+        Handler<Action>(server, "PullStep")();
+
+        Assert.True(Get<bool>(server, "_pullQuerySaid"));
+        var nextError = Get<long>(server, "_nextPullErrorLog");
+        Assert.True(nextError > 0);
+        pulls.Refused(new EntityId(100));
+        Handler<Action>(server, "PullStep")();
+        Assert.Equal(nextError, Get<long>(server, "_nextPullErrorLog"));   // the repeated read error stays rate-limited
+        Assert.Equal(2, pulls.QueryFailures);
+
+        Handler<Action>(server, "StopPulls")();
+        Assert.False(Get<bool>(server, "_pullQuerySaid"));
+        Assert.Null(pulls.QueryError);
+        Assert.Equal(0, pulls.QueryFailures);
+    }
+
+    [Fact]
     public void A_refused_collection_hands_the_drop_to_the_pull_hold_even_without_the_scan()
     {
         // 0.2.31: the refusal (0.2.29) now also keeps the refused drop in place, as IamSky009's logs and stones were not
