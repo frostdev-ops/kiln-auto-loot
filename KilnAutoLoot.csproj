@@ -1,8 +1,12 @@
-<Project Sdk="Kiln.Sdk/0.2.0-dev.31.35">
+<Project Sdk="Kiln.Sdk/0.2.0-dev.32.24">
   <!-- Kiln Auto Loot: automatic looting around each player, done on the server.
+       Builds against Kiln 0.2.0-dev.32.24's public SDK feed (nuget.config). Run every dotnet command from this folder:
          dotnet build -m:2 -nodeReuse:false                                          (build)
          dotnet build -t:KilnDeploy -p:KilnServer=<server folder>                     (copy into a server)
-         dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/           (the zip the launcher imports)
+         dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/           (dist/kiln-auto-loot-<version>.kiln
+                                                                                       and its release zip)
+       The release zip, kiln-auto-loot-<version>.zip, holds only the .kiln. The same file goes to GitHub (the release
+       asset the update check below looks for) and to Nexus; the launcher installs it, or the .kiln, as one mod.
        The server world (a dedicated server, or the game while it hosts) does the looting; the F8 window, the F9
        toggle and the notices run in the player's game. KilnClients is left unset on purpose: players without the
        mod may join and get the server's default settings. -->
@@ -20,7 +24,8 @@
     <KilnSide>both</KilnSide>
     <KilnServices>Players;World;Spawn;Gameplay;Items;Combat;Creatures;Queries;Abilities;Content;Assets;Ui;Network;Client;Saves;Game;Settings;Abilities;Chat;Build</KilnServices>
     <KilnGameIds>None</KilnGameIds>
-    <!-- update checks (the launcher, `kiln updates check`): releases on GitHub tagged v<version> with this zip -->
+    <!-- update checks (the launcher, `kiln updates check`): releases on GitHub tagged v<version> with KilnPack's release
+         zip, under its own name -->
     <KilnUpdatesRepository>frostdev-ops/kiln-auto-loot</KilnUpdatesRepository>
     <KilnUpdatesAsset>kiln-auto-loot-{version}.zip</KilnUpdatesAsset>
     <Nullable>enable</Nullable>
@@ -43,9 +48,13 @@
     <None Remove="dist/**" />
     <None Remove="docs/**" />
     <None Include="LICENSE" CopyToOutputDirectory="PreserveNewest" />
-    <!-- the mod's icon in the Kiln Launcher and Kiln's in-game menu (Kiln 0.2.0-dev.32.2 or newer; older Kiln ignores
-         it): the 31.35 SDK does not copy a root mod-icon.png itself -->
-    <None Include="mod-icon.png" CopyToOutputDirectory="PreserveNewest" />
+    <!-- mod-icon.png, the mod's icon in the Kiln Launcher and Kiln's in-game menu: the SDK copies it into the mod and
+         KilnPack keeps it in the .kiln -->
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The minimum Kiln, in plain words beside the apiVersion the SDK writes (0.2.48): 0.2.31 ships as a .kiln package,
+         which Kiln reads from 0.2.0-dev.32.23, and is built and tested on 0.2.0-dev.32.24. -->
+    <KilnDependency Include="kiln" Version="&gt;=0.2.0-dev.32.24" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="KilnAutoLoot.Offline" />

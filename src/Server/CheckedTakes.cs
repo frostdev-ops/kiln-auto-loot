@@ -7,9 +7,10 @@
 // the item. Neither looks at the item's history (where it was since it was last read), so a rule never destroys gear by
 // itself in 0.2.21 (AutoSalvage): the take serves the salvage a player starts.
 //
-// This build stays on the published 0.2.0-dev.31.35 SDK, which has neither Items.TakeChecked nor
-// Items.CheckedTakesAvailable, so both are bound once by reflection (the shape checked). On an older Kiln they are not
-// there (Installed false): a salvage a player starts takes as in 0.2.20.
+// Written for the 0.2.0-dev.31.35 SDK, which has neither Items.TakeChecked nor Items.CheckedTakesAvailable, so both are
+// bound once by reflection (the shape checked). On an older Kiln they are not there (Installed false): a salvage a player
+// starts takes as in 0.2.20. Since 0.2.31 the mod builds on Kiln 0.2.0-dev.32.24 and needs it, so both always bind
+// there (the offline tests check it against 32.24); the binding stays as it was reviewed.
 using System.Reflection;
 using Kiln;
 
@@ -20,7 +21,7 @@ internal static class CheckedTakes
     /// <summary>The Kiln that ships the checked take.</summary>
     internal const string KilnVersion = "0.2.0-dev.32.11";
 
-    /// <summary>ItemsStatus.GemSocketed (11, not in the 0.2.0-dev.31.35 SDK): a gem was in the item's gem slot.</summary>
+    /// <summary>ItemsStatus.GemSocketed (11; not in the 31.35 SDK this was written for): a gem was in the item's gem slot.</summary>
     internal const ItemsStatus GemSocketed = (ItemsStatus)11;
 
     /// <summary>Items.CheckedTakesAvailable and Items.TakeChecked, with 32.11's shape.</summary>

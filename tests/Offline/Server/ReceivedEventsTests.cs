@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// 0.2.21: Kiln 0.2.0-dev.32.11's items-received event, bound by reflection (the mod builds on the 0.2.0-dev.31.35 SDK,
-// which has no such type). The binding is checked against a stand-in with 32.11's exact shape; on an older Kiln (this
-// test host's) there is no event, nothing is subscribed and kiln.log says why. Which arrivals the rules take from it:
+// 0.2.21: Kiln 0.2.0-dev.32.11's items-received event, bound by reflection (written for the 0.2.0-dev.31.35 SDK, which
+// has no such type). The binding is checked against a stand-in with 32.11's exact shape and, since 0.2.31, against this
+// test host's Kiln 0.2.0-dev.32.24 (the minimum Kiln); on an older Kiln there is no event, nothing is subscribed and
+// kiln.log says why. Which arrivals the rules take from it:
 // gear picked up loose from the ground, nothing any mod gives (Loot Leveler's copies included).
 using Kiln;
 using Kiln.TestKit;
@@ -143,12 +144,14 @@ public sealed class ReceivedEventsTests
     }
 
     [Fact]
-    public void Without_the_event_nothing_is_subscribed_and_kiln_log_says_why()
+    public void Kiln_32_24_s_event_binds_and_without_it_nothing_is_subscribed_and_kiln_log_says_why()
     {
-        // this test host runs Kiln 0.2.0-dev.31.35: no ItemsReceivedEvent
-        Assert.False(ReceivedEvents.Installed);
-        Assert.False(ReceivedEvents.Available);
-        Assert.Throws<InvalidOperationException>(() => ReceivedEvents.On(_ => { }));
+        // 0.2.31: this test host runs Kiln 0.2.0-dev.32.24, the minimum Kiln: its ItemsReceivedEvent has 32.11's shape
+        Assert.True(ReceivedEvents.Installed);
+        Assert.Same(typeof(ItemsReceivedEvent), ReceivedEvents.Bind(typeof(ItemsReceivedEvent), typeof(Items))!.Event);
+        // an older Kiln: no event type, nothing bound, never ready
+        Assert.Null(ReceivedEvents.Bind(null, typeof(Items)));
+        Assert.False(ReceivedEvents.Ready(null));
         var off = ReceivedEvents.Line(false, false, null);
         Assert.StartsWith("items received: off (Kiln 0.2.0-dev.32.11 or newer has the event)", off);
         Assert.Contains("leave gear picked up loose from the ground to the player", off);

@@ -20,10 +20,11 @@
 // outside Kiln, Kiln's EMF adapter spawning with NO_TRACK, an absent native spawn table). Automatic salvage is off in
 // 0.2.21 anyway (AutoSalvage): the rules only mark.
 //
-// This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable,
-// so both are bound once by reflection (the event's shape checked property by property) and the handler is subscribed
-// through Events.On<T> with the bound type. On an older Kiln the type is not there (Installed false): nothing is
-// subscribed, and ground pickups are left to the player as before.
+// Written for the 0.2.0-dev.31.35 SDK, which has neither the event nor Items.ReceivedEventsAvailable, so both are bound
+// once by reflection (the event's shape checked property by property) and the handler is subscribed through
+// Events.On<T> with the bound type. On an older Kiln the type is not there (Installed false): nothing is subscribed, and
+// ground pickups are left to the player as before. Since 0.2.31 the mod builds on Kiln 0.2.0-dev.32.24 and needs it, so
+// both always bind there (the offline tests check it against 32.24); the binding stays as it was reviewed.
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Kiln;

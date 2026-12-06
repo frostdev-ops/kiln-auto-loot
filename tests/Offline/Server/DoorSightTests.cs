@@ -3,8 +3,9 @@
 // VoxelSightOptions.SeeDoors (capability queries.doors): a closed door on the line hides what is behind it, an open one
 // does not, and a door Kiln cannot judge (DoorStateUnknown, DoorShapeUnknown) is no answer, never visible: the target is
 // left as for any check without an answer (sightUnknown=). An incomplete list of doors (DoorIndexUnavailable) is asked
-// again soon, like the step's ray budget. On an older Kiln (no SeeDoors; these tests build on the 0.2.0-dev.31.35 SDK,
-// which has none) line of sight is voxels only, as in 0.2.21.
+// again soon, like the step's ray budget. On an older Kiln (no SeeDoors, as the 0.2.0-dev.31.35 SDK this was written
+// for) line of sight is voxels only, as in 0.2.21. Since 0.2.31 these tests build on Kiln 0.2.0-dev.32.24 (the minimum
+// Kiln), whose VoxelSightOptions has SeeDoors: the binding is checked against it too.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Server;
@@ -27,7 +28,7 @@ public sealed class DoorSightTests
         var read = KilnGame.ReadSight(ClosedDoor, doors: true);
         Assert.Equal(Sight.Hidden, read.State);
         Assert.Null(read.Obstruction);
-        Assert.Equal(DoorSight.Unnamed, read.Door);   // the 31.35 SDK has no VoxelSightResult.Door to name it
+        Assert.Equal(DoorSight.Unnamed, read.Door);   // this answer names no door (VoxelSightResult.Door is null)
 
         var rig = new LoopRig(s => s.OpenDelay = 0);
         var twig = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: 1);
@@ -123,14 +124,18 @@ public sealed class DoorSightTests
     }
 
     [Fact]
-    public void Old_Kiln_without_the_capability_behaves_as_before()
+    public void Kiln_32_24_has_SeeDoors_and_answers_without_a_door_read_as_before()
     {
-        // the 0.2.0-dev.31.35 SDK (as Kiln 0.2.0-dev.31.35 to 32.11): no SeeDoors, so nothing is asked of doors
-        Assert.False(DoorSight.Installed);
-        Assert.False(DoorSight.Available);
-        Assert.Null(DoorSight.With(null));
-        Assert.Null(DoorSight.With(KilnGame.CorpseSightOptions));
-        Assert.Contains("line of sight: voxels only", DoorSight.Line(DoorSight.Installed, DoorSight.Available));
+        // 0.2.31: this test host runs Kiln 0.2.0-dev.32.24, the minimum Kiln: SeeDoors is bound and set on a copy
+        Assert.True(DoorSight.Installed);
+        Assert.True(DoorSight.With(null)!.SeeDoors);
+        var corpse = DoorSight.With(KilnGame.CorpseSightOptions)!;
+        Assert.True(corpse.SeeDoors);
+        Assert.Equal(KilnGame.CorpseSightOptions.ToOffset, corpse.ToOffset);
+        Assert.False(KilnGame.CorpseSightOptions.SeeDoors);
+        // an older Kiln (no SeeDoors) or one that says doors do not work here: voxels only, and kiln.log says why
+        Assert.Contains("line of sight: voxels only", DoorSight.Line(false, false));
+        Assert.Contains("line of sight: voxels only", DoorSight.Line(true, false));
         Assert.Contains($"Kiln {DoorSight.KilnVersion} or newer", DoorSight.Line(false, false));
         // answers read without SeeDoors are 0.2.21's: no door named, no new kind of answer
         var hidden = KilnGame.ReadSight(ClosedDoor);
@@ -190,7 +195,8 @@ public sealed class DoorSightTests
         Assert.True(copy.SeeDoors);
         Assert.False(original.SeeDoors);
         Assert.Null(DoorSight.Property(typeof(WrongShape), "SeeDoors", typeof(bool), setter: true));
-        Assert.Null(DoorSight.Property(typeof(VoxelSightOptions), "SeeDoors", typeof(bool), setter: true));
+        // Kiln 0.2.0-dev.32.24's own VoxelSightOptions (this test host's) has it with this shape
+        Assert.NotNull(DoorSight.Property(typeof(VoxelSightOptions), "SeeDoors", typeof(bool), setter: true));
     }
 
     [Fact]

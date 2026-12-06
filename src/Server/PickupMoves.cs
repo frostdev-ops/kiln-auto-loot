@@ -4,11 +4,12 @@
 // the container as source, the "+N" popup, item-obtained knowledge). Loot Leveler and other mods that react to the game's
 // pickups then see the gear Auto Loot moves out of a chest. Slots, ledger and statuses are the plain move's.
 //
-// This build stays on the published 0.2.0-dev.31.35 SDK, which has neither the flag nor Items.PickupMovesAvailable: the
-// flag is its value (16), and the check is the capability Kiln documents behind Items.PickupMovesAvailable
-// (items.move.pickup, docs/kiln/services/items.md "Moves like a pickup"). An older Kiln has no such row, so the check is
-// false there and every move stays a plain one, as before. (Kiln answers an AsPickup move Unavailable, with nothing moved,
-// where the capability is off; the property's other half, moves running right now, a plain move needs as well.)
+// Written for the 0.2.0-dev.31.35 SDK, which has neither the flag nor Items.PickupMovesAvailable: the flag is its value
+// (16, MoveOptions.AsPickup's value in Kiln 0.2.0-dev.32.24 too), and the check is the capability Kiln documents behind
+// Items.PickupMovesAvailable (items.move.pickup, docs/kiln/services/items.md "Moves like a pickup"). An older Kiln has no
+// such row, so the check is false there and every move stays a plain one, as before. (Kiln answers an AsPickup move
+// Unavailable, with nothing moved, where the capability is off; the property's other half, moves running right now, a
+// plain move needs as well.) Since 0.2.31 the mod builds on Kiln 0.2.0-dev.32.24 and needs it; this stays as reviewed.
 using Kiln;
 
 // KILN121: optional; a false answer keeps the plain move

@@ -6,10 +6,11 @@
 // left, as for any check without an answer. DoorIndexUnavailable (Kiln's list of doors is being rebuilt, for example
 // after entities came or went) is "ask again soon", like the step's ray budget (docs/kiln/services/queries.md "Doors").
 //
-// This build stays on the published 0.2.0-dev.31.35 SDK, which has neither VoxelSightOptions.SeeDoors nor
-// VoxelSightResult.Door: both are bound once by reflection (the shape checked), and SeeDoors is set only while Kiln's
-// capability queries.doors is on (Kiln throws for SeeDoors without it). On an older Kiln the property is not there, so
-// line of sight stays voxels only, as in 0.2.21.
+// Written for the 0.2.0-dev.31.35 SDK, which has neither VoxelSightOptions.SeeDoors nor VoxelSightResult.Door: both are
+// bound once by reflection (the shape checked), and SeeDoors is set only while Kiln's capability queries.doors is on
+// (Kiln throws for SeeDoors without it). On an older Kiln the property is not there, so line of sight stays voxels only,
+// as in 0.2.21. Since 0.2.31 the mod builds on Kiln 0.2.0-dev.32.24 and needs it, so both always bind there (the offline
+// tests check SeeDoors against 32.24); the binding stays as it was reviewed.
 using System.Reflection;
 using Kiln;
 

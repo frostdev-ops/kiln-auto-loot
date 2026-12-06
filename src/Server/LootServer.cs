@@ -129,7 +129,7 @@ internal sealed class LootServer(Data data)
             Log?.Info($"Kiln Auto Loot: no walk-over pickup events ({e.Message}); salvage rules see loot interactions only, and " +
                       "\"Trees with skipped items: Cut down\" leaves those trees standing");
         }
-        // Kiln 0.2.0-dev.32.11's items received, bound by reflection (this build's SDK is older): ground pickups for the
+        // Kiln 0.2.0-dev.32.11's items received, bound by reflection (written for an older SDK): ground pickups for the
         // salvage rules; kiln.log says at each world's start whether it runs
         _receivedError = null;
         if (ReceivedEvents.Installed)

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // 0.2.21 review: salvage destroys gear with Kiln 0.2.0-dev.32.11's checked take (Items.TakeChecked), which reads the gem
-// slot inside the take itself, bound by reflection (the mod builds on the 0.2.0-dev.31.35 SDK, which has neither it nor
-// Items.CheckedTakesAvailable). The binding is checked against a stand-in with 32.11's exact shape; on an older Kiln (this
-// test host's) there is none: a rule's take is refused (Unavailable, the item stays marked) and kiln.log says so.
+// slot inside the take itself, bound by reflection (written for the 0.2.0-dev.31.35 SDK, which has neither it nor
+// Items.CheckedTakesAvailable). The binding is checked against a stand-in with 32.11's exact shape and, since 0.2.31,
+// against this test host's Kiln 0.2.0-dev.32.24 (the minimum Kiln); on an older Kiln there is none: a rule's take is
+// refused (Unavailable, the item stays marked) and kiln.log says so.
 using Kiln;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Server;
@@ -90,10 +91,11 @@ public sealed class CheckedTakesTests
     [Fact]
     public void Without_a_checked_take_a_rule_s_take_is_refused_and_kiln_log_says_so()
     {
-        // this test host runs Kiln 0.2.0-dev.31.35: no checked take
-        Assert.False(CheckedTakes.Installed);
-        Assert.False(CheckedTakes.Available);
-        Assert.Throws<InvalidOperationException>(() => { _ = CheckedTakes.Take(Player, Slot()); });
+        // 0.2.31: this test host runs Kiln 0.2.0-dev.32.24, the minimum Kiln: its checked take has 32.11's shape
+        Assert.True(CheckedTakes.Installed);
+        Assert.NotNull(CheckedTakes.Bind(typeof(Items)));
+        // an older Kiln: no checked take bound, never ready
+        Assert.False(CheckedTakes.Ready(null));
         Assert.Equal(TakeWay.None, KilnSalvageWorld.WayOf(rule: true, available: false, autoSalvage: true));     // a rule's: no take
         Assert.Equal(TakeWay.Plain, KilnSalvageWorld.WayOf(rule: false, available: false, autoSalvage: false));  // the player's: as in 0.2.20
         Assert.Equal(TakeWay.Checked, KilnSalvageWorld.WayOf(rule: true, available: true, autoSalvage: true));

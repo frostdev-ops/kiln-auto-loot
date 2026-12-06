@@ -1,4 +1,4 @@
-<Project Sdk="Kiln.Sdk/0.2.0-dev.28">
+<Project Sdk="Kiln.Sdk/0.2.0-dev.32.24">
   <!-- A lab check, not part of the mod: [KilnTest] methods for what a dedicated lab server can show with no player:
        the Kiln calls the loot loop relies on, the mod's server part, and the cost of one scan.
          dotnet build tests/LabTest -t:KilnDeploy -p:KilnServer=<lab server folder>
