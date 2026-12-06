@@ -26,7 +26,8 @@ internal sealed class FakePullWorld : PullHold.IWorld
 
     public readonly Dictionary<EntityId, Ent> Entities = new();
     public int Finds, Releases;
-    public bool ThrowFind;
+    public bool ThrowFind, RefuseRelease;
+    public EntityId ThrowPuller;
 
     public Ent Player(uint id, double x = 0) => Entities[new EntityId(id)] = new Ent { At = new WorldPosition(x, 0, 0) };
 
@@ -49,6 +50,7 @@ internal sealed class FakePullWorld : PullHold.IWorld
 
     public bool TryPuller(EntityId drop, out EntityId player)
     {
+        if (drop == ThrowPuller) throw new InvalidOperationException("the drop's pull tag cannot be read");
         player = Entities.TryGetValue(drop, out var e) && e.Tag is { } t ? new EntityId(t) : EntityId.None;
         return !player.IsNone;
     }
@@ -59,7 +61,7 @@ internal sealed class FakePullWorld : PullHold.IWorld
 
     public bool Release(EntityId drop)
     {
-        if (!Entities.TryGetValue(drop, out var e) || e.Tag is null) return false;
+        if (RefuseRelease || !Entities.TryGetValue(drop, out var e) || e.Tag is null) return false;
         e.Tag = drop.Value;
         Releases++;
         return true;
@@ -420,6 +422,49 @@ public sealed class PullHoldTests
     }
 
     [Fact]
+    public void A_scanned_drop_read_failure_does_not_discard_refused_drops()
+    {
+        Holding(P, Logs);
+        Tagged(99, Logs);
+        _world.ThrowPuller = new EntityId(99);
+        var drop = Tagged(Drop, Logs);
+        _pulls.Refused(new EntityId(Drop));
+
+        Step();
+
+        Assert.Equal(Drop, drop.Tag);
+        Assert.Equal(1, _pulls.Stopped);
+        Assert.Equal(1, _pulls.QueryFailures);
+        Assert.Equal("the drop's pull tag cannot be read", _pulls.QueryError);
+        Assert.Equal([new EntityId(Drop)], _world.GameStep(_pulls));
+        Assert.Equal((byte)1, drop.Override);
+    }
+
+    [Fact]
+    public void A_refused_drop_read_failure_does_not_discard_later_refused_drops()
+    {
+        Holding(P, Logs);
+        Tagged(99, Logs);
+        _world.ThrowPuller = new EntityId(99);
+        _world.ThrowFind = true;
+        var drop = Tagged(Drop, Logs);
+        _pulls.Refused(new EntityId(99));
+        _pulls.Refused(new EntityId(Drop));
+
+        Assert.Throws<InvalidOperationException>(() => Step());   // still reported to the server's rate-limited logger
+
+        Assert.Equal(Drop, drop.Tag);
+        Assert.Equal(1, _pulls.Stopped);
+        Assert.Equal(1, _pulls.QueryFailures);                    // the failed query, not the refused-drop read
+        Assert.Equal([new EntityId(Drop)], _world.GameStep(_pulls));
+        Assert.Equal((byte)1, drop.Override);
+        var looks = _pulls.Looks;
+        _world.ThrowPuller = EntityId.None;
+        Step();
+        Assert.Equal(looks, _pulls.Looks);   // even the failed hand-off was drained
+    }
+
+    [Fact]
     public void A_refused_drop_the_scan_also_found_is_kept_once()
     {
         Holding(P, Logs);
@@ -464,12 +509,105 @@ public sealed class PullHoldTests
         Assert.Equal(1, _pulls.Skips.Untagged);
     }
 
+    [Theory]
+    [InlineData("otherPlayer")]
+    [InlineData("taken")]
+    [InlineData("saved")]
+    [InlineData("ownOverride")]
+    [InlineData("noStamp")]
+    [InlineData("untagged")]
+    [InlineData("gone")]
+    [InlineData("reused")]
+    [InlineData("off")]
+    [InlineData("filterChanged")]
+    [InlineData("noItem")]
+    [InlineData("noRelease")]
+    public void Refused_drops_still_pass_every_safety_gate_and_are_not_retried(string why)
+    {
+        var p = Holding(P, Twigs);
+        var drop = Tagged(Drop, Twigs);
+        _world.ThrowFind = true;
+        _pulls.Refused(new EntityId(Drop));
+        switch (why)
+        {
+            case "otherPlayer": drop.Tag = Other; break;
+            case "taken": _items[new EntityId(Drop)] = Logs; break;
+            case "saved": drop.NeverSaved = false; break;
+            case "ownOverride": drop.Override = 0; break;
+            case "noStamp": drop.Stamp = 0; break;
+            case "untagged": drop.Tag = null; break;
+            case "gone": _world.Entities.Remove(new EntityId(Drop)); break;
+            case "reused":
+                drop = _world.Drop(Drop, P);
+                drop.Stamp = 2;
+                drop.Override = 0;   // the new entity's override is not ours
+                break;
+            case "off": _hold.Set(p, on: false); break;
+            case "filterChanged": p.Filter = Skip(Resin); _hold.Set(p, on: true); break;
+            case "noItem": _items.Remove(new EntityId(Drop)); break;
+            case "noRelease": _world.RefuseRelease = true; break;
+        }
+        var tag = drop.Tag;
+        var own = drop.Override;
+
+        Step();
+
+        Assert.Equal(tag, drop.Tag);
+        Assert.Equal(own, drop.Override);
+        Assert.Equal(0, _world.Releases);
+        Assert.Equal(0, _pulls.Stopped);
+        Assert.Equal(0, _pulls.Count);
+        Assert.Empty(_world.GameStep(_pulls));
+        Assert.Equal(why == "noRelease" ? 1L : 0L, _pulls.Skips.NoRelease);
+
+        // Make the id eligible again, with the scan still failing: the hand-off must already be gone.
+        _world.RefuseRelease = false;
+        _world.Drop(Drop, P);
+        _items[new EntityId(Drop)] = Twigs;
+        p.Filter = Skip(Twigs);
+        _hold.Set(p, on: true);
+        Step();
+        Assert.Equal(0, _world.Releases);
+        Assert.Empty(_world.GameStep(_pulls));
+    }
+
+    [Fact]
+    public void A_refused_drop_taken_by_hand_is_forgotten_even_with_a_failed_scan()
+    {
+        Holding(P, Logs);
+        Tagged(Drop, Logs);
+        _world.ThrowFind = true;
+        _pulls.Refused(new EntityId(Drop));
+        Step();
+        _world.GameStep(_pulls);
+        _world.Entities.Remove(new EntityId(Drop));   // E can take an excluded drop
+
+        Step(PullHold.RestoreEveryMs);
+
+        Assert.Equal(0, _pulls.Count);
+        Assert.Empty(_world.GameStep(_pulls));
+    }
+
     [Fact]
     public void At_most_MaxAsked_refused_drops_wait_for_a_step()
     {
-        for (uint i = 0; i < PullHold.MaxAsked + 44; i++) _pulls.Refused(new EntityId(1_000 + i));
+        Holding(P, Logs);
+        _world.ThrowFind = true;
+        for (uint i = 0; i < PullHold.MaxAsked + 44; i++)
+        {
+            Tagged(1_000 + i, Logs);
+            _pulls.Refused(new EntityId(1_000 + i));
+        }
         _pulls.Refused(EntityId.None);
         Assert.Equal(PullHold.MaxAsked, _pulls.Asked);
+
+        Step();
+        Assert.Equal(PullHold.MaxAsked, _pulls.Looks);
+        Assert.Equal(PullHold.MaxAsked, _pulls.Stopped);
+        Assert.Equal(PullHold.MaxAsked, _world.GameStep(_pulls).Count);
+        Step();
+        Assert.Equal(PullHold.MaxAsked, _pulls.Looks);   // no overflow or old hand-offs carried into the next step
+        Assert.Empty(_world.GameStep(_pulls));
     }
 
     [Fact]

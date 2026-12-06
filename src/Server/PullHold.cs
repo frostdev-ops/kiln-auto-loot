@@ -185,17 +185,25 @@ internal sealed class PullHold
 
     private void StopPulls(IWorld world, PickupHold hold, Func<EntityId, uint?> itemOf)
     {
-        ReadOnlySpan<EntityId> pulled = default;
-        try { pulled = world.Pulled(); }
+        try
+        {
+            foreach (var drop in world.Pulled()) Look(world, hold, itemOf, drop);
+        }
         catch (Exception e)
         {
-            // the asked drops below are still kept; LootServer says why once per world
+            // A failed query or a failed read of a scanned drop must not discard the hand-offs below.
             QueryFailures++;
             QueryError ??= e.Message;
         }
-        foreach (var drop in pulled) Look(world, hold, itemOf, drop);
-        // a drop the scan found was handled above: its tag names itself now, and a second look leaves it
-        foreach (var drop in _asked) Look(world, hold, itemOf, drop);
+        // A drop the scan found was handled above: its tag names itself now, and a second look leaves it.
+        // Finish the other hand-offs even if one drop cannot be read, then let LootServer rate-limit that error.
+        Exception? failed = null;
+        foreach (var drop in _asked)
+        {
+            try { Look(world, hold, itemOf, drop); }
+            catch (Exception e) { failed ??= e; }
+        }
+        if (failed is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
     }
 
     private void Look(IWorld world, PickupHold hold, Func<EntityId, uint?> itemOf, EntityId drop)
