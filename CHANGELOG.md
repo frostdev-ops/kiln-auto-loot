@@ -10,8 +10,15 @@
   many drops were looked at and why any were left to the game, and `kiln-auto-loot.log` says once per world if the
   search for pulled drops fails, even if a drop cannot be read in the same step. This only affects **Trees with
   skipped items: Cut down**.
-- **Update the server to 0.2.31 and restart it** (hosted: restart the game). The minimum Kiln version is unchanged:
-  **0.2.0-dev.31.35**.
+- **Kiln Auto Loot is now one file, `kiln-auto-loot-0.2.31.kiln`.** Double-click it, drag it onto the Kiln launcher,
+  or pick it with **Add mods**; the zip on Nexus Mods and GitHub holds just that file, and the launcher takes the zip
+  too. Without the launcher (a dedicated server, for example), put the `.kiln` into `kiln/mods/`. If you copied an older
+  Auto Loot in by hand, delete its `kiln-auto-loot` folder from `kiln/mods/`, or the old folder is used instead of the
+  new file. To update later, replace the file: don't keep two versions side by side.
+- **Your settings, profiles and logs are kept.** They already lived outside the mod, in `kiln/config/` and
+  `kiln/data/kiln-auto-loot/`, so nothing moves.
+- **Needs Kiln 0.2.0-dev.32.24 or newer** (it was 0.2.0-dev.31.35), on the server and in each player's game that has
+  the mod. **Update the server to 0.2.31 and restart it** (hosted: restart the game).
 
 ## 0.2.30
 - **Skipped drops stop following you in a pile.** With **Trees with skipped items: Cut down, leave skipped items on

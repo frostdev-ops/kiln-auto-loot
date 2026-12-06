@@ -74,8 +74,9 @@ Debug-level and can be per attempt when Debug/Trace logging is enabled; the norm
 
 ## Setup
 1. Back up your save (stack sizes and felled trees change it).
-2. `flock /tmp/kiln-auto-loot-build.lock dotnet build -c Release -t:KilnPack -p:UseSharedCompilation=false -p:KilnPackageOutputPath=dist/`, then import `dist/kiln-auto-loot-<version>.zip`
-   in the Kiln Launcher's Library and switch it on in your profile (Kiln 0.2.0-dev.31.35 or later).
+2. `flock /tmp/kiln-auto-loot-build.lock dotnet build -c Release -t:KilnPack -p:UseSharedCompilation=false -p:KilnPackageOutputPath=dist/`, then add `dist/kiln-auto-loot-<version>.kiln`
+   (or the release zip beside it) in the Kiln Launcher and switch it on in your profile (Kiln 0.2.0-dev.32.24 or
+   later). A `kiln-auto-loot` folder in `kiln/mods/` wins over the `.kiln`: move it aside first.
 3. Set `"counterLog": true` in `kiln-auto-loot-server.json` (it is not in the F8 window): in the Kiln Launcher, Kiln
    Auto Loot > Configs > kiln-auto-loot-server, or by hand in your profile's config folder (`kiln/config/` without a
    profile). The mod then writes its counters every 5 s to `kiln/data/kiln-auto-loot/kiln-auto-loot.log`, from the

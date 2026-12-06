@@ -98,6 +98,24 @@ notes run in each player's game.
   or a whole category ("500 wood logs"). Kept slots are backpack slots (the action bar does not count); plants, crops
   and creature piles are still collected while there is room above them.
 
+## Install and update
+Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zip on
+[Nexus Mods](https://www.nexusmods.com/enshrouded/mods/355) and in
+[Releases](https://github.com/frostdev-ops/kiln-auto-loot/releases) holds just that file.
+- **With the Kiln Launcher:** double-click the `.kiln`, drag it (or the zip) onto the launcher, or pick it with
+  **Add mods**. On a dedicated server, install it on the server too: the looting runs there.
+- **By hand** (a dedicated server, or a game without the launcher): put the `.kiln` into `kiln/mods/`. To update,
+  replace the old file with the new one; don't keep two versions side by side.
+- **Coming from 0.2.30 or older that you copied in by hand?** Delete its `kiln-auto-loot` folder from `kiln/mods/`. A
+  folder with the same id wins over a `.kiln`, so the old version would keep running (Kiln's log and the launcher's
+  Mods page say so).
+- **Your settings are kept.** They never lived in the mod's folder: your settings and the world's are in `kiln/config/`
+  (the `kiln-auto-loot-*.json` files), your profiles, the notes you have seen, the counter log and the game data cache
+  in `kiln/data/kiln-auto-loot/` (with launcher profiles, in that profile's folders). Updating or removing the mod
+  leaves them alone.
+- The launcher's update notice follows the GitHub releases (tag `v<version>`, file `kiln-auto-loot-<version>.zip`);
+  a copy installed from the launcher's Nexus Mods catalog is checked there.
+
 ## Using it
 - **F8** opens the settings window; **F9** turns auto loot on and off; **F11** turns the gather focus on and off.
   Next profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
@@ -145,7 +163,8 @@ notes run in each player's game.
   mods and creatures keep theirs.
 
 ## Requirements
-Kiln 0.2.0-dev.31.35 or later, on the server and (for the window, the keys and the notes) in each player's game.
+Kiln 0.2.0-dev.32.24 or later (since 0.2.31, the first version shipped as a `.kiln`; 0.2.30 and older needed
+0.2.0-dev.31.35), on the server and (for the window, the keys and the notes) in each player's game.
 Enshrouded's update of 2026-12-01 (client 27063612, dedicated server 27054986) needs Auto Loot 0.2.19 or later (0.2.18
 loads there but misses most loose items) and a Kiln that knows that game build (0.2.0-dev.32.8 or later in the game,
 0.2.0-dev.32.4 or later on a dedicated server).
@@ -169,12 +188,16 @@ an older Kiln it sees terrain and building blocks only, as in 0.2.21, so a close
 each world's start which way it goes (`line of sight: sees doors` or `line of sight: voxels only`).
 
 ## Building
+You need the .NET 10 SDK. Kiln's packages come from Kiln 0.2.0-dev.32.24's public SDK feed, set in `nuget.config`
+(`https://frostdev.io/kiln/downloads/0.2.0-dev.32.24/sdk/feed/index.json`); everything else from nuget.org. Run every
+command from the repo's root.
 ```sh
-ln -s <Kiln release>/sdk kiln-sdk            # the release's sdk/ folder
 dotnet build                                 # build
-dotnet test tests/Offline                    # the offline tests
-dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/   # the zip the Kiln Launcher's Library imports
+dotnet build -c Release -t:KilnPack -p:KilnPackageOutputPath=dist/   # dist/kiln-auto-loot-<version>.kiln and its release zip
+dotnet test tests/Offline                    # the offline tests (after the pack they check the .kiln and the zip too)
 ```
+The release zip, `kiln-auto-loot-<version>.zip`, holds only the `.kiln`: the same file goes to Nexus Mods and to the
+GitHub release (tag `v<version>`), where the launcher's update notice looks for it by that name.
 `tests/LabTest` and `tests/LabSmash` are test mods for a Kiln lab server (`kiln test`).
 
 ## Credits
