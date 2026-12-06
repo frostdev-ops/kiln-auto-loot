@@ -159,6 +159,55 @@ public sealed class ReceivedEventsTests
         Assert.StartsWith("items received: on (items.received)", ReceivedEvents.Line(true, true, null));
     }
 
+    /// <summary>Kiln 0.2.0-dev.32.24's own ItemsReceivedEvent (its constructor is Kiln's: reached by reflection, every
+    /// parameter this test does not name at its default).</summary>
+    private static ItemsReceivedEvent RealEvent(uint entity = 500, ulong stamp = 7, ReceivedKind kind = ReceivedKind.World,
+        string? mod = null, ulong step = 1234)
+    {
+        var values = new Dictionary<string, object?>
+        {
+            ["player"] = Player, ["item"] = new ItemId(9), ["count"] = 1, ["slot"] = new SlotId(0x3_0000_0500),
+            ["itemEntity"] = new EntityId(entity),
+            ["itemRef"] = stamp == 0 ? ItemInstanceRef.None : new ItemInstanceRef(new EntityRef(new EntityId(entity), stamp), new ItemId(9)),
+            ["level"] = 25, ["rarity"] = ItemRarity.Rare, ["kind"] = kind, ["source"] = Loose, ["pickup"] = true, ["mod"] = mod,
+            ["step"] = step,
+        };
+        var ctor = typeof(ItemsReceivedEvent).GetConstructors(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)
+            .Single();
+        var args = ctor.GetParameters().Select(p => values.TryGetValue(p.Name!, out var v) ? v
+            : p.HasDefaultValue ? p.DefaultValue
+            : throw new InvalidOperationException($"ItemsReceivedEvent's parameter {p.Name} is new to this test")).ToArray();
+        return (ItemsReceivedEvent)ctor.Invoke(args);
+    }
+
+    [Fact]
+    public void Kiln_32_24_s_own_event_reads_as_the_rules_expect()
+    {
+        // 0.2.31: the binding reads the minimum Kiln's real event, not only a stand-in of its shape
+        var b = ReceivedEvents.Bind(typeof(ItemsReceivedEvent), typeof(Items))!;
+        Assert.Equal(new ReceivedItem(Player, new ItemKey(new EntityId(500), 7), ReceivedFrom.World, Loose, true, null, 1234), b.Read(RealEvent()));
+        Assert.Equal(new ReceivedItem(Player, new ItemKey(new EntityId(500), 7), ReceivedFrom.Created, Loose, true, "loot-leveler", 1234),
+            b.Read(RealEvent(kind: ReceivedKind.Created, mod: "loot-leveler")));
+        Assert.Equal(ReceivedFrom.Inventory, b.Read(RealEvent(kind: ReceivedKind.Inventory)).Kind);
+        Assert.Equal(ReceivedFrom.Unknown, b.Read(RealEvent(kind: (ReceivedKind)9)).Kind);   // a code added later
+        Assert.Equal(0ul, b.Read(RealEvent(stamp: 0)).Item.Stamp);                           // ItemInstanceRef.None
+        // ReceivedFrom is Kiln's ReceivedKind, code for code
+        foreach (var k in Enum.GetValues<ReceivedKind>().Where(k => (int)k <= (int)ReceivedFrom.Created))
+            Assert.Equal(k.ToString(), ((ReceivedFrom)(int)k).ToString());
+        Assert.Equal("pickup", ReceivedEvents.How(b.Read(RealEvent())));
+
+        // and through the subscription a world's start makes (ReceivedEvents.On, the bound type)
+        var got = new List<ReceivedItem>();
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            using (ReceivedEvents.On(got.Add))
+                Events.Post(RealEvent(entity: 501));
+            Events.Post(RealEvent(entity: 502));   // after Dispose: nothing
+        });
+        Assert.Equal([new ReceivedItem(Player, new ItemKey(new EntityId(501), 7), ReceivedFrom.World, Loose, true, null, 1234)], got);
+    }
+
     // ---------------------------------------------------------------- which arrivals the rules take
 
     [Fact]

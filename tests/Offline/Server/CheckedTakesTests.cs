@@ -117,6 +117,9 @@ public sealed class CheckedTakesTests
         Assert.Equal("GemSocketed", CheckedTakes.Name(CheckedTakes.GemSocketed));
         Assert.Equal("Unavailable", CheckedTakes.Name(ItemsStatus.Unavailable));
         Assert.Equal(11, (int)CheckedTakes.GemSocketed);           // Kiln 0.2.0-dev.32.11's ItemsStatus.GemSocketed
+        // 0.2.31: the minimum Kiln (0.2.0-dev.32.24, this test host's) names the value itself
+        Assert.Equal(ItemsStatus.GemSocketed, CheckedTakes.GemSocketed);
+        Assert.Equal("GemSocketed", CheckedTakes.Name(ItemsStatus.GemSocketed));
     }
 
     [Theory]

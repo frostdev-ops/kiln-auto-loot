@@ -87,6 +87,7 @@ public sealed class PickupMoveTests
     public void Kiln_gets_AsPickup_only_for_a_move_into_a_player()
     {
         Assert.Equal(16, (int)PickupMoves.AsPickup);   // Kiln's MoveOptions.AsPickup (0.2.0-dev.32.11)
+        Assert.Equal(MoveOptions.AsPickup, PickupMoves.AsPickup);   // 0.2.31: the minimum Kiln (32.24, this test host's) has it
         Assert.Equal("items.move.pickup", PickupMoves.Capability);
         Assert.Equal(PickupMoves.AsPickup, PickupMoves.Options(true, new EntityId(1)));
         Assert.Equal(MoveOptions.None, PickupMoves.Options(false, new EntityId(1)));

@@ -154,6 +154,21 @@ public sealed class DoorSightTests
     }
 
     [Fact]
+    public void Kiln_32_24_s_own_door_answer_names_the_door()
+    {
+        // 0.2.31: VoxelSightResult.Door and its DisplayName, bound by reflection, read on the minimum Kiln's own types (this
+        // test host's 0.2.0-dev.32.24): the name kiln.log and the near trace give a closed or unreadable door
+        var gate = new DoorStateResult(new EntityId(77), DoorOpenState.Closed, null) { DisplayName = "Ancient Gate" };
+        Assert.Equal("Ancient Gate", DoorSight.NameOf(ClosedDoor with { Door = gate }));
+        Assert.Equal("Ancient Gate", KilnGame.ReadSight(ClosedDoor with { Door = gate }, doors: true).Door);
+        var unread = gate with { State = DoorOpenState.Unknown, Reason = "StateUnreadable" };
+        Assert.Equal("Ancient Gate", KilnGame.ReadSight(StateUnknown with { Door = unread }, doors: true).Door);
+        // no door in the answer (DoorIndexUnavailable, or a door without a name): the plain word
+        Assert.Equal(DoorSight.Unnamed, DoorSight.NameOf(ClosedDoor));
+        Assert.Equal(DoorSight.Unnamed, DoorSight.NameOf(ClosedDoor with { Door = gate with { DisplayName = "" } }));
+    }
+
+    [Fact]
     public void Door_diagnostics_do_not_allocate_for_every_container_candidate()
     {
         var rig = new LoopRig();
