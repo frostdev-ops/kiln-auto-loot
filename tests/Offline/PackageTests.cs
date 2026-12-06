@@ -44,7 +44,13 @@ public sealed class PackageTests
     [Fact]
     public void The_built_manifest_states_the_floor_and_the_release_zip_s_name()
     {
-        var manifests = Directory.EnumerateFiles(Path.Combine(Root, "bin"), "kiln.mod.json", SearchOption.AllDirectories).ToList();
+        // the manifest of the very build these tests run (its KilnAutoLoot.dll is the one loaded here): bin/ may still hold
+        // older builds' manifests (another configuration, the probe, a release before 0.2.31), which say nothing of this one
+        var loaded = File.ReadAllBytes(typeof(AutoLootMod).Assembly.Location);
+        var manifests = Directory.EnumerateFiles(Path.Combine(Root, "bin"), "kiln.mod.json", SearchOption.AllDirectories)
+            .Where(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "KilnAutoLoot.dll")) &&
+                           File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(path)!, "KilnAutoLoot.dll")).AsSpan().SequenceEqual(loaded))
+            .ToList();
         Assert.NotEmpty(manifests);   // this project's reference builds the mod
         foreach (var path in manifests) CheckManifest(File.ReadAllText(path), probe: path.Contains("probe", StringComparison.Ordinal));
     }
