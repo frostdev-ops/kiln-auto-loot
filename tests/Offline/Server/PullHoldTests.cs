@@ -195,6 +195,10 @@ public sealed class PullHoldTests
         Assert.Equal(0, _pulls.Count);
         Assert.Equal(0, _world.Releases);
         Assert.Empty(_world.GameStep(_pulls));
+        // 0.2.31: each gate counts what it left (untagged, no stamp, others, taken, saved, own, no release)
+        Assert.Equal(8, _pulls.Looks);
+        Assert.Equal((0L, 1L, 1L, 3L, 1L, 1L, 0L), _pulls.Skips);
+        Assert.Contains("pullSkips=0/1/1/3/1/1/0", _pulls.DiagText());
     }
 
     [Fact]
@@ -388,8 +392,127 @@ public sealed class PullHoldTests
         _world[P].At = new WorldPosition(20, 0, 0);
         _world.ThrowFind = true;
 
-        Assert.Throws<InvalidOperationException>(() => Step(PullHold.RestoreEveryMs));
+        Step(PullHold.RestoreEveryMs);   // 0.2.31: a failed scan is counted, not thrown
         Assert.Equal((byte)0, drop.Override);
+        Assert.Equal(1, _pulls.QueryFailures);
+        Assert.Equal("world.find is gone", _pulls.QueryError);
+    }
+
+    // ---------------------------------------------------------------- 0.2.31: drops whose collection was refused
+
+    [Fact]
+    public void A_refused_drop_is_kept_even_when_the_scan_fails()
+    {
+        // IamSky009 (0.2.30, hosted): pullStopped=0 for a whole session while 2,706 collections were refused
+        Holding(P, Logs);
+        var drop = Tagged(Drop, Logs);
+        _world.ThrowFind = true;
+        _pulls.Refused(new EntityId(Drop));
+
+        Step();
+
+        Assert.Equal(Drop, drop.Tag);                 // released: area_loot takes the tag off in the coming step
+        Assert.Equal(1, _pulls.Stopped);
+        Assert.Equal(1, _pulls.QueryFailures);
+        Assert.Equal([new EntityId(Drop)], _world.GameStep(_pulls));
+        Assert.Null(drop.Tag);
+        Assert.Equal((byte)1, drop.Override);         // and the game's auto-collect leaves it from now on
+    }
+
+    [Fact]
+    public void A_refused_drop_the_scan_also_found_is_kept_once()
+    {
+        Holding(P, Logs);
+        var drop = Tagged(Drop, Logs);
+        _pulls.Refused(new EntityId(Drop));
+        _pulls.Refused(new EntityId(Drop));           // refused again in the same step: asked once
+
+        Step();
+
+        Assert.Equal(1, _pulls.Asked);
+        Assert.Equal(2, _pulls.Looks);                // the scan's look, then the asked one: its tag names itself now
+        Assert.Equal(1, _pulls.Stopped);
+        Assert.Equal(1, _world.Releases);
+        Assert.Equal([new EntityId(Drop)], _world.GameStep(_pulls));
+        Assert.Null(drop.Tag);
+        Assert.Equal((byte)1, drop.Override);
+    }
+
+    [Fact]
+    public void Refused_drops_are_looked_at_in_the_next_step_only()
+    {
+        var drop = Tagged(Drop, Logs);
+        _world.ThrowFind = true;
+        _pulls.Refused(new EntityId(Drop));
+        Step();                                       // nobody holds anything: the asked drop is dropped
+        Holding(P, Logs);
+        Step();
+        Assert.Equal(P, drop.Tag);
+        Assert.Equal(0, _pulls.Looks);
+        Assert.Equal(0, _pulls.Stopped);
+    }
+
+    [Fact]
+    public void A_refused_drop_without_a_tag_is_counted_and_left()
+    {
+        Holding(P, Logs);
+        _items[new EntityId(Drop)] = Logs;
+        _world.Drop(Drop, taggedFor: null);
+        _pulls.Refused(new EntityId(Drop));
+        Step();
+        Assert.Equal(0, _pulls.Stopped);
+        Assert.Equal(1, _pulls.Skips.Untagged);
+    }
+
+    [Fact]
+    public void At_most_MaxAsked_refused_drops_wait_for_a_step()
+    {
+        for (uint i = 0; i < PullHold.MaxAsked + 44; i++) _pulls.Refused(new EntityId(1_000 + i));
+        _pulls.Refused(EntityId.None);
+        Assert.Equal(PullHold.MaxAsked, _pulls.Asked);
+    }
+
+    [Fact]
+    public void A_warmed_step_with_refused_drops_does_not_allocate_in_the_mod_loop()
+    {
+        Holding(P, Twigs);
+        Tagged(Drop, Twigs, taggedFor: Other);
+        Func<EntityId, uint?> itemOf = _ => Twigs;
+        for (var i = 0; i < 100; i++)
+        {
+            _pulls.Refused(new EntityId(Drop));
+            _pulls.Step(_world, _hold, itemOf, _now);
+        }
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++)
+        {
+            _pulls.Refused(new EntityId(Drop));
+            _pulls.Step(_world, _hold, itemOf, _now);
+        }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Fact]
+    public void Never_saved_comes_from_Kiln_or_from_the_game_s_own_template_data()
+    {
+        var logs = Guid.NewGuid();
+        var chest = Guid.NewGuid();
+        var facts = new GameFacts(
+        [
+            new TemplateFacts(logs, "LootPickup_Gravity_Wood_Loose", "LootPickup", ["DoNotSave", "PickupItem", "SpawnTime"],
+                new Dictionary<string, string>(), [], []),
+            new TemplateFacts(chest, "LootChest_Random_wood", "Container", ["DefaultInventory"], new Dictionary<string, string>(), [], []),
+        ], []);
+        var reads = 0;
+        var world = new KilnPullWorld(() => { reads++; return facts; });
+
+        Assert.True(world.NeverSaved(null, logs));    // Kiln does not know the flag: the game's data says DoNotSave
+        Assert.True(world.NeverSaved(false, logs));
+        Assert.False(world.NeverSaved(null, chest));
+        Assert.True(world.NeverSaved(true, chest));   // Kiln's flag alone is enough
+        Assert.False(world.NeverSaved(null, Guid.NewGuid()));
+        Assert.False(new KilnPullWorld(() => null).NeverSaved(null, logs));   // no game data yet: fails closed
+        Assert.Equal([logs], PullHold.NeverSavedTemplates(facts));
     }
 
     [Fact]
@@ -610,15 +733,84 @@ public sealed class PullHoldServerTests
         var hold = new PickupHold(_ => { });
         hold.Set(new PlayerLoot(new EntityId(16), new FakeClock())
             { Filter = ItemFilter.SkipOnly(new IgnoreList("", ItemTable.Empty()).WithIds([1])) }, on: true);
+        var pulls = new PullHold();
         Set(server, "_hold", hold);
+        Set(server, "_pulls", pulls);
         Set(server, "_pullWorld", new ThrowingWorld());
         Set(server, "_pullBinding", new Binding());
         Set(server, "_pullItemOf", (Func<EntityId, uint?>)(_ => 1));
 
-        Handler<Action>(server, "PullStep")();
+        Handler<Action>(server, "PullStep")();   // the scan fails: counted and said once, the step goes on
+        Assert.True(Get<bool>(server, "_pullQuerySaid"));
+        Assert.Equal(0, Get<long>(server, "_nextPullErrorLog"));
+        pulls.Refused(new EntityId(100));        // a refused drop whose reads throw
         Handler<Action>(server, "PullStep")();
 
         Assert.True(Get<long>(server, "_nextPullErrorLog") > 0);
+        Assert.Equal(2, pulls.QueryFailures);
+    }
+
+    [Fact]
+    public void A_refused_collection_hands_the_drop_to_the_pull_hold_even_without_the_scan()
+    {
+        // 0.2.31: the refusal (0.2.29) now also keeps the refused drop in place, as IamSky009's logs and stones were not
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var twig = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        var world = new FakePullWorld { ThrowFind = true };
+        world.Player(rig.Player.Value);
+        world.Drop(twig.Id.Value, rig.Player.Value);
+        var server = new LootServer(new Data());
+        var hold = new PickupHold(_ => { });
+        hold.Set(rig.Loop.Players[rig.Player], on: true);
+        var pulls = new PullHold();
+        Set(server, "_loop", rig.Loop);
+        Set(server, "_hold", hold);
+        Set(server, "_pulls", pulls);
+        Set(server, "_pullWorld", world);
+        Set(server, "_pullBinding", new Binding());
+        Set(server, "_pullItemOf", (Func<EntityId, uint?>)rig.Loop.HandPickupItem);
+
+        var collect = Loot(rig.Player, twig.Id, offer: 0, bypass: true);   // the game's auto-collect
+        Handler<Action<LootEvent>>(server, "OnLoot")(collect);
+        Assert.True(collect.Canceled);
+        Assert.Equal(1, pulls.Asked);
+
+        Handler<Action>(server, "PullStep")();
+
+        Assert.Equal(twig.Id.Value, world[twig.Id.Value].Tag);   // released instead of pulled
+        Assert.Equal([twig.Id], world.GameStep(pulls));
+        Assert.Equal((byte)1, world[twig.Id.Value].Override);
+    }
+
+    [Fact]
+    public void Without_a_bound_program_a_refusal_hands_nothing_over()
+    {
+        var rig = new LoopRig(s => s.SkipList = "=Twigs");
+        var twig = rig.Game.Add(LoopRig.Twig, 1, [], pickupItem: 1);
+        var server = new LootServer(new Data());
+        var hold = new PickupHold(_ => { });
+        hold.Set(rig.Loop.Players[rig.Player], on: true);
+        var pulls = new PullHold();
+        Set(server, "_loop", rig.Loop);
+        Set(server, "_hold", hold);
+        Set(server, "_pulls", pulls);
+
+        var collect = Loot(rig.Player, twig.Id, offer: 0, bypass: true);
+        Handler<Action<LootEvent>>(server, "OnLoot")(collect);
+
+        Assert.True(collect.Canceled);            // 0.2.29's refusal stays
+        Assert.Equal(0, pulls.Asked);
+    }
+
+    private static LootEvent Loot(EntityId guest, EntityId host, uint offer, bool bypass)
+    {
+        var e = new LootEvent();
+        void Init(string name, object value) => typeof(LootEvent).GetProperty(name)!.SetValue(e, value);
+        Init(nameof(LootEvent.Guest), guest);
+        Init(nameof(LootEvent.Host), host);
+        Init(nameof(LootEvent.OfferId), offer);
+        Init(nameof(LootEvent.BypassInteraction), bypass);
+        return e;
     }
 
     [Fact]

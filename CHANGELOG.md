@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.31
+- **Skipped logs and stones really stop following you now** (reported by IamSky009). 0.2.30's fix never took hold in
+  his game: the skipped drops stayed out of his bag but were still pulled after him in a pile. Now each skipped drop
+  the game tries to put in your bag is also kept where it is from then on, so at worst it stops at your feet the first
+  time and stays there when you walk on. E still takes it.
+- **The counter log says more about held drops.** With `"counterLog": true`, the `pull...` fields now also show how
+  many drops were looked at and why any were left to the game, and `kiln-auto-loot.log` says once per world if the
+  search for pulled drops fails. This only affects **Trees with skipped items: Cut down**.
+- **Update the server to 0.2.31 and restart it** (hosted: restart the game). The minimum Kiln version is unchanged:
+  **0.2.0-dev.31.35**.
+
 ## 0.2.30
 - **Skipped drops stop following you in a pile.** With **Trees with skipped items: Cut down, leave skipped items on
   the ground** chosen, the loose drops it holds stay where they fall instead of being pulled after you. The skip

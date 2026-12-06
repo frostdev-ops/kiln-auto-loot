@@ -27,9 +27,22 @@
 // A cleared override stays on the pickup (a component cannot be removed from the tick thread) and is set again the same
 // way when the pickup is tagged for a player who holds it. If the program cannot run, nothing is pulled differently from
 // 0.2.29.
+// 0.2.31 (IamSky009, 2026-12-05, 0.2.30 hosted): skipped logs and stones still followed him. His counter log: the program
+// ran every step (pullRuns=3434) and 2,706 of the game's collections of held items were refused (pickupHeld), yet not one
+// pickup was kept (pullStopped=0, pullKept=0, pullAdded=0). So the scan never got as far as a drop it keeps, and the log
+// could not say why: a scan that threw went to kiln.log only, and the gates left no count. Now:
+// - every drop whose collection LootServer.OnLoot refused is looked at in the next step too (Refused): that drop is pulled
+//   toward the player right then, so keeping it needs no world-wide scan. The scan still catches drops earlier (1.75 m);
+//   one that only the refusal catches stays where it was refused, at the player's feet, and no longer follows them;
+// - a scan that fails no longer ends the step: the asked drops are still looked at, and LootServer says the failure once
+//   per world in kiln-auto-loot.log (QueryError);
+// - each gate counts what it leaves (Skips: the counter log's pullSkips=), so the next log says which gate it is;
+// - never saved: Kiln's template flag, or the game's own template data (DoNotSave among its components, the data Auto
+//   Loot reads at the start: NeverSavedTemplates), so an unknown Kiln flag no longer fails a DoNotSave template closed.
 // Tick thread, except NextAdd/Full/Run (the program's worker, one call per step).
 using System.Collections.Concurrent;
 using Kiln;
+using KilnAutoLoot.Core;
 
 namespace KilnAutoLoot.Server;
 
@@ -84,8 +97,12 @@ internal sealed class PullHold
         public bool Excluded;     // set now, or added and not landed yet
     }
 
+    /// <summary>At most this many refused drops wait for the next step (the game asks once a step per player).</summary>
+    public const int MaxAsked = 256;
+
     private readonly Dictionary<EntityId, Kept> _kept = new();
     private readonly List<EntityId> _gone = [];
+    private readonly HashSet<EntityId> _asked = new(MaxAsked);   // refused since the last step (Refused)
     private readonly ConcurrentQueue<(EntityId Drop, long Stamp, int Gen)> _adds = new();
     private int _gen;                                   // a world's stop or the mod's unload: older adds are dropped
     private (EntityId Drop, long Stamp, int Gen) _last, _carry; // the worker's: last add, and one to retry first
@@ -102,6 +119,24 @@ internal sealed class PullHold
 
     /// <summary>Overrides cleared again (the player's filter takes the item now, or they walked off or left).</summary>
     public long Restored { get; private set; }
+
+    /// <summary>Refused drops handed over to be looked at in the next step (each once a step).</summary>
+    public long Asked { get; private set; }
+
+    /// <summary>Tagged or refused drops looked at, step by step (the same drop again each step while it is tagged).</summary>
+    public long Looks { get; private set; }
+
+    /// <summary>What each gate left to the game, in looks (the counter log's pullSkips=, in this order).</summary>
+    public (long Untagged, long NoStamp, long Others, long Taken, long Saved, long Own, long NoRelease) Skips =>
+        (_untagged, _noStamp, _others, _taken, _saved, _own, _noRelease);
+
+    private long _untagged, _noStamp, _others, _taken, _saved, _own, _noRelease;
+
+    /// <summary>Scans of the world for tagged drops that failed (the asked drops were still looked at).</summary>
+    public long QueryFailures { get; private set; }
+
+    /// <summary>Why the first failed scan of this world failed, or null.</summary>
+    public string? QueryError { get; private set; }
 
     /// <summary>Pickups with an override of ours, set or cleared.</summary>
     public int Count => _kept.Count;
@@ -129,6 +164,7 @@ internal sealed class PullHold
         }
         finally
         {
+            _asked.Clear();
             // A failed scan must not keep an existing override set after its player walks away.
             if (_kept.Count > 0 && nowMs >= _nextRestore)
             {
@@ -138,45 +174,124 @@ internal sealed class PullHold
         }
     }
 
+    /// <summary>LootServer.OnLoot refused the game's collection of <paramref name="drop"/> for a player who holds its item
+    /// (0.2.31): the game pulls it toward that player now. It is looked at in the next step whether or not the scan finds
+    /// it. Tick thread; no allocation once warm.</summary>
+    public void Refused(EntityId drop)
+    {
+        if (drop.IsNone || _fault is not null || _asked.Count >= MaxAsked) return;
+        if (_asked.Add(drop)) Asked++;
+    }
+
     private void StopPulls(IWorld world, PickupHold hold, Func<EntityId, uint?> itemOf)
     {
-        foreach (var drop in world.Pulled())
+        ReadOnlySpan<EntityId> pulled = default;
+        try { pulled = world.Pulled(); }
+        catch (Exception e)
         {
-            if (!world.TryPuller(drop, out var player) || player.IsNone || player == drop) continue;
-            var stamp = world.Stamp(drop);
-            if (stamp == 0) continue;
-            if (_kept.TryGetValue(drop, out var k) && k.Stamp != stamp)
-            {
-                _kept.Remove(drop);   // the id is another entity's now
-                k = null;
-            }
-            if (k is { Excluded: true })
-            {
-                // tagged again before the override landed (it lands at the end of the step after the release)
-                if (world.Release(drop)) Again++;
-                continue;
-            }
-            if (!hold.Covers(player)) continue;
-            var item = k?.Item ?? ItemOf(itemOf, drop);
-            if (!hold.Leaves(player, item)) continue;
-            if (k is null)
-            {
-                if (!world.NeverSaved(drop) || world.HasOverride(drop)) continue;
-                if (!world.Release(drop)) continue;
-                _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
-                _kept[drop] = new Kept { Player = player, Stamp = stamp, Item = item, Excluded = true };
-            }
-            else
-            {
-                // ours, cleared earlier: set it again (or add it again if it is not there)
-                if (!world.Release(drop)) continue;
-                if (!world.SetExclude(drop, true)) _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
-                k.Player = player;
-                k.Excluded = true;
-            }
-            Stopped++;
+            // the asked drops below are still kept; LootServer says why once per world
+            QueryFailures++;
+            QueryError ??= e.Message;
         }
+        foreach (var drop in pulled) Look(world, hold, itemOf, drop);
+        // a drop the scan found was handled above: its tag names itself now, and a second look leaves it
+        foreach (var drop in _asked) Look(world, hold, itemOf, drop);
     }
+
+    private void Look(IWorld world, PickupHold hold, Func<EntityId, uint?> itemOf, EntityId drop)
+    {
+        Looks++;
+        if (!world.TryPuller(drop, out var player) || player.IsNone)
+        {
+            _untagged++;
+            return;
+        }
+        if (player == drop) return;   // released already: area_loot takes the tag off in the coming step
+        var stamp = world.Stamp(drop);
+        if (stamp == 0)
+        {
+            _noStamp++;
+            return;
+        }
+        if (_kept.TryGetValue(drop, out var k) && k.Stamp != stamp)
+        {
+            _kept.Remove(drop);   // the id is another entity's now
+            k = null;
+        }
+        if (k is { Excluded: true })
+        {
+            // tagged again before the override landed (it lands at the end of the step after the release)
+            if (world.Release(drop)) Again++;
+            return;
+        }
+        if (!hold.Covers(player))
+        {
+            _others++;
+            return;
+        }
+        var item = k?.Item ?? ItemOf(itemOf, drop);
+        if (!hold.Leaves(player, item))
+        {
+            _taken++;
+            return;
+        }
+        if (k is null)
+        {
+            if (!world.NeverSaved(drop))
+            {
+                _saved++;
+                return;
+            }
+            if (world.HasOverride(drop))
+            {
+                _own++;
+                return;
+            }
+            if (!world.Release(drop))
+            {
+                _noRelease++;
+                return;
+            }
+            _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
+            _kept[drop] = new Kept { Player = player, Stamp = stamp, Item = item, Excluded = true };
+        }
+        else
+        {
+            // ours, cleared earlier: set it again (or add it again if it is not there)
+            if (!world.Release(drop))
+            {
+                _noRelease++;
+                return;
+            }
+            if (!world.SetExclude(drop, true)) _adds.Enqueue((drop, stamp, Volatile.Read(ref _gen)));
+            k.Player = player;
+            k.Excluded = true;
+        }
+        Stopped++;
+    }
+
+    /// <summary>The counter log's pull fields after pullRuns= (0.2.31).</summary>
+    public string DiagText()
+    {
+        var s = Skips;
+        return $"pullAsked={Asked} pullLooks={Looks} pullSkips={s.Untagged}/{s.NoStamp}/{s.Others}/{s.Taken}/{s.Saved}/{s.Own}/{s.NoRelease}" +
+               $" pullQueryFails={QueryFailures}";
+    }
+
+    /// <summary>The templates the game's own data gives the DoNotSave component (Auto Loot reads every template's
+    /// component names at the start: GameDataReader). The second source of <see cref="IWorld.NeverSaved"/>.</summary>
+    public static HashSet<Guid> NeverSavedTemplates(GameFacts facts)
+    {
+        var set = new HashSet<Guid>();
+        foreach (var t in facts.Templates)
+            if (t.Has("DoNotSave")) set.Add(t.Guid);
+        return set;
+    }
+
+    /// <summary>kiln-auto-loot.log, once per world: the scan for tagged drops failed (0.2.31).</summary>
+    public static string QueryLine(string why) =>
+        $"held drops: the search for drops the game pulls failed ({why}); drops whose collection is refused are still " +
+        "kept where they are, at the player's feet";
 
     private static uint ItemOf(Func<EntityId, uint?> itemOf, EntityId drop)
     {
@@ -230,6 +345,9 @@ internal sealed class PullHold
         _fault = null;
         _nextRestore = 0;
         Stopped = Again = Restored = 0;
+        Asked = Looks = QueryFailures = 0;
+        _untagged = _noStamp = _others = _taken = _saved = _own = _noRelease = 0;
+        QueryError = null;
         Interlocked.Exchange(ref _runs, 0);
         Interlocked.Exchange(ref _added, 0);
     }
@@ -238,6 +356,7 @@ internal sealed class PullHold
     {
         Interlocked.Increment(ref _gen);
         _adds.Clear();
+        _asked.Clear();
     }
 
     // ---------------------------------------------------------------- the program's worker
@@ -321,6 +440,14 @@ internal sealed class KilnPullWorld : PullHold.IWorld
 {
     private const string Tag = "AreaLoot";
 
+    // The game's own template data (0.2.31): null until it is read; the set is made once per read.
+    private readonly Func<GameFacts?> _facts;
+    private GameFacts? _factsSeen;
+    private HashSet<Guid>? _neverSaved;
+
+    /// <param name="facts">The game data Auto Loot read at the start (GameDataLoader.Facts by default).</param>
+    public KilnPullWorld(Func<GameFacts?>? facts = null) => _facts = facts ?? (() => GameData.GameDataLoader.Facts);
+
     private readonly EntityQuery _query = new(WorldKind.Server, Tag);
     private ConcurrentEntity[] _refs = new ConcurrentEntity[128];
     private EntityId[] _ids = new EntityId[128];
@@ -328,23 +455,27 @@ internal sealed class KilnPullWorld : PullHold.IWorld
 #pragma warning disable KILN121 // LootServer checks kiln.world and world.ecs_read before it binds the program; it catches the rest
     public ReadOnlySpan<EntityId> Pulled()
     {
-        // One complete walk, at most one retry to grow. No per-tick result array or interface enumerator.
-        for (var attempt = 0; attempt < 2; attempt++)
+        // One complete walk, a retry to grow and one when the membership changed during the walk (as Kiln's own samples
+        // do). No per-tick result array or interface enumerator.
+        var status = ReadStatus.Ok;
+        for (var attempt = 0; attempt < 3; attempt++)
         {
             var found = WorldConcurrent.Query(_query, _refs);
-            if (found.Status == ReadStatus.TooSmall)
+            status = found.Status;
+            if (status == ReadStatus.TooSmall)
             {
                 var size = Math.Max(found.Required, checked(_refs.Length * 2));
                 _refs = new ConcurrentEntity[size];
                 _ids = new EntityId[size];
                 continue;
             }
-            if (found.Status != ReadStatus.Ok)
-                throw new InvalidOperationException($"the held-drop query is {found.Status}");
+            if (status == ReadStatus.Changed) continue;
+            if (status != ReadStatus.Ok)
+                throw new InvalidOperationException($"the held-drop query is {status}");
             for (var i = 0; i < found.Count; i++) _ids[i] = _refs[i].Id;
             return _ids.AsSpan(0, found.Count);
         }
-        throw new InvalidOperationException("the held-drop query kept growing");
+        throw new InvalidOperationException($"the held-drop query is still {status} after 3 tries");
     }
 
     public bool TryPuller(EntityId drop, out EntityId player)
@@ -360,9 +491,23 @@ internal sealed class KilnPullWorld : PullHold.IWorld
 
     public long Stamp(EntityId entity) => World.TryRead<long>(entity, "SpawnTime", out var t) ? t : 0;
 
-    // Only a known template guarantee qualifies (docs/re/spawn.md, Persistence). Unknown fails closed.
+    // Only a template guarantee qualifies (docs/re/spawn.md, Persistence), never a runtime tag: Kiln's template flag, or
+    // (0.2.31) DoNotSave among the template's components in the game's own data. Unknown to both fails closed.
     public bool NeverSaved(EntityId drop) => Spawn.Inspect(drop)?.Template is { } template &&
-        Spawn.Template(template)?.NeverSaved == true;
+        NeverSaved(Spawn.Template(template)?.NeverSaved, template);
+
+    internal bool NeverSaved(bool? kiln, Guid template)
+    {
+        if (kiln == true) return true;
+        var facts = _facts();
+        if (facts is null) return false;
+        if (!ReferenceEquals(facts, _factsSeen))
+        {
+            _neverSaved = PullHold.NeverSavedTemplates(facts);
+            _factsSeen = facts;
+        }
+        return _neverSaved!.Contains(template);
+    }
 
     public bool HasOverride(EntityId drop) => World.Has(drop, PullHold.OverrideComponent);
 

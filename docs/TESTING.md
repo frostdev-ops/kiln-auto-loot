@@ -3,6 +3,18 @@
 The offline tests (`flock /tmp/kiln-auto-loot-build.lock dotnet test tests/Offline -p:UseSharedCompilation=false`) and the lab test mods (`tests/LabTest`, `tests/LabSmash`) cover the
 rules and what a dedicated server can show without a player. Everything below needs a real player in a real world.
 
+## 0.2.31 held drops in a real game: what the counter log says
+
+IamSky009's hosted 0.2.30 session (2026-12-05) showed `pullRuns=3434 pickupHeld=2706 pullStopped=0 pullKept=0
+pullAdded=0`: the program ran and the game's collections of skipped logs and stones were refused, but no drop was ever
+kept, so they followed him. 0.2.31 also keeps every drop whose collection was refused (no world scan needed) and adds,
+after `pullRuns=`: `pullAsked=` (refused drops handed over), `pullLooks=`, `pullSkips=untagged/noStamp/otherPlayer/
+taken/saved/ownOverride/noRelease` (looks each gate left to the game) and `pullQueryFails=`; a failed scan is said once
+per world in `kiln-auto-loot.log` (`held drops: the search for drops the game pulls failed (...)`). Never saved now also
+accepts DoNotSave in the game's own template data when Kiln's template flag is unknown. In a player's log, `pullStopped`
+rising with `pickupHeld` means it works; `pullAsked` rising with `pullStopped=0` names the gate in `pullSkips`.
+Offline tests only; no game was launched.
+
 ## 0.2.30 held-drop fix: verification scope
 
 The release kit uses the full offline suite only; no game or live server was launched for 0.2.30. The baseline had

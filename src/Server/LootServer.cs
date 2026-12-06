@@ -50,6 +50,7 @@ internal sealed class LootServer(Data data)
     private IDisposable? _pullBinding;                              // the program, bound for one world
     private Func<EntityId, uint?>? _pullItemOf;                     // the loop's HandPickupItem, made once per world
     private bool _pullFaultSaid;
+    private bool _pullQuerySaid;                                     // 0.2.31: a failed scan, said once per world
     private long _nextPullErrorLog;
     private BlastMining? _blast;                                    // 0.2.27: bombs and explosive arrows mine
     private readonly List<uint> _blastPlayers = [];                // SyncBlastPlayers' list (kept to spare one a step)
@@ -522,6 +523,8 @@ internal sealed class LootServer(Data data)
             HoldsCollected(_loop, _hold, e.Guest, e.Host))
         {
             e.Cancel();
+            // 0.2.31: the game pulls this drop toward the player now; PullHold keeps it in place from the next step on
+            if (_pullBinding is not null) _pulls.Refused(e.Host);
             if (_clock.NowMs >= _nextHeldLine) HeldLine();
             return;
         }
@@ -674,6 +677,7 @@ internal sealed class LootServer(Data data)
         _pullItemOf = null;
         _pulls.Clear();
         _pullFaultSaid = false;
+        _pullQuerySaid = false;
         try { binding?.Dispose(); }
         catch (Exception e) { Log?.Warn($"Kiln Auto Loot: unbinding the program that keeps held drops in place: {e.Message}"); }
     }
@@ -698,6 +702,11 @@ internal sealed class LootServer(Data data)
             {
                 _pullFaultSaid = true;
                 KeyLine(PullHold.WorksLine(false, fault));
+            }
+            if (_pulls.QueryError is { } why && !_pullQuerySaid)
+            {
+                _pullQuerySaid = true;
+                KeyLine(PullHold.QueryLine(why));
             }
         }
         catch (Exception e)
@@ -853,7 +862,7 @@ internal sealed class LootServer(Data data)
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
         _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}" +
-                     $" pullStopped={_pulls.Stopped} pullAgain={_pulls.Again} pullRestored={_pulls.Restored} pullKept={_pulls.Count} pullAdded={_pulls.Added} pullRuns={_pulls.Runs}" +
+                     $" pullStopped={_pulls.Stopped} pullAgain={_pulls.Again} pullRestored={_pulls.Restored} pullKept={_pulls.Count} pullAdded={_pulls.Added} pullRuns={_pulls.Runs} {_pulls.DiagText()}" +
                      (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastConflicts={b.Conflicts} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
         _diag?.Write(c.TimingLine() + _loop.CallsText());
     }
