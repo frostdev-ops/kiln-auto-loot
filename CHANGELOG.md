@@ -1,6 +1,10 @@
 # Changelog
 
 ## 0.2.31
+- **Worlds load faster with bigger stacks on** (found in HTR's logs). Auto Loot gave each item its bigger stack size
+  one at a time as the world loaded. On some PCs that held the world for about 20 seconds, and again after a mod
+  reload. Now every item gets it in one go. The same items get the same stack sizes, and `kiln/logs/kiln.log` says how
+  long it took.
 - **Skipped logs and stones really stop following you now** (reported by IamSky009). 0.2.30's fix never took hold in
   his game: the skipped drops stayed out of his bag but were still pulled after him in a pile. Now each skipped drop
   the game tries to put in your bag is also kept where it is from then on, so at worst it stops at your feet the first
