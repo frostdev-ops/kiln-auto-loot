@@ -27,8 +27,8 @@ notes run in each player's game.
   rigged with a bomb stay for you). A fresh container waits a moment before it is opened (1 s by default), so the game has time to fill in its
   special loot. What it takes out arrives the way the game's own loot-all brings it, with
   the "+N" popup, so mods that react to what you pick up, such as Loot Leveler, see it too. When something stays behind
-  (your skip list, a quest item, a bag rule), the rest moves stack by stack, and those stacks arrive that way only with
-  Kiln 0.2.0-dev.32.11 or newer (new in 0.2.21; see Requirements).
+  (your skip list, a quest item, a bag rule), the rest moves stack by stack, and those stacks arrive that way too
+  wherever the server's Kiln can move them like a pickup (new in 0.2.21; see Requirements).
 - **Loot corpses only** (new in 0.2.20, **Looting** page): one switch for enemy loot and nothing else. The mod empties
   the corpses of defeated enemies and takes what they drop on the ground (the loot big Shroud enemies throw around
   where they fall, fog nest drones' Archaic Essence orbs), and leaves everything else: nothing else from the ground, no
@@ -75,7 +75,7 @@ notes run in each player's game.
 - **Only what you can see** (on by default): wherever the game or server can check line of sight, what you can see
   from where you stand decides what is in reach, so a cave's loot stays in the cave and the cave doesn't empty the hill
   above it, while a corpse down a slope in plain view is taken. A closed door hides what is behind it, an open one
-  doesn't (Kiln 0.2.0-dev.32.12 or newer on the server; see Requirements).
+  doesn't (where the server's Kiln can read doors; see Requirements).
 - **Show corpse sight rays (debug)** (off by default, **Where & bag**): draws the actual corpse sight checks in
   red, with an orange cross at a blocking voxel, in single-player or a world you host. This does not change looting.
 - **Height window** (off by default): where line of sight can't be checked, or with "Only what I can see" off, only
@@ -87,12 +87,12 @@ notes run in each player's game.
   a rarity and level, a moment after it arrives, each piece once. A rule only **marks** gear (red in the tab), never
   salvages it: you salvage marked gear yourself, in the tab. Automatic salvage comes back once Kiln can prove an item's
   history. Gear of your own you put into a world chest and take out again isn't marked (the server remembers it until it
-  restarts). On Kiln 0.2.0-dev.32.11 or newer loose gear you pick up from the ground meets the rules too. Loot
+  restarts). Loose gear you pick up from the ground meets the rules too (where the server's Kiln reports it). Loot
   Leveler's levelled copies don't meet salvage rules yet; a future Kiln/Auto Loot release links them exactly. Gear any
   other mod gives you is left to you as well. Worn gear, the action bar, kept and quest items, gear with a gem and
-  everything in chests are never touched. On Kiln 0.2.0-dev.32.11 or newer the salvage you start uses Kiln's checked
-  take, which reads the gem slot inside the take, so an item with a gem in it is never taken; on an older Kiln it takes
-  as in 0.2.20, and a gem put into an item during the step before the game runs the take still goes with it. Give
+  everything in chests are never touched. The salvage you start uses Kiln's checked take, which reads the gem slot
+  inside the take, so an item with a gem in it is never taken; where the server's Kiln cannot run it, it takes as in
+  0.2.20, and a gem put into an item during the step before the game runs the take still goes with it. Give
   "Salvage marked gear" a key in Kiln's Keys page if you like (no key by default).
 - **Bag-aware**: top up only the stacks you already carry, keep some bag slots free, or stop at a set amount of an item
   or a whole category ("500 wood logs"). Kept slots are backpack slots (the action bar does not count); plants, crops
@@ -175,17 +175,17 @@ the server's Kiln cannot follow the game's blasts, `kiln/logs/kiln.log` says so 
 off in this world: ...`) and blasts give what the game gives.
 
 Loot Leveler and other mods that react to the game's pickups see the gear Auto Loot moves out of a chest or corpse
-(when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there) only with Kiln
-0.2.0-dev.32.11 or newer on the server (your own game when you host). With an older Kiln Auto Loot works as before:
-those stacks still move, just without the game's pickup notice. `kiln/logs/kiln.log` says at each world's start which
-way it goes (`slot moves: like a pickup` or `slot moves: plain`). The same Kiln lets the salvage rules mark gear picked
-up loose from the ground (`items received: on`; with an older Kiln `items received: off`, and that gear is left to
-you) and gives the salvage you start its checked take (`salvage takes: checked`; with an older Kiln `salvage takes:
-plain`, and it takes as in 0.2.20).
+(when your skip or only list, a quest item, the rarity rule or a bag rule leaves something there): the server's Kiln
+(your own game's when you host) moves those stacks like a pickup. Kiln also lets the salvage rules mark gear picked up
+loose from the ground and gives the salvage you start its checked take. Where the server's Kiln cannot do one of these
+on its game build, Auto Loot works as before: those stacks still move, just without the game's pickup notice; gear
+picked up from the ground is left to you; the salvage you start takes as in 0.2.20. `kiln/logs/kiln.log` says at each
+world's start which way each goes (`slot moves: like a pickup` or `plain`, `items received: on` or `off`, `salvage
+takes: checked` or `plain`).
 
-Line of sight sees doors (a closed door hides what is behind it) with Kiln 0.2.0-dev.32.12 or newer on the server. With
-an older Kiln it sees terrain and building blocks only, as in 0.2.21, so a closed door hides nothing. `kiln.log` says at
-each world's start which way it goes (`line of sight: sees doors` or `line of sight: voxels only`).
+Line of sight sees doors: a closed door hides what is behind it. Where the server's Kiln cannot read doors on its game
+build, it sees terrain and building blocks only, as in 0.2.21, so a closed door hides nothing. `kiln.log` says at each
+world's start which way it goes (`line of sight: sees doors` or `line of sight: voxels only`).
 
 ## Building
 You need the .NET 10 SDK. Kiln's packages come from Kiln 0.2.0-dev.32.24's public SDK feed, set in `nuget.config`

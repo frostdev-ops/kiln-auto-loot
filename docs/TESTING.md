@@ -43,7 +43,7 @@ scale with live tagged/held drops, with no fixed drop limit. The warmed fake-wor
 allocations. It does **not** measure native query allocations or real-server timing; new holds and buffer growth allocate.
 
 Missing reads, a layout mismatch or an unreserved program leave 0.2.29's collection refusal intact and log the reason.
-Install the complete zip, including `kiln.programs.json`, then **restart the dedicated server or hosted game's process**:
+Install the complete `.kiln` (it carries `kiln.programs.json`), then **restart the dedicated server or hosted game's process**:
 Kiln reserves declarations before its scheduler starts. Reloading code alone cannot add a new declaration. Hosted and
 dedicated worlds use the same server-only path; joined clients do not add components.
 
