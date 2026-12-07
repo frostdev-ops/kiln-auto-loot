@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.32
+- **The settings window is its old size again** (reported by HTR and Wulfhram). In 0.2.31 the F8 window had grown to
+  about twice its size and almost went off the screen. It looks and fits as it did in 0.2.30 now: same layout, same
+  text size, nothing moved or removed.
+- Nothing else changed. The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new
+  one, as for 0.2.31.
+
 ## 0.2.31
 - **Worlds load faster with bigger stacks on** (found in HTR's logs). Auto Loot gave each item its bigger stack size
   one at a time as the world loaded. On some PCs that held the world for about 20 seconds, and again after a mod
