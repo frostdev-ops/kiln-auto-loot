@@ -2,7 +2,9 @@
 // The Skipped note where the player put it (0.2.23, HadToRegister's ask). At the default place it is Kiln's own toast,
 // exactly as before (ClientPart.Toast). With a corner chosen the mod draws it itself, in the look of Kiln's toast (the
 // player's colours and font, the same box, bar and fade), at the place and size of kiln-auto-loot-popup-client.json
-// (Core/PopupPlace).
+// (Core/PopupPlace). Its text is the classic 16 px at the display's UI scale again (0.2.33: PopupLayout.TextPixels), not
+// the game look's larger one that Kiln gives a mod made for mod API 0.2.35 or later (0.2.31 and 0.2.32); the player's size
+// percent applies on top.
 // Move on screen: while the F8 window is open a sample note shows at its place and the player drags it with the mouse;
 // let go, the place is saved. A change in the window shows the sample for a moment too.
 // Threads: Show from any thread (the notices); Draw on the render thread (Ui.Frame, subscribed only while something is
@@ -258,18 +260,22 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             place = _defaultMove;
         }
 
-        using (ui.Look(UiStyle.Player))   // Kiln's toasts: the player's look and its font
+        // The note keeps the size it had up to 0.2.30: the classic look's 16 px text at the display's UI scale. Kiln draws a mod
+        // made for mod API 0.2.35 or later in the game look (21 units per em at the game's UI scale), so the look's own font
+        // size and Ui.Scale would make it 1.3 to 1.9 times bigger (0.2.31). A Ui.Frame handler runs in Kiln's base look, the
+        // classic one at the display's scale: read the scale here, before the look is pushed, and measure and draw at that
+        // size in pixels (MeasureText and DrawText take one). Box, edges, gaps and dragging all use this scale too.
+        var s = PopupLayout.SafeScale(ui.Scale);
+        var fs = PopupLayout.TextPixels(s);   // one line of text at 100 %
+        using (ui.Look(UiStyle.Player))   // the player's colours and font, as Kiln's toasts
         {
-            var fs = ui.MeasureText("Ag").Height;   // the font's size here (one line of text)
-            if (!(fs > 0)) fs = 16f * ui.Scale;
             Span<(float Width, float Height)> sizes = stackalloc (float, float)[count];
-            for (var t = 0; t < count; t++) sizes[t] = ui.MeasureText(_frameNotes[t].Text);
+            for (var t = 0; t < count; t++) sizes[t] = ui.MeasureText(_frameNotes[t].Text, fs);
             Span<PopupBox> boxes = stackalloc PopupBox[count];
-            var shown = PopupLayout.Layout(place, ui.Width, ui.Height, ui.Scale, sizes, boxes);
-            if (sample && shown > 0 && moving) DragSample(ui, boxes[0], place.Size);
+            var shown = PopupLayout.Layout(place, ui.Width, ui.Height, s, sizes, boxes);
+            if (sample && shown > 0 && moving) DragSample(ui, boxes[0], place.Size, s);
             var p = ui.Palette;
             var night = Darker(p.WindowBackground, 0.69f);
-            var s = ui.Scale;
             for (var b = 0; b < shown; b++)
             {
                 var box = boxes[b];
@@ -288,7 +294,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
 
     /// <summary>Move on screen: a press on the sample grabs it, the pointer moves it (kept on the screen), letting go
     /// saves where it is.</summary>
-    private void DragSample(UiDraw ui, PopupBox box, int size)
+    private void DragSample(UiDraw ui, PopupBox box, int size, float uiScale)
     {
         var pointer = ui.Pointer;
         var held = ui.ButtonHeld(UiMouseButton.Left);
@@ -305,7 +311,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         if (held && pointer is { } at)
         {
             var (x0, y0) = PopupLayout.OnScreen(at.X - d.GrabX, at.Y - d.GrabY, d.W, d.H, ui.Width, ui.Height);
-            _preview = PopupLayout.PlaceAt(x0, y0, d.W, d.H, ui.Width, ui.Height, ui.Scale, size);
+            _preview = PopupLayout.PlaceAt(x0, y0, d.W, d.H, ui.Width, ui.Height, uiScale, size);
         }
         else if (!held && _preview is { } dropped) Commit(dropped);
     }

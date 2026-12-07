@@ -176,6 +176,33 @@ public sealed class PopupPlaceTests
         Assert.Equal(0, bytes);
     }
 
+    [Theory]
+    [InlineData(1f, 16f)]
+    [InlineData(1.25f, 20f)]
+    [InlineData(2f, 32f)]
+    [InlineData(0f, 16f)]
+    [InlineData(-1f, 16f)]
+    [InlineData(float.NaN, 16f)]
+    [InlineData(float.PositiveInfinity, 16f)]
+    public void The_note_s_text_is_the_classic_16_px_times_the_UI_scale(float scale, float pixels) =>
+        Assert.Equal(pixels, PopupLayout.TextPixels(scale), 3);
+
+    [Theory]
+    [InlineData(1f, 50)]
+    [InlineData(1.25f, 100)]
+    [InlineData(2f, 200)]
+    public void A_note_at_the_classic_text_size_is_dropped_back_where_it_was_laid_out(float scale, int size)
+    {
+        var px = PopupLayout.TextPixels(scale);
+        var place = At(PopupCorner.BottomRight, 12, 7, size);
+        var b = Assert.Single(Lay(place, 1920, 1080, scale, (0.5f * px * 14, px)));
+        var back = PopupLayout.PlaceAt(b.X0, b.Y0, b.Width, b.Height, 1920, 1080, scale, size);
+        Assert.Equal(place.Corner, back.Corner);
+        Assert.Equal(12, back.OffsetX, 1);
+        Assert.Equal(7, back.OffsetY, 1);
+        Assert.Equal(size, back.Size);
+    }
+
     [Fact]
     public void Reset_position_goes_back_to_Kilns_place_and_keeps_the_size()
     {

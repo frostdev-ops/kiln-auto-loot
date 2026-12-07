@@ -67,6 +67,17 @@ public static class PopupLayout
     /// it).</summary>
     public const float Edge = 20;
 
+    /// <summary>The note's text at 100 % and UI scale 1, in pixels: the classic look's 16 px font, the size the note had up
+    /// to 0.2.30. Kiln draws a mod made for mod API 0.2.35 or later in the game look (21 units per em at the game's UI
+    /// scale), which made the note 1.3 to 1.9 times bigger in 0.2.31 and 0.2.32; 0.2.33 measures and draws at this size
+    /// again (<see cref="TextPixels"/>), whatever look the note is drawn in.</summary>
+    public const float ClassicFontPixels = 16;
+
+    /// <summary>The classic text size in pixels at <paramref name="classicScale"/>, the display's UI scale (Ui.Scale outside any
+    /// look: Kiln's base look, which is the classic one). Measure and draw the text at exactly this size (MeasureText and
+    /// DrawText take one), times the box's <see cref="PopupBox.Scale"/> for the note's size.</summary>
+    public static float TextPixels(float classicScale) => ClassicFontPixels * SafeScale(classicScale);
+
     /// <summary>The largest offset, in percent of the screen: from a corner, the note reaches the middle of the screen;
     /// past it the opposite corner is the one to pick.</summary>
     public const float MaxOffset = 50;
@@ -84,7 +95,7 @@ public static class PopupLayout
     public static (float Width, float Height, float Scale) BoxSize((float Width, float Height) text, float uiScale, int size,
         float screenW, float screenH)
     {
-        var s = UiScale(uiScale);
+        var s = SafeScale(uiScale);
         var w = Positive(text.Width) + PadX * s;   // at 100 %
         var h = Positive(text.Height) + PadY * s;
         var k = Math.Clamp(size, MinSize, MaxSize) / 100f;
@@ -105,7 +116,7 @@ public static class PopupLayout
             return 0;
         // Normalize scalars, not a settings copy, on the per-frame path.
         var size = Math.Clamp(place.Size, MinSize, MaxSize);
-        var s = UiScale(uiScale);
+        var s = SafeScale(uiScale);
         var edge = Edge * s;
         var right = Right(place.Corner);
         var bottom = Bottom(place.Corner);
@@ -143,7 +154,7 @@ public static class PopupLayout
     {
         if (!(screenW > 0) || !(screenH > 0)) return new PopupSettings { Corner = PopupCorner.BottomRight, Size = size }.Normalized();
         (x0, y0) = OnScreen(x0, y0, w, h, screenW, screenH);
-        var edge = Edge * UiScale(uiScale);
+        var edge = Edge * SafeScale(uiScale);
         var right = x0 + w / 2 >= screenW / 2;
         var bottom = y0 + h / 2 >= screenH / 2;
         var dx = right ? screenW - edge - (x0 + w) : x0 - edge;
@@ -160,7 +171,8 @@ public static class PopupLayout
     }
 
     private static float Percent(float d, float total) => Math.Clamp(MathF.Round(d / total * 100f, 2), 0, MaxOffset);
-    private static float UiScale(float s) => s > 0 && float.IsFinite(s) ? s : 1f;
+    /// <summary>A UI scale that is positive and finite (1 for anything else).</summary>
+    public static float SafeScale(float s) => s > 0 && float.IsFinite(s) ? s : 1f;
     private static float Positive(float v) => v > 0 && float.IsFinite(v) ? v : 0;
     private static float Finite(float v) => float.IsFinite(v) ? v : 0;
 }
