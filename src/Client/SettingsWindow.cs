@@ -54,6 +54,14 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     /// <summary>The personal settings changed elsewhere (F9, a file edit): take them at the next frame.</summary>
     public void Reload() => _reload = true;
 
+    /// <summary>The window's options. ClassicLook: the window is laid out from the font's size (Space(fs * 30f, ...)), so it keeps the
+    /// look and the size it had up to 0.2.30. Kiln draws a window of a mod made for mod API 0.2.35 or later in the game look, with
+    /// larger text at the game's UI scale: 0.2.31, built on Kiln 0.2.0-dev.32.24 (API 0.2.48), came out about twice its old size.</summary>
+    internal static UiWindowOptions WindowOptions() =>
+#pragma warning disable KILNX033 // the redesign's option: this window stays as it was
+        new() { StartOpen = false, AutoResize = true, Position = (0.5f, 0.5f), ClassicLook = true };
+#pragma warning restore KILNX033
+
     public void Open()
     {
         var german = Texts.German(link.Personal.Language, GameLanguage.Current);
@@ -63,8 +71,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             if (_window is null || german != _windowGerman)
             {
                 _window?.Dispose();
-                _window = Ui.Window(string.Format(Texts.Get("title", german), AutoLootMod.Version), Draw,
-                    new UiWindowOptions { StartOpen = false, AutoResize = true, Position = (0.5f, 0.5f) });
+                _window = Ui.Window(string.Format(Texts.Get("title", german), AutoLootMod.Version), Draw, WindowOptions());
                 _windowGerman = german;
             }
             _german = german;

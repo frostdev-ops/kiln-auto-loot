@@ -41,18 +41,79 @@ public sealed class PackageTests
             Assert.StartsWith($"<Project Sdk=\"Kiln.Sdk/{Sdk}\">", Read("tests", lab, lab + ".csproj"));
     }
 
-    [Fact]
-    public void The_built_manifest_states_the_floor_and_the_release_zip_s_name()
+    // the manifests of the very build these tests run (its KilnAutoLoot.dll is the one loaded here): bin/ may still hold older
+    // builds' manifests (another configuration, the probe, a release before 0.2.31), which say nothing of this one
+    private static List<string> BuiltManifests()
     {
-        // the manifest of the very build these tests run (its KilnAutoLoot.dll is the one loaded here): bin/ may still hold
-        // older builds' manifests (another configuration, the probe, a release before 0.2.31), which say nothing of this one
         var loaded = File.ReadAllBytes(typeof(AutoLootMod).Assembly.Location);
-        var manifests = Directory.EnumerateFiles(Path.Combine(Root, "bin"), "kiln.mod.json", SearchOption.AllDirectories)
+        return Directory.EnumerateFiles(Path.Combine(Root, "bin"), "kiln.mod.json", SearchOption.AllDirectories)
             .Where(path => File.Exists(Path.Combine(Path.GetDirectoryName(path)!, "KilnAutoLoot.dll")) &&
                            File.ReadAllBytes(Path.Combine(Path.GetDirectoryName(path)!, "KilnAutoLoot.dll")).AsSpan().SequenceEqual(loaded))
             .ToList();
+    }
+
+    [Fact]
+    public void The_built_manifest_states_the_floor_and_the_release_zip_s_name()
+    {
+        var manifests = BuiltManifests();
         Assert.NotEmpty(manifests);   // this project's reference builds the mod
         foreach (var path in manifests) CheckManifest(File.ReadAllText(path), probe: path.Contains("probe", StringComparison.Ordinal));
+    }
+
+    // Kiln draws the windows of a mod made for mod API 0.2.35 or later (ModApiBuiltFor: kilnBuild.api, else the floor of
+    // apiVersion) in the game look: 21 units per em at the game's UI scale, a frame instead of ImGui's title bar. Rebuilding
+    // 0.2.30 on 32.24 (API 0.2.48) made the F8 window about twice its size without a line of the mod changing (0.2.31).
+    // UiWindowOptions.ClassicLook keeps a window as it was. Every window, screen and panel the mod creates has to take its
+    // options from SettingsWindow.WindowOptions(), which SettingsWindowOptionsTests checks, or be listed here as reviewed
+    // (its file, and the start of its statement) once someone has looked at it in the new look.
+    private static readonly Version NewLookFrom = new(0, 2, 35);
+    private static readonly (string File, string StatementStart)[] ReviewedForTheNewLook = [];
+
+    private static readonly Regex Creator = new(@"\bUi\.(Window|Screen)\(|\.AddPanel\(|\.AddConfigPage\(");
+
+    private static Version BuiltForApi(string manifest)
+    {
+        using var doc = JsonDocument.Parse(manifest);
+        var m = doc.RootElement;
+        var api = m.TryGetProperty("kilnBuild", out var build) && build.TryGetProperty("api", out var built) ? built.GetString() : null;
+        api ??= m.GetProperty("apiVersion").GetString();
+        return Version.Parse(Regex.Match(api!, @"^\d+\.\d+\.\d+").Value);
+    }
+
+    private static List<(string File, string Statement)> Creations() =>
+        Directory.EnumerateFiles(Path.Combine(Root, "src"), "*.cs", SearchOption.AllDirectories)
+            .SelectMany(file =>
+            {
+                var text = File.ReadAllText(file);
+                return Creator.Matches(text).Select(hit => (File: Path.GetRelativePath(Root, file).Replace('\\', '/'),
+                    Statement: Regex.Replace(text[hit.Index..text.IndexOf(';', hit.Index)], @"\s+", " ")));
+            })
+            .ToList();
+
+    [Fact]
+    public void Every_window_asks_for_the_classic_look_or_is_reviewed_when_the_build_gets_the_new_look()
+    {
+        var creations = Creations();
+        Assert.Contains(creations, c => c.File == "src/Client/SettingsWindow.cs");   // the scan finds the F8 window
+        var manifests = BuiltManifests();
+        Assert.NotEmpty(manifests);
+        foreach (var path in manifests)
+        {
+            var api = BuiltForApi(File.ReadAllText(path));
+            if (api < NewLookFrom) continue;   // below the line Kiln draws a mod's windows in the classic look anyway
+            foreach (var (file, statement) in creations)
+                Assert.True(statement.Contains("WindowOptions()", StringComparison.Ordinal) || statement.Contains("ClassicLook = true", StringComparison.Ordinal) ||
+                            ReviewedForTheNewLook.Any(r => r.File == file && statement.StartsWith(r.StatementStart, StringComparison.Ordinal)),
+                    $"{file}: built for mod API {api}, this needs UiWindowOptions.ClassicLook (SettingsWindow.WindowOptions()) or a review here: {statement}");
+        }
+    }
+
+    [Fact]
+    public void The_guard_reads_the_manifest_s_API_from_kilnBuild_first_and_apiVersion_otherwise()
+    {
+        Assert.Equal(new Version(0, 2, 48), BuiltForApi("""{"apiVersion":"0.2.32","kilnBuild":{"api":"0.2.48"}}"""));
+        Assert.Equal(new Version(0, 2, 32), BuiltForApi("""{"apiVersion":"0.2.32"}"""));
+        Assert.Equal(new Version(0, 2, 48), BuiltForApi("""{"apiVersion":"0.2.48-dev.1"}"""));
     }
 
     [Fact]
