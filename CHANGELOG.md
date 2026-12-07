@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.33
+- **The skipped-item notes are their old size again** (reported by HTR). Since 0.2.31 the "Skipped" note that Auto Loot
+  draws in the corner you picked had grown (its text, box and gaps came out up to almost twice as big, depending on your
+  screen). It is the size it was in 0.2.30 now. The size you set under F8 > Filters > "Skipped note: place and size"
+  still applies on top of that, and the note at Kiln's own place is Kiln's note, as before.
+- Nothing else changed. The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new
+  one, as for 0.2.31.
+
 ## 0.2.32
 - **The settings window is its old size again** (reported by HTR and Wulfhram). In 0.2.31 the F8 window had grown to
   about twice its size and almost went off the screen. It looks and fits as it did in 0.2.30 now: same layout, same
