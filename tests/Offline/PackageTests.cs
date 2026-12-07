@@ -69,7 +69,14 @@ public sealed class PackageTests
     private static readonly Version NewLookFrom = new(0, 2, 35);
     private static readonly (string File, string StatementStart)[] ReviewedForTheNewLook = [];
 
-    private static readonly Regex Creator = new(@"\bUi\.(Window|Screen)\(|\.AddPanel\(|\.AddConfigPage\(");
+    // Ui.AddMenuSection: a page in Kiln's menu, drawn in the look around it for a mod made for 0.2.35 or later (it has no ClassicLook)
+    private static readonly Regex Creator = new(@"\bUi\.(Window|Screen)\(|\.AddPanel\(|\.AddConfigPage\(|\.AddMenuSection\(");
+
+    // the window's own options (SettingsWindow.WindowOptions(), or WindowOptions() inside the class), not new UiWindowOptions()
+    private static readonly Regex OwnOptions = new(@"(?<![\w.])WindowOptions\(\)|\bSettingsWindow\.WindowOptions\(\)");
+
+    private static bool AsksForTheClassicLook(string statement) =>
+        OwnOptions.IsMatch(statement) || statement.Contains("ClassicLook = true", StringComparison.Ordinal);
 
     private static Version BuiltForApi(string manifest)
     {
@@ -102,11 +109,22 @@ public sealed class PackageTests
             var api = BuiltForApi(File.ReadAllText(path));
             if (api < NewLookFrom) continue;   // below the line Kiln draws a mod's windows in the classic look anyway
             foreach (var (file, statement) in creations)
-                Assert.True(statement.Contains("WindowOptions()", StringComparison.Ordinal) || statement.Contains("ClassicLook = true", StringComparison.Ordinal) ||
+                Assert.True(AsksForTheClassicLook(statement) ||
                             ReviewedForTheNewLook.Any(r => r.File == file && statement.StartsWith(r.StatementStart, StringComparison.Ordinal)),
                     $"{file}: built for mod API {api}, this needs UiWindowOptions.ClassicLook (SettingsWindow.WindowOptions()) or a review here: {statement}");
         }
     }
+
+    [Theory]
+    [InlineData("Ui.Window(title, Draw, WindowOptions())", true)]
+    [InlineData("Ui.Window(title, Draw, SettingsWindow.WindowOptions())", true)]
+    [InlineData("Ui.Window(title, Draw, new UiWindowOptions { StartOpen = false, ClassicLook = true })", true)]
+    [InlineData("Ui.Window(title, Draw, new UiWindowOptions())", false)]
+    [InlineData("Ui.Screen(title, Draw, new UiScreenOptions())", false)]
+    [InlineData("Ui.Window(title, Draw, new UiWindowOptions { ClassicLook = false })", false)]
+    [InlineData("Ui.Window(title, Draw)", false)]
+    public void The_guard_takes_only_the_window_s_own_options_or_ClassicLook_as_asking_for_the_classic_look(string statement, bool asks) =>
+        Assert.Equal(asks, AsksForTheClassicLook(statement));
 
     [Fact]
     public void The_guard_reads_the_manifest_s_API_from_kilnBuild_first_and_apiVersion_otherwise()
