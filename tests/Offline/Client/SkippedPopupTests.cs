@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 // The Skipped note's place and size in the player's own file (0.2.23, Client/SkippedPopup): untouched it is Kiln's own
 // toast, a saved place reads back the same, a hand-edited file is kept in range.
+using System.Reflection;
 using System.Text.Json;
+using Kiln;
 using Kiln.TestKit;
 using KilnAutoLoot.Client;
 using KilnAutoLoot.Core;
@@ -158,4 +160,69 @@ public sealed class SkippedPopupTests
     [InlineData(2750, 127)]
     [InlineData(3000, 0)]
     public void The_note_fades_in_and_out_as_Kilns_toast(long ageMs, byte alpha) => Assert.Equal(alpha, SkippedPopup.Fade(ageMs));
+
+    [Fact]
+    public void Under_AutoLoot_mod_context_the_file_is_kiln_auto_loot_popup_client_json_in_Kilns_config_folder()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<PopupContextMod>(new ModManifest(AutoLootMod.Id));
+        kiln.Step();
+        var modContextProp = typeof(AutoLootMod).GetProperty(nameof(AutoLootMod.ModContext), BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousContext = modContextProp.GetValue(null);
+        modContextProp.SetValue(null, mod.Context);
+        try
+        {
+            kiln.As(mod, () =>
+            {
+                var expected = Path.Combine(kiln.ConfigDirectory, "kiln-auto-loot-popup-client.json");
+                Assert.Equal(expected, Path.Combine(Config.Directory, "kiln-auto-loot-popup-client.json"));
+                Assert.False(File.Exists(expected));
+
+                var popup = NewPopup();
+                popup.Start();
+                try
+                {
+                    // Created immediately on client mod load in Kiln's active config folder (Config.Directory), not lazily.
+                    Assert.Equal(expected, popup.FilePath);
+                    Assert.True(File.Exists(expected), $"Expected {expected} to be created on Start()");
+                    var initial = ReadFile(expected);
+                    Assert.Equal(PopupLayout.DefaultSize, initial.GetProperty("size").GetInt32());
+                    Assert.Equal("default", initial.GetProperty("corner").GetString(), ignoreCase: true);
+
+                    Assert.True(popup.SaveNow(new PopupSettings { Corner = PopupCorner.BottomRight, OffsetX = 5, OffsetY = 8, Size = 115 }));
+                    var updated = ReadFile(expected);
+                    Assert.Equal("bottomRight", updated.GetProperty("corner").GetString(), ignoreCase: true);
+                    Assert.Equal(5, updated.GetProperty("offsetX").GetDouble(), 3);
+                    Assert.Equal(8, updated.GetProperty("offsetY").GetDouble(), 3);
+                    Assert.Equal(115, updated.GetProperty("size").GetInt32());
+                }
+                finally { popup.Stop(); }
+            });
+            Assert.True(kiln.HasLog("kiln-auto-loot-popup-client.json", mod.Id),
+                "Expected SkippedPopup.Start() to log the resolved popup config file path");
+        }
+        finally
+        {
+            modContextProp.SetValue(null, previousContext);
+        }
+    }
+
+    [Fact]
+    public void Readme_documents_launcher_profile_config_path_and_no_profile_fallback_for_popup_config()
+    {
+        var dir = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(dir, "KilnAutoLoot.csproj"))) dir = Path.GetDirectoryName(dir)!;
+        var readme = File.ReadAllText(Path.Combine(dir, "README.md"));
+
+        Assert.DoesNotContain("is in `kiln/config/kiln-auto-loot-popup-client.json`", readme);
+        Assert.Contains("kiln-auto-loot-popup-client.json", readme);
+        Assert.Contains("%LOCALAPPDATA%\\Kiln\\profiles\\", readme);
+        Assert.Contains("~/.local/share/kiln/profiles/", readme);
+        Assert.Contains("kiln/config/", readme);
+    }
+
+    private sealed class PopupContextMod : Mod
+    {
+        public override void OnLoad() { }
+    }
 }

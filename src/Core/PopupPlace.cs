@@ -4,8 +4,9 @@
 // offsets (percent of the screen, so it sits in the same spot at every resolution), in a size of 50-200 %. The player
 // can also drag a sample note there (Move on screen): the corner of the quarter it is dropped in, and its distance
 // from that corner. Every note stays fully on the screen. Pure: the client draws what Layout returns.
-// Saved in the player's own game (kiln/config/kiln-auto-loot-popup-client.json), never sent to a server and not part of
-// a profile, like the window's language.
+// Saved in the player's own game (kiln-auto-loot-popup-client.json in Kiln's active config folder: the launcher
+// profile's config/ folder, or kiln/config/ without a profile), never sent to a server and not part of an Auto Loot
+// profile, like the window's language.
 using Kiln;
 
 namespace KilnAutoLoot.Core;

@@ -60,7 +60,11 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         }
     }
 
-    /// <summary>Tick thread (ClientPart.Start): the file, kiln/config/kiln-auto-loot-popup-client.json.</summary>
+    /// <summary>The resolved config file path on disk (Kiln's active config folder), or null before <see cref="Start"/>.</summary>
+    internal string? FilePath => _config?.FilePath;
+
+    /// <summary>Tick thread (ClientPart.Start): kiln-auto-loot-popup-client.json in Kiln's active config folder
+    /// (the launcher profile's config/ folder, or kiln/config/ without a profile).</summary>
     public void Start()
     {
         try
@@ -68,6 +72,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             _config = Config.Register<PopupSettings>(ConfigKind.Client, "popup");
             _config.Changed += OnFileChanged;
             _saved = _config.Value.Normalized();
+            AutoLootMod.ModContext?.Log.Info($"popup: {_config.FilePath} (corner={_saved.Corner}, size={_saved.Size}%)");
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
