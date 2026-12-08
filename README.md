@@ -129,7 +129,8 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   launcher profile): your own settings are in `kiln-auto-loot-client.json` (the active Auto Loot profile), the world's
   settings in `kiln-auto-loot-server.json`, and where the Skipped note shows and how big (F8 > Filters) in
   `kiln-auto-loot-popup-client.json` (created on load in the game client, not on a dedicated server; its full path is
-  logged as `popup:` in `kiln/logs/kiln.log`). Your saved Auto Loot profiles live in `kiln/data/kiln-auto-loot/profiles.json`.
+  logged as `popup:` in `kiln/logs/kiln.log`). Your saved Auto Loot profiles live in `kiln/data/kiln-auto-loot/profiles.json`
+  (or the launcher profile's `data/kiln-auto-loot/profiles.json` when per-profile data is on).
 - When you host, the World tab sets the stack size, the backpack cheat and the limits for your players. On a dedicated
   server those come from the server's file, and the server can cap what each player chooses (the window shows it).
 - Players who join without the mod get the server's default settings.

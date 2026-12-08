@@ -179,6 +179,7 @@ public sealed class SkippedPopupTests
                 Assert.False(File.Exists(expected));
 
                 var popup = NewPopup();
+                Assert.Null(popup.FilePath);
                 popup.Start();
                 try
                 {
@@ -197,14 +198,64 @@ public sealed class SkippedPopupTests
                     Assert.Equal(115, updated.GetProperty("size").GetInt32());
                 }
                 finally { popup.Stop(); }
+                Assert.Null(popup.FilePath);
             });
-            Assert.True(kiln.HasLog("kiln-auto-loot-popup-client.json", mod.Id),
-                "Expected SkippedPopup.Start() to log the resolved popup config file path");
+            var expectedPath = Path.Combine(kiln.ConfigDirectory, "kiln-auto-loot-popup-client.json");
+            Assert.True(kiln.HasLog($"popup: {expectedPath} (corner=Default, size=100%)", mod.Id),
+                "Expected SkippedPopup.Start() to log the resolved popup config file path, corner, and size");
         }
         finally
         {
             modContextProp.SetValue(null, previousContext);
         }
+    }
+
+    [Fact]
+    public void Start_failure_leaves_FilePath_null_logs_warning_and_SaveNow_returns_false()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<PopupContextMod>(new ModManifest(AutoLootMod.Id));
+        kiln.Step();
+        var modContextProp = typeof(AutoLootMod).GetProperty(nameof(AutoLootMod.ModContext), BindingFlags.Static | BindingFlags.NonPublic)!;
+        var previousContext = modContextProp.GetValue(null);
+        modContextProp.SetValue(null, mod.Context);
+        try
+        {
+            kiln.As(mod, () =>
+            {
+                var first = NewPopup();
+                var duplicate = NewPopup();
+                first.Start();
+                try
+                {
+                    duplicate.Start();
+                    Assert.Null(duplicate.FilePath);
+                    Assert.NotNull(duplicate.SaveError);
+                    Assert.False(duplicate.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 120 }));
+                }
+                finally
+                {
+                    duplicate.Stop();
+                    first.Stop();
+                }
+            });
+            Assert.True(kiln.HasLog("cannot read the Skipped note's place", mod.Id));
+        }
+        finally
+        {
+            modContextProp.SetValue(null, previousContext);
+        }
+    }
+
+    [Fact]
+    public void Server_only_load_without_UI_does_not_create_popup_client_config()
+    {
+        using var kiln = new KilnHarness();
+        var mod = kiln.Load<AutoLootMod>(new ModManifest(AutoLootMod.Id));
+        kiln.Step();
+        Assert.False(Ui.Available);
+        Assert.False(File.Exists(Path.Combine(kiln.ConfigDirectory, "kiln-auto-loot-popup-client.json")));
+        _ = mod;
     }
 
     [Fact]

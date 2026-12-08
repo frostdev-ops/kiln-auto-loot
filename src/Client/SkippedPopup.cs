@@ -60,6 +60,9 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         }
     }
 
+    /// <summary>True while an uncommitted slider or drag edit is active (render/any thread).</summary>
+    internal bool HasPreview => _preview is not null;
+
     /// <summary>The resolved config file path on disk (Kiln's active config folder), or null before <see cref="Start"/>.</summary>
     internal string? FilePath => _config?.FilePath;
 
@@ -89,8 +92,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         lock (_lock)
         {
             _notes.Clear();
-            _moving = false;
-            _drag = null;
+            ClearPendingLocked();
             Unsubscribe();
         }
     }
@@ -121,6 +123,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     {
         lock (_lock)
         {
+            if (!on && _moving) _preview = null;
             _moving = on;
             _drag = null;
             _wasHeld = true;   // a button still down from the click that turned it on grabs nothing
@@ -130,6 +133,19 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
                 Subscribe();
             }
         }
+    }
+
+    /// <summary>Discards any uncommitted move or preview edit (when the window closed outside <see cref="SettingsWindow.Close"/>).</summary>
+    internal void DiscardPending()
+    {
+        lock (_lock) ClearPendingLocked();
+    }
+
+    private void ClearPendingLocked()
+    {
+        _moving = false;
+        _drag = null;
+        _preview = null;
     }
 
     /// <summary>The window's edit while a slider is held: drawn, not saved.</summary>
@@ -220,8 +236,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             lock (_lock)
             {
                 _notes.Clear();
-                _moving = false;
-                _drag = null;
+                ClearPendingLocked();
                 Unsubscribe();
             }
         }
@@ -238,12 +253,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         {
             for (var n = _notes.Count - 1; n >= 0; n--)
                 if (now - _notes[n].Start >= NoticeText.ToastMs) _notes.RemoveAt(n);
-            if (!open)
-            {
-                _moving = false;
-                _drag = null;
-                _preview = null;
-            }
+            if (!open) ClearPendingLocked();
             moving = _moving;
             place = Current;
             var own = place.Own;

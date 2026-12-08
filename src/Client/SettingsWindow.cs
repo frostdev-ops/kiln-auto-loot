@@ -80,7 +80,8 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             _worldDrag.Clear();
             _stackDrag = null;
             _stackTextActive = false;
-            _popupEdit = null;   // discard any edit left behind by an external/X close (SkippedPopup already dropped _preview)
+            _popupEdit = null;   // discard any edit left behind by an external/X close
+            popup.DiscardPending();
             _ignore.Reset();
             _only.Reset();
             _carry.Reset();
@@ -103,7 +104,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     {
         if (_popupEdit is not { } edit) return;
         _popupEdit = null;
-        popup.Commit(edit);
+        if (popup.HasPreview) popup.Commit(edit);
     }
 
     /// <summary>Opens the window (if closed) for the Salvage tab's confirm of the marked gear.</summary>
@@ -540,14 +541,19 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         if (_popupEdit is { } held) popup.Preview(held);   // drawn (with the sample note) while the slider is held
         if (!own) Muted(ui, T("popupPickFirst"));
 
-        if (ui.Button(T(moving ? "popupMoveDone" : "popupMove") + "###popupMove")) popup.SetMoving(!moving);
+        if (ui.Button(T(moving ? "popupMoveDone" : "popupMove") + "###popupMove"))
+        {
+            if (!moving) CommitPopupEdit();
+            popup.SetMoving(!moving);
+        }
         ui.Tooltip(T("popupMoveHelp"));
         ui.SameLine();
         if (ui.Button(T("popupReset") + "###popupReset"))
         {
+            var latest = (_popupEdit ?? popup.Current).Normalized();
             _popupEdit = null;
             popup.SetMoving(false);
-            popup.Commit(place.ResetPosition());
+            popup.Commit(latest.ResetPosition());
         }
         ui.Tooltip(T("popupResetHelp"));
         if (moving) ui.Text(OnGreen, T("popupMoveHint"));

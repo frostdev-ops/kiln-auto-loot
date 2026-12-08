@@ -32,6 +32,7 @@ public sealed class PopupUiTests
     [InlineData("close")]
     [InlineData("collapse")]
     [InlineData("tab")]
+    [InlineData("move")]
     public void Hiding_popup_controls_saves_an_active_numeric_edit(string hide)
     {
         using var kiln = new KilnHarness();
@@ -39,18 +40,28 @@ public sealed class PopupUiTests
         {
             var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
             popup.Start();
-            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft });
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 100 });
             var window = Window(popup);
             try
             {
                 using (var ui = new FakeUi())
                 {
                     ui.FloatEdit = (id, value) => id == "##offsetX" ? 12.5f : value;
+                    ui.IntEdit = (id, value) => id == "##size" ? 135 : value;
                     PopupDraw(window)(ui.Draw, 16);
                 }
                 Assert.Equal(12.5f, popup.Current.OffsetX);
+                Assert.Equal(135, popup.Current.Size);
                 Assert.Equal(0, popup.Saved.OffsetX);
+                Assert.Equal(100, popup.Saved.Size);
                 if (hide == "close") window.Close();
+                else if (hide == "move")
+                {
+                    using var ui = new FakeUi();
+                    ui.ButtonClick = id => id.Contains("###popupMove", StringComparison.Ordinal);
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.True(popup.Moving);
+                }
                 else
                 {
                     using var ui = new FakeUi();
@@ -60,6 +71,7 @@ public sealed class PopupUiTests
                     else typeof(SettingsWindow).GetMethod("DrawWindow", Private)!.CreateDelegate<Action<UiDraw>>(window)(ui.Draw);
                 }
                 Assert.Equal(12.5f, popup.Saved.OffsetX);
+                Assert.Equal(135, popup.Saved.Size);
             }
             finally { window.Dispose(); popup.Stop(); }
         });
@@ -78,11 +90,10 @@ public sealed class PopupUiTests
             try
             {
                 using var ui = new FakeUi();
-                ui.FloatEdit = (id, value) => id == "##size" ? value + 1.5f : value;
                 ui.IntEdit = (id, value) => id == "##size" ? value + 1 : value;
                 var draw = PopupDraw(window);
                 for (var i = 0; i < 4; i++) draw(ui.Draw, 16);
-                Assert.True(popup.Current.Size > 100, $"Size remained {popup.Current.Size}% after four right steps");
+                Assert.Equal(104, popup.Current.Size);
             }
             finally { window.Dispose(); popup.Stop(); }
         });
@@ -135,6 +146,26 @@ public sealed class PopupUiTests
                     Assert.Equal(PopupLayout.MaxSize, popup.Current.Size);
                     Assert.Contains("200 %", ui.WindowTexts);
                 }
+
+                // Below-minimum Ctrl+Click numeric entry clamps to 50 % and draws 50 % on the same frame.
+                using (var ui = new FakeUi(withLayout: true) { UnclampedInput = true })
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? 10 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Equal(PopupLayout.MinSize, popup.Current.Size);
+                    Assert.Contains("50 %", ui.WindowTexts);
+                }
+
+                // Out-of-range Ctrl+Click numeric entry on offset sliders clamps to 0-50 % and draws the clamped value.
+                using (var ui = new FakeUi(withLayout: true) { UnclampedInput = true })
+                {
+                    ui.FloatEdit = (id, value) => id switch { "##offsetX" => 80f, "##offsetY" => -5f, _ => value };
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Equal(PopupLayout.MaxOffset, popup.Current.OffsetX);
+                    Assert.Equal(0f, popup.Current.OffsetY);
+                    Assert.Contains("50 %", ui.WindowTexts);
+                    Assert.Contains("0 %", ui.WindowTexts);
+                }
             }
             finally { window.Dispose(); popup.Stop(); }
         });
@@ -153,9 +184,10 @@ public sealed class PopupUiTests
             try
             {
                 using var ui = new FakeUi();
-                ui.FloatEdit = (id, value) => id == "##offsetX" ? 12.5f : value;
+                ui.FloatEdit = (id, value) => id switch { "##offsetX" => 12.5f, "##offsetY" => 7.2f, _ => value };
                 PopupDraw(window)(ui.Draw, 16);
                 Assert.Equal(12.5f, popup.Current.OffsetX);
+                Assert.Equal(7.2f, popup.Current.OffsetY);
                 Assert.Equal(103, popup.Current.Size);
             }
             finally { window.Dispose(); popup.Stop(); }
@@ -177,7 +209,7 @@ public sealed class PopupUiTests
             {
                 using (var ui = new FakeUi())
                 {
-                    ui.IntEdit = (id, value) => id == "##size" ? (value == 20 ? 30 : 150) : value;
+                    ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
                     PopupDraw(window)(ui.Draw, 16);
                 }
                 Assert.Equal(150, popup.Current.Size);
@@ -200,6 +232,123 @@ public sealed class PopupUiTests
     }
 
     [Fact]
+    public void Disposing_or_closing_after_X_close_does_not_resurrect_a_discarded_popup_edit()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var open = true;
+            var popup = new SkippedPopup(() => open, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 100 });
+            var window = Window(popup);
+            try
+            {
+                using (var ui = new FakeUi())
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                }
+                Assert.Equal(150, popup.Current.Size);
+                Assert.Equal(100, popup.Saved.Size);
+
+                // Window closed via X -> SkippedPopup discards _preview.
+                open = false;
+                using (var ui = new FakeUi())
+                    typeof(SkippedPopup).GetMethod("DrawNow", Private)!.CreateDelegate<Action<UiDraw>>(popup)(ui.Draw);
+
+                // Mod unload / quit (Dispose -> Close) or Close while closed must NOT commit the discarded _popupEdit.
+                window.Close();
+                window.Dispose();
+                Assert.Equal(100, popup.Saved.Size);
+                Assert.Equal(100, popup.Current.Size);
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Reopening_before_DrawNow_runs_still_discards_stale_preview_and_moving()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 100 });
+            var window = Window(popup);
+            try
+            {
+                using (var ui = new FakeUi())
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                }
+                popup.SetMoving(true);
+                Assert.Equal(150, popup.Current.Size);
+                Assert.True(popup.Moving);
+
+                // Even if DrawNow has not run yet with !open, Open() starts clean without stale preview or Move on screen.
+                window.Open();
+                Assert.Equal(100, popup.Current.Size);
+                Assert.Equal(100, popup.Saved.Size);
+                Assert.False(popup.Moving);
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Cancelling_move_on_screen_mid_drag_discards_the_uncommitted_drag_preview()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, OffsetX = 5, OffsetY = 5, Size = 115 });
+            try
+            {
+                popup.SetMoving(true);
+                popup.Preview(new PopupSettings { Corner = PopupCorner.BottomRight, OffsetX = 25, OffsetY = 25, Size = 115 });
+                typeof(SkippedPopup).GetField("_drag", Private)!.SetValue(popup, (1f, 1f, 228f, 28f));
+
+                // Done moving pressed (e.g. keyboard Enter/Space) before releasing the mouse drag: discard the preview.
+                popup.SetMoving(false);
+                Assert.False(popup.Moving);
+                Assert.True(popup.Current.SameAs(popup.Saved));
+                Assert.Equal(PopupCorner.TopLeft, popup.Current.Corner);
+            }
+            finally { popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Reset_position_preserves_a_size_edit_submitted_on_the_same_frame()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, OffsetX = 10, Size = 100 });
+            var window = Window(popup);
+            try
+            {
+                using var ui = new FakeUi(withLayout: true);
+                ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
+                ui.SliderDeactivated = id => id == "##size";
+                ui.ButtonClick = id => id.Contains("###popupReset", StringComparison.Ordinal);
+                PopupDraw(window)(ui.Draw, 16);
+
+                Assert.Equal(PopupCorner.Default, popup.Saved.Corner);
+                Assert.Equal(150, popup.Saved.Size);
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
     public void Popup_sliders_mute_size_grab_when_disabled_and_draw_the_updated_value_on_the_same_frame()
     {
         using var kiln = new KilnHarness();
@@ -210,23 +359,35 @@ public sealed class PopupUiTests
             var window = Window(popup);
             try
             {
-                // At Kiln's default place (!own), all three sliders are greyed out including the size slider's grab handle.
+                // At Kiln's default place (!own), all three sliders are greyed out including the size slider's grab handle,
+                // and edits to disabled sliders are dropped without changing saved/current values or centered labels.
                 using (var ui = new FakeUi(withLayout: true))
                 {
+                    ui.FloatEdit = (id, value) => id is "##offsetX" or "##offsetY" ? 25f : value;
+                    ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
                     PopupDraw(window)(ui.Draw, 16);
                     Assert.Contains("##offsetX", ui.MutedGrabSliders);
                     Assert.Contains("##offsetY", ui.MutedGrabSliders);
                     Assert.Contains("##size", ui.MutedGrabSliders);
+                    Assert.Equal(0, ui.ColorStackDepth);
+                    Assert.Equal(PopupCorner.Default, popup.Current.Corner);
+                    Assert.Equal(0f, popup.Current.OffsetX);
+                    Assert.Equal(0f, popup.Current.OffsetY);
+                    Assert.Equal(100, popup.Current.Size);
+                    Assert.Equal(new[] { "0 %", "0 %", "100 %" }, ui.WindowTexts);
                 }
 
-                // When dragged in a corner, each slider's centered label reflects the updated value on the same frame.
-                popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, OffsetX = 0, Size = 100 });
+                // When dragged in a corner, grab handles are not muted and each slider's centered label reflects the updated value on the same frame.
+                popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, OffsetX = 0, OffsetY = 0, Size = 100 });
                 using (var ui = new FakeUi(withLayout: true))
                 {
-                    ui.FloatEdit = (id, value) => id == "##offsetX" ? 12.5f : value;
-                    ui.IntEdit = (id, value) => id == "##size" ? (value == 20 ? 30 : 150) : value;
+                    ui.FloatEdit = (id, value) => id switch { "##offsetX" => 12.5f, "##offsetY" => 7.5f, _ => value };
+                    ui.IntEdit = (id, value) => id == "##size" ? 150 : value;
                     PopupDraw(window)(ui.Draw, 16);
+                    Assert.Empty(ui.MutedGrabSliders);
+                    Assert.Equal(0, ui.ColorStackDepth);
                     Assert.Contains("12.5 %", ui.WindowTexts);
+                    Assert.Contains("7.5 %", ui.WindowTexts);
                     Assert.Contains("150 %", ui.WindowTexts);
                 }
             }
@@ -424,13 +585,17 @@ public sealed class PopupUiTests
         public readonly UiDraw Draw = (UiDraw)Activator.CreateInstance(typeof(UiDraw), nonPublic: true)!;
         public Func<string, float, float>? FloatEdit;
         public Func<string, int, int>? IntEdit;
+        public Func<string, bool>? ButtonClick;
+        public Func<string, bool>? SliderDeactivated;
         public bool UnclampedInput;
         public int SliderCalls, Rectangles;
         public bool HeaderOpen = true, TabsOpen = true;
         public readonly List<(string Id, int Value, int Min, int Max)> IntSliders = [];
         public readonly List<string> MutedGrabSliders = [];
         public readonly List<string> WindowTexts = [];
+        public int ColorStackDepth => _colorSlots.Count;
         private readonly Stack<uint> _colorSlots = new();
+        private string? _lastItemId;
         // With a LookModel (below) the fake also keeps what was drawn, in order, and answers sizes and scales like Kiln does.
         public readonly List<(float X, float Y, string Text, float Size)> Texts = [];
         public readonly List<(float X0, float Y0, float X1, float Y1, float Rounding)> Rects = [];
@@ -457,15 +622,26 @@ public sealed class PopupUiTests
             Put("TextDisabled", new TextOut(_ => { }));
             Put("TextColored", new ColorText((_, _) => { }));
             Put("SetTooltip", new TextOut(_ => { }));
-            Put("Button", new Button((_, _, _) => 0));
-            Put("SmallButton", new Small(_ => 0));
+            Put("Button", new Button((text, _, _) =>
+            {
+                var id = text.ToString();
+                _lastItemId = id;
+                return (ButtonClick?.Invoke(id) ?? false) ? (byte)1 : (byte)0;
+            }));
+            Put("SmallButton", new Small(text =>
+            {
+                _lastItemId = text.ToString();
+                return 0;
+            }));
             Put("CollapsingHeader", new Header((_, _) => HeaderOpen ? (byte)1 : (byte)0));
             Put("SliderFloat", new FloatSlider((Text text, ref float value, float min, float max) =>
             {
                 SliderCalls++;
                 var id = text.ToString();
+                _lastItemId = id;
                 if (_colorSlots.Contains((uint)UiColorSlot.SliderGrab)) MutedGrabSliders.Add(id);
-                var next = Math.Clamp(FloatEdit?.Invoke(id, value) ?? value, min, max);
+                var edited = FloatEdit?.Invoke(id, value) ?? value;
+                var next = UnclampedInput ? edited : Math.Clamp(edited, min, max);
                 var changed = next != value;
                 value = next;
                 return changed ? (byte)1 : (byte)0;
@@ -474,6 +650,7 @@ public sealed class PopupUiTests
             {
                 SliderCalls++;
                 var id = text.ToString();
+                _lastItemId = id;
                 IntSliders.Add((id, value, min, max));
                 if (_colorSlots.Contains((uint)UiColorSlot.SliderGrab)) MutedGrabSliders.Add(id);
                 var edited = IntEdit?.Invoke(id, value) ?? value;
@@ -515,9 +692,20 @@ public sealed class PopupUiTests
                 Put3(type3, "SetNextItemWidth", new SingleFloat(_ => { }));
                 Put3(type3, "GetCursor", new VoidPtr(_ => { }));
                 Put3(type3, "SetCursorPos", new Pair((_, _) => { }));
-                Put3(type3, "GetItem", new VoidPtr(_ => { }));
+                var itemType = native.GetNestedType("Item", BindingFlags.Public)!;
+                var deactivatedOffset = (int)Marshal.OffsetOf(itemType, "Deactivated");
+                Put3(type3, "GetItem", new VoidPtr(ptr =>
+                {
+                    if (_lastItemId is { } id && (SliderDeactivated?.Invoke(id) ?? false))
+                        Marshal.WriteByte(ptr + deactivatedOffset, 1);
+                }));
                 Put3(type3, "DrawRectIn", new DrawRectInFn((_, _, _, _, _, _, _, _) => { }));
-                Put3(type3, "DrawTextIn", new DrawTextInFn((_, _, _, _, _, _, text) => WindowTexts.Add(text.ToString())));
+                Put3(type3, "DrawTextIn", new DrawTextInFn((_, _, _, _, _, _, text) =>
+                {
+                    if (_colorSlots.Contains((uint)UiColorSlot.Text))
+                        throw new InvalidOperationException("UiColorSlot.Text stayed pushed into DrawTextIn");
+                    WindowTexts.Add(text.ToString());
+                }));
                 Put3(type3, "PushColor", new PushColorFn((slot, _) => _colorSlots.Push(slot)));
                 Put3(type3, "PopColor", new PopColorFn(count =>
                 {
