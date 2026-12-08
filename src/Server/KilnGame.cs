@@ -175,15 +175,21 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         var (bar0, bar1) = ActionBars(player);
         _bagSlotsBuf.Clear();
         if (_bagSlotsBuf.Capacity < inv.Slots.Count) _bagSlotsBuf.Capacity = inv.Slots.Count;
-        foreach (var s in inv.Slots)
+        try
         {
-            var at = s.Link >= 0 && s.Link < inv.Inventories.Count ? inv.Inventories[s.Link].Inventory.Value : 0u;
-            _bagSlotsBuf.Add(new KilnAutoLoot.Core.InventorySlotRead(s.IsEmpty ? 0 : s.Item.Value, s.IsEmpty ? 0 : s.Count,
-                s.Category == InventoryCategory.Generic, at));
+            foreach (var s in inv.Slots)
+            {
+                var at = s.Link >= 0 && s.Link < inv.Inventories.Count ? inv.Inventories[s.Link].Inventory.Value : 0u;
+                _bagSlotsBuf.Add(new KilnAutoLoot.Core.InventorySlotRead(s.IsEmpty ? 0 : s.Item.Value, s.IsEmpty ? 0 : s.Count,
+                    s.Category == InventoryCategory.Generic, at));
+            }
+            var (list, free) = KilnAutoLoot.Core.BackpackRead.From(_bagSlotsBuf, bar0, bar1);
+            return new BagRead(list, free);
         }
-        var (list, free) = KilnAutoLoot.Core.BackpackRead.From(_bagSlotsBuf, bar0, bar1);
-        _bagSlotsBuf.Clear();
-        return new BagRead(list, free);
+        finally
+        {
+            _bagSlotsBuf.Clear();
+        }
     }
 
     /// <summary>The player's two action-bar inventories (Ecs.SlotSelection.actionbarEntityIds); 0 = not known.</summary>

@@ -115,6 +115,7 @@ internal sealed class LootLoop
     private int _prepIdx, _prepRotateIdx, _prepListIdx, _prepOrder, _prepCheap;
     private PlayerLoot? _prepPlayer;
     private GamePlayer _prepGp;
+    private PersonalSettings? _prepSettings;
     private float _prepRadius;
     private double _prepRadiusSq;
     private IReadOnlyList<GamePlayer> _livePlayers = [];
@@ -450,6 +451,7 @@ internal sealed class LootLoop
         _recomputeBuf.Clear();
         _prepPlayers.Clear();
         _prepPlayer = null;
+        _prepSettings = null;
         _appliedSettings.Clear();
         _hasPendingSettings = false;
         _livePlayers = [];
@@ -666,7 +668,9 @@ internal sealed class LootLoop
                             _prepRotateIdx++;
                             continue;
                         }
-                        if (p.Settings.EnemyPause)
+                        // Snapshot the player's settings for this preparation phase (matching ScanPlayer's local s).
+                        _prepSettings = p.Settings;
+                        if (_prepSettings.EnemyPause)
                         {
                             _prepStage = PrepStage.EnemyPrepare;
                             if (_index.StartPrepare(EnemyComponent)) return true;
@@ -675,7 +679,9 @@ internal sealed class LootLoop
                         goto AfterEnemyChecks;
                     }
                     if (_prepPlayers.Count > 0) _rotate = (_rotate + 1) % _prepPlayers.Count;
+                    _prepPlayers.Clear();
                     _prepPlayer = null;
+                    _prepSettings = null;
                     return false;
 
                 case PrepStage.EnemyPrepare:
@@ -689,12 +695,13 @@ internal sealed class LootLoop
                     var enemyNear = _index.Near(EnemyComponent);
                     var p = _prepPlayer!;
                     var gp = _prepGp;
+                    var s = _prepSettings!;
                     if (_prepIdx < enemyNear.Count)
                     {
                         var (e, at) = enemyNear[_prepIdx++];
                         var enemyStart = _micros();
                         var inspectBefore = _step.InspectMicros;
-                        var pauses = at.DistanceTo(gp.Position) <= p.Settings.EnemyDistance &&
+                        var pauses = at.DistanceTo(gp.Position) <= s.EnemyDistance &&
                             Classify(e) is { Rule: { } er } && Release.IsPausingEnemy(er, _game.IsDead(e));
                         _step.EnemyMicros += _micros() - enemyStart - (_step.InspectMicros - inspectBefore);
                         if (pauses)
@@ -712,7 +719,7 @@ internal sealed class LootLoop
                 {
                     var p = _prepPlayer!;
                     var gp = _prepGp;
-                    var s = p.Settings;
+                    var s = _prepSettings!;
                     if (p.Enemy.Paused(s.EnemyPause))
                     {
                         Counters.EnemyPauses++;
@@ -752,7 +759,7 @@ internal sealed class LootLoop
                 {
                     var spots = _index.Near(FishingSpotComponent);
                     var gp = _prepGp;
-                    var s = _prepPlayer!.Settings;
+                    var s = _prepSettings!;
                     while (_prepIdx < spots.Count)
                     {
                         var (e, at) = spots[_prepIdx++];
@@ -788,9 +795,8 @@ internal sealed class LootLoop
                 {
                     var list = Lists()[_prepListIdx];
                     var near = _index.Near(list);
-                    var p = _prepPlayer!;
                     var gp = _prepGp;
-                    var s = p.Settings;
+                    var s = _prepSettings!;
                     while (_prepIdx < near.Count)
                     {
                         var (e, at) = near[_prepIdx++];
@@ -821,7 +827,7 @@ internal sealed class LootLoop
                 case PrepStage.DrainOrdered:
                     while (_ordered.TryDequeue(out var next, out _))
                     {
-                        _work.Add((_prepPlayer!, _prepGp, next.Id, next.Spot, _prepPlayer!.Settings.CorpsesOnly));
+                        _work.Add((_prepPlayer!, _prepGp, next.Id, next.Spot, _prepSettings!.CorpsesOnly));
                         if (++_prepCheap % CandidateIndex.CheapTurn == 0) return true;
                     }
                     _prepRotateIdx++;
@@ -905,9 +911,11 @@ internal sealed class LootLoop
         {
             for (var i = 0; i < _livePlayers.Count; i++)
                 ProbeTrace.Note(_livePlayers[i].Entity, $"player: scan paused at its time budget ({(_prepActive ? "candidate discovery/order or enemy checks" : "targets")}); resumes next server step");
+            _livePlayers = [];
             return;
         }
 
+        _livePlayers = [];
         _scanOpen = false;
         _lastScan = _clock.NowMs;
         _work.Clear();

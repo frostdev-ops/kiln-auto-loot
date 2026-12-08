@@ -194,7 +194,141 @@ public sealed class PerformanceRegressionTests(ITestOutputHelper output)
             var allocated = GC.GetAllocatedBytesForCurrentThread() - b0;
             output.WriteLine($"KilnGame.ReadPickupWithLayout (1000 stack reads): {allocated} bytes");
             Assert.Equal(0, allocated);
+
+            // Also cover 16B, 28B (classic PickupItem), 32B stack paths and >32B ReadBytes fallback.
+            var raw16 = new byte[16];
+            BitConverter.GetBytes(222u).CopyTo(raw16, 4);
+            raw16[13] = 2;
+            BitConverter.GetBytes((ushort)9).CopyTo(raw16, 14);
+            var e16 = kiln.Entities.Create();
+            kiln.Entities.SetBytes(e16, "SpawnTime", raw16);
+            var layout16 = new PickupLayout("SpawnTime", 16, 4, 14, 2, 13, false);
+
+            var raw28 = new byte[28];
+            BitConverter.GetBytes(333u).CopyTo(raw28, 0);
+            raw28[24] = 4;
+            BitConverter.GetBytes((ushort)12).CopyTo(raw28, 26);
+            var e28 = kiln.Entities.Create();
+            kiln.Entities.SetBytes(e28, "SpawnTime", raw28);
+            var layout28 = new PickupLayout("SpawnTime", 28, 0, 26, 2, 24, false);
+
+            var raw32 = new byte[32];
+            BitConverter.GetBytes(444u).CopyTo(raw32, 8);
+            raw32[29] = 1;
+            BitConverter.GetBytes((ushort)15).CopyTo(raw32, 30);
+            var e32 = kiln.Entities.Create();
+            kiln.Entities.SetBytes(e32, "SpawnTime", raw32);
+            var layout32 = new PickupLayout("SpawnTime", 32, 8, 30, 2, 29, false);
+
+            var raw40 = new byte[40];
+            BitConverter.GetBytes(555u).CopyTo(raw40, 12);
+            raw40[37] = 3;
+            BitConverter.GetBytes((ushort)21).CopyTo(raw40, 38);
+            var e40 = kiln.Entities.Create();
+            kiln.Entities.SetBytes(e40, "SpawnTime", raw40);
+            var layout40 = new PickupLayout("SpawnTime", 40, 12, 38, 2, 37, false);
+
+            Assert.True(KilnGame.ReadPickupWithLayout(e16, layout16, out var i16, out var a16, out var r16));
+            Assert.Equal((222u, 9, 2), (i16, a16, r16));
+            Assert.True(KilnGame.ReadPickupWithLayout(e28, layout28, out var i28, out var a28, out var r28));
+            Assert.Equal((333u, 12, 4), (i28, a28, r28));
+            Assert.True(KilnGame.ReadPickupWithLayout(e32, layout32, out var i32, out var a32, out var r32));
+            Assert.Equal((444u, 15, 1), (i32, a32, r32));
+            Assert.True(KilnGame.ReadPickupWithLayout(e40, layout40, out var i40, out var a40, out var r40));
+            Assert.Equal((555u, 21, 3), (i40, a40, r40));
+
+            b0 = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < 1000; i++)
+            {
+                if (!KilnGame.ReadPickupWithLayout(e16, layout16, out _, out _, out _)) throw new Exception("16B failed");
+                if (!KilnGame.ReadPickupWithLayout(e28, layout28, out _, out _, out _)) throw new Exception("28B failed");
+                if (!KilnGame.ReadPickupWithLayout(e32, layout32, out _, out _, out _)) throw new Exception("32B failed");
+            }
+            var stackAlloc = GC.GetAllocatedBytesForCurrentThread() - b0;
+            Assert.Equal(0, stackAlloc);
         });
+    }
+
+    [Fact]
+    public void CorpsesOnly_enabled_mid_preparation_does_not_evaluate_drops_against_incomplete_fallen_memory()
+    {
+        var sharedDrop = new Guid("11111111-0000-0000-0000-000000000017");
+        var templates = TemplateTable.Parse(new StringReader(LoopRig.TemplatesText +
+            "11111111-0000-0000-0000-000000000017\tground\tgeneric,maybeenemy\tBase_LootPickup_Generic_Gravity_Enemy_Test\t\n"));
+        var rig = new LoopRig(s => { s.OpenDelay = 0; s.GroundLoot = false; s.Corpses = true; s.CorpsesOnly = false; }, templates: templates);
+
+        // Put the shared drop closer (2.0 m) than the dead enemy corpse (4.0 m) so Target() visits the drop first.
+        var drop = rig.Game.Add(sharedDrop, 2.0, [], pickupItem: 7);
+        var vukah = rig.Game.Add(LoopRig.Vukah, 4.0, [LootLoop.InventoryComponent]);
+        vukah.Dead = true;
+        vukah.Slots = [new ContainerSlot(1, 7, 1)];
+
+        // Make Find(LootMarkerComponent) spend the step budget so Step 1 finishes PickupItem + Inventory under CorpsesOnly=false,
+        // then pauses before DrainOrdered.
+        var bench = new FindCostGame(rig.Game, LootLoop.LootMarkerComponent, LootLoop.StepBudgetMicros);
+        var loop = new LootLoop(bench, rig.Clock, rig.Data, (_, _) => { }, _ => { }, () => bench.Micros);
+        loop.Configure(new ServerSettings());
+        loop.SetPersonal(rig.Player, new PersonalSettings { OpenDelay = 0, GroundLoot = false, Corpses = true, CorpsesOnly = false });
+
+        rig.Clock.NowMs += 200;
+        loop.Step();   // scans PickupItem, Offer, Inventory (without RememberFallen), pauses on LootMarkerComponent
+
+        // Player turns CorpsesOnly on between preparation steps.
+        loop.SetPersonal(rig.Player, new PersonalSettings { OpenDelay = 0, GroundLoot = false, Corpses = true, CorpsesOnly = true });
+
+        // Finish the in-progress scan. Because the scan's discovery ran with CorpsesOnly=false, it must wait for the next scan
+        // instead of evaluating the drop against empty _fallen memory (which would count GroupOff and delay PickupTracker).
+        var firstScan = loop.Counters.ScanCount;
+        while (loop.Counters.ScanCount == firstScan)
+        {
+            rig.Clock.NowMs += 16;
+            loop.Step();
+        }
+        Assert.Equal(0, loop.Counters.GroupOff);
+
+        // Next complete scan discovers Vukah into _fallen and loots both corpse and shared drop.
+        var nextScan = loop.Counters.ScanCount;
+        for (var i = 0; i < 20 && loop.Counters.ScanCount == nextScan; i++)
+        {
+            rig.Clock.NowMs += 16;
+            loop.Step();
+        }
+        Assert.Contains(rig.Game.Loots, l => l.Host == drop.Id);
+    }
+
+    private sealed class FindCostGame(FakeGame inner, string slowComponent, long cost) : IGame
+    {
+        public long Micros;
+        public IReadOnlyList<GamePlayer> Players() => inner.Players();
+        public IReadOnlyList<EntityId> Find(string component)
+        {
+            if (component == slowComponent) Micros += cost;
+            return inner.Find(component);
+        }
+        public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) => inner.Within(candidates, at, radius);
+        public WorldPosition? PositionOf(EntityId entity) => inner.PositionOf(entity);
+        public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
+        public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
+        public string? TemplateName(Guid template) => inner.TemplateName(template);
+        public string PickupComponent => inner.PickupComponent;
+        public bool PickupItemFromTemplate => inner.PickupItemFromTemplate;
+        public bool TryPickupItem(EntityId entity, out uint itemId) => inner.TryPickupItem(entity, out itemId);
+        public GroundItem? PickupDetails(EntityId entity) => inner.PickupDetails(entity);
+        public bool HasInventory(EntityId entity) => inner.HasInventory(entity);
+        public Offer OfferOf(EntityId entity) => inner.OfferOf(entity);
+        public bool IsDead(EntityId entity) => inner.IsDead(entity);
+        public IReadOnlyList<ContainerSlot>? Slots(EntityId container) => inner.Slots(container);
+        public int FreeSlots(EntityId player) => inner.FreeSlots(player);
+        public BagRead? Bag(EntityId player) => inner.Bag(player);
+        public int StackSizeWish => inner.StackSizeWish;
+        public double LootAmountFactor => inner.LootAmountFactor;
+        public bool SightAvailable => inner.SightAvailable;
+        public SightAnswer LineOfSight(EntityId player, EntityId target, SightSample sample = SightSample.Primary, bool corpse = false) => inner.LineOfSight(player, target, sample, corpse);
+        public void Interact(EntityId guest, EntityId host, uint offerId) => inner.Interact(guest, host, offerId);
+        public void Loot(EntityId guest, EntityId host) => inner.Loot(guest, host);
+        public bool PickupMovesAvailable => inner.PickupMovesAvailable;
+        public void Move(EntityId from, ulong slot, EntityId to, int count, bool asPickup, Action<MoveAnswer> done, Action<IReadOnlyList<MovedGear>>? moved = null) =>
+            inner.Move(from, slot, to, count, asPickup, done, moved);
     }
 
     private sealed class IdleBlastWorld : IBlastWorld

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Which tagged target one player smashes in one step, as pure rules: no Kiln calls.
+using Kiln;
 using KilnAutoLoot.Core;
 
 namespace KilnAutoLoot.Server;
@@ -53,21 +54,43 @@ internal static class SmashRules
     /// inside or outside bases, whatever the switches.</summary>
     public const bool SmashPlacedWithBuildables = false;
 
+    private enum Want : byte { No, Yes, AwayFromBuildZone }
+
     /// <summary>Whether a target of <paramref name="kind"/> is smashed. The caller has already
     /// checked the save zone (nothing at all there) and the radius. <paramref name="nearBuildZone"/> is asked only
     /// for the kinds that need it. <paramref name="origin"/>: a prop a player placed is never smashed
     /// (<see cref="SmashPlacedWithBuildables"/>); one the world placed counts as plain when its template is buildable
     /// (Shared, StoneShared, BeehiveShared), still never near a build zone; Unsure leaves a buildable template; Unknown is
     /// 0.2.16's rule.</summary>
-    public static bool Wants(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone, PropOrigin origin = PropOrigin.Unknown)
+    public static bool Wants(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone, PropOrigin origin = PropOrigin.Unknown) =>
+        Evaluate(kind, sw, origin) switch
+        {
+            Want.Yes => true,
+            Want.AwayFromBuildZone => !nearBuildZone(),
+            _ => false,
+        };
+
+    /// <summary>Allocation-free overload for <see cref="Smash"/>: queries <paramref name="world"/> at most once per pass
+    /// through <paramref name="near"/> and only when the switches and origin defer to the build zone.</summary>
+    internal static bool Wants(SmashKind kind, in SmashSwitches sw, PropOrigin origin, ISmashWorld world, EntityId player,
+        ref bool? near) =>
+        Evaluate(kind, sw, origin) switch
+        {
+            Want.Yes => true,
+            Want.AwayFromBuildZone => !(near ??= world.NearBuildZone(player)),
+            _ => false,
+        };
+
+    private static Want Evaluate(SmashKind kind, in SmashSwitches sw, PropOrigin origin)
     {
-        if (sw.Off) return false;
+        if (sw.Off) return Want.No;
         switch (origin)
         {
             case PropOrigin.Placed:
-                return SmashPlacedWithBuildables && kind is SmashKind.Shared or SmashKind.StoneShared && ByTemplate(kind, sw, nearBuildZone);
+                if (!SmashPlacedWithBuildables || kind is not (SmashKind.Shared or SmashKind.StoneShared)) return Want.No;
+                break;
             case PropOrigin.Unsure when kind is SmashKind.Shared or SmashKind.StoneShared or SmashKind.BeehiveShared:
-                return false;
+                return Want.No;
             case PropOrigin.World when kind is SmashKind.Shared or SmashKind.StoneShared or SmashKind.BeehiveShared:
                 // as its plain twin (Smash, Stone, Beehive), with the build-zone check on top
                 var plain = kind switch
@@ -76,9 +99,9 @@ internal static class SmashRules
                     SmashKind.StoneShared => sw.Stones,
                     _ => sw.Hives || sw.Trees,
                 };
-                return plain && !nearBuildZone();
+                return plain ? Want.AwayFromBuildZone : Want.No;
         }
-        return ByTemplate(kind, sw, nearBuildZone);
+        return ByTemplate(kind, sw);
     }
 
     /// <summary>Whether the player's item filter leaves a tree standing (0.2.24, IamSky009): the game hands what a felled
@@ -131,26 +154,26 @@ internal static class SmashRules
     }
 
     /// <summary>The template's kind alone (0.2.16's rule).</summary>
-    private static bool ByTemplate(SmashKind kind, in SmashSwitches sw, Func<bool> nearBuildZone)
+    private static Want ByTemplate(SmashKind kind, in SmashSwitches sw)
     {
         return kind switch
         {
             // SmashTag: smash
-            SmashKind.Smash => true,
+            SmashKind.Smash => Want.Yes,
             // SharedTag: only with smashBuildables and not near a build zone
-            SmashKind.Shared => sw.Buildables && !nearBuildZone(),
+            SmashKind.Shared => sw.Buildables ? Want.AwayFromBuildZone : Want.No,
             // StoneTag: boulders are skipped while stones is off; with it on they are smashed as their SmashTag /
             // SharedTag says
-            SmashKind.Stone => sw.Stones,
-            SmashKind.StoneShared => sw.Stones && sw.Buildables && !nearBuildZone(),
+            SmashKind.Stone => sw.Stones ? Want.Yes : Want.No,
+            SmashKind.StoneShared => sw.Stones && sw.Buildables ? Want.AwayFromBuildZone : Want.No,
             // TreeTag (trees count only with fellTrees): smashed like a shared target
-            SmashKind.Tree => sw.Trees && !nearBuildZone(),
+            SmashKind.Tree => sw.Trees ? Want.AwayFromBuildZone : Want.No,
             // smashHives -> SmashTag (SharedTag if buildable); only fellTrees -> TreeTag
-            SmashKind.Beehive => sw.Hives || (sw.Trees && !nearBuildZone()),
+            SmashKind.Beehive => sw.Hives ? Want.Yes : sw.Trees ? Want.AwayFromBuildZone : Want.No,
             SmashKind.BeehiveShared => sw.Hives
-                ? sw.Buildables && !nearBuildZone()
-                : sw.Trees && !nearBuildZone(),
-            _ => false,
+                ? (sw.Buildables ? Want.AwayFromBuildZone : Want.No)
+                : (sw.Trees ? Want.AwayFromBuildZone : Want.No),
+            _ => Want.No,
         };
     }
 }

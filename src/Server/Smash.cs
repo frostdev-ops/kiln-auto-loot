@@ -82,12 +82,13 @@ internal sealed class Smash
     /// and what it hit. Kept per player across passes so nothing is allocated per 1 Hz run once warm.</summary>
     private sealed class Pass
     {
+        public readonly List<EntityId> Candidates = [];
         public readonly List<EntityId> InReach = [];
         public readonly List<(double Dist, EntityId Id)> HitsBuf = [];
         public readonly List<(double Dist, SmashTarget Target, SmashKind Kind)> Wanted = [];
-        public IReadOnlyList<EntityId>? Candidates;
         public long StartedMs;
         public bool Active;
+        public bool HasCandidates;
         public bool Scanning;
         public int ScanAt;
         public int Next;
@@ -97,8 +98,9 @@ internal sealed class Smash
         public void Reset(long startedMs)
         {
             Active = true;
+            HasCandidates = false;
             Scanning = true;
-            Candidates = null;
+            Candidates.Clear();
             InReach.Clear();
             HitsBuf.Clear();
             Wanted.Clear();
@@ -106,6 +108,14 @@ internal sealed class Smash
             ScanAt = 0;
             Next = 0;
             Hits = 0;
+        }
+
+        public void Deactivate()
+        {
+            Active = false;
+            Candidates.Clear();
+            HitsBuf.Clear();
+            Wanted.Clear();
         }
     }
 
@@ -245,6 +255,9 @@ internal sealed class Smash
         Sights = default;
         TreesLeft = 0;
         _unknownSaid = false;
+        LastRun = default;
+        _lastKnownPrune = 0;
+        _lastPrune = 0;
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
@@ -260,13 +273,13 @@ internal sealed class Smash
         var sw = SmashSwitches.Of(s, limits);
         if (sw.Off)
         {
-            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Active = false;
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
             LastRun = default;
             return;                                       // smashing off or no radius: nothing found
         }
         if (_world.InSaveZone(player))                            // nothing at all in a save zone
         {
-            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Active = false;
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
             LastRun = default;
             if (_inSaveZone.Add(player.Value)) Skipped?.Invoke(player, null, InSaveZoneNote);
             return;
@@ -277,7 +290,7 @@ internal sealed class Smash
         var table = Table;
         if (table.Count == 0)
         {
-            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Active = false;
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
             LastRun = default;
             return;
         }
@@ -285,7 +298,7 @@ internal sealed class Smash
         if (!_passes.TryGetValue(player.Value, out var pass)) _passes[player.Value] = pass = new Pass();
         pass.Reset(now);
         Slice(player, position, pass, s, sw, table, now, filter, cutSkipped);
-        if (pass.Done) pass.Active = false;
+        if (pass.Done) pass.Deactivate();
     }
 
     /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
@@ -388,12 +401,20 @@ internal sealed class Smash
         var sw = SmashSwitches.Of(s, limits);
         if (sw.Off || now - pass.StartedMs >= 1000 || Table.Count == 0 || _world.InSaveZone(player))
         {
-            pass.Active = false;
+            pass.Deactivate();
             LastRun = default;
             return;
         }
         Slice(player, position, pass, s, sw, Table, now, filter, cutSkipped);
-        if (pass.Done) pass.Active = false;
+        if (pass.Done) pass.Deactivate();
+    }
+
+    private static void CopyCandidates(IReadOnlyList<EntityId> src, List<EntityId> dst)
+    {
+        dst.Clear();
+        if (dst.Capacity < src.Count) dst.Capacity = src.Count + Math.Max(256, src.Count / 4);
+        if (src is ICollection<EntityId> col) dst.AddRange(col);
+        else for (var i = 0; i < src.Count; i++) dst.Add(src[i]);
     }
 
     /// <summary>One server step of a pass: scans candidates into a sorted local list and works through them nearest
@@ -403,21 +424,28 @@ internal sealed class Smash
         ItemFilter? filter, bool cutSkipped)
     {
         var started = _micros();
+        var budgetUsed = _stepMicros > 0;
         if (pass.Scanning)
         {
-            if (pass.Candidates is null)
+            if (!pass.HasCandidates)
             {
                 if (_candidatesAt is not { } cat || now - cat >= CandidateCacheMs)
                 {
                     _candidates = _world.Candidates();
                     _candidatesAt = now;
                 }
-                pass.Candidates = _candidates;
-                if (pass.Candidates.Count > 0 && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+                // Snapshot into the pass's own buffer: KilnSmashWorld.Candidates() reuses one List on its next call.
+                CopyCandidates(_candidates, pass.Candidates);
+                pass.HasCandidates = true;
+                if (pass.Candidates.Count > 0)
                 {
-                    LastRun = new RunWork(0, 0, 0, 0, 0, true);
-                    _stepMicros += _micros() - started;
-                    return;
+                    budgetUsed = true;
+                    if (_stepMicros + (_micros() - started) >= RunBudgetMicros)
+                    {
+                        LastRun = new RunWork(0, 0, 0, 0, 0, true);
+                        _stepMicros += _micros() - started;
+                        return;
+                    }
                 }
             }
             var candidates = pass.Candidates;
@@ -435,6 +463,7 @@ internal sealed class Smash
                 }
                 var e = candidates[pass.ScanAt++];
                 scanned++;
+                budgetUsed = true;
                 if (!_world.TryGetPosition(e, out var p)) continue;
                 double dx = p.X - position.X, dy = p.Y - position.Y, dz = p.Z - position.Z;
                 var d2 = dx * dx + dy * dy + dz * dz;
@@ -445,6 +474,7 @@ internal sealed class Smash
             if (pass.HitsBuf.Count > 1) pass.HitsBuf.Sort(CompareHitDist);
             for (var i = 0; i < pass.HitsBuf.Count; i++) pass.InReach.Add(pass.HitsBuf[i].Id);
             pass.HitsBuf.Clear();
+            pass.Candidates.Clear();
             pass.Scanning = false;
         }
 
@@ -463,7 +493,7 @@ internal sealed class Smash
         {
             var e = inReach[pass.Next];
             if (wanted.Count >= room) break;   // the nearest wanted ones are found, or this second's hits are
-            if (looked > 0 && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+            if ((looked > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
             {
                 stopped = true;   // the rest goes on in the next server step
                 break;
@@ -474,7 +504,7 @@ internal sealed class Smash
             var originKept = false;
             if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e))
             {
-                found = _world.PositionOf(e) is { } here ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
+                found = _world.TryGetPosition(e, out var here) ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
                 if (found is null) _known.Remove(e.Value);
                 else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now, k.Origin);
                 origin = k.Origin;
@@ -509,7 +539,7 @@ internal sealed class Smash
                 ProbeTrace.Note(e, $"smash: {kind}, outside the height window");
                 continue;   // the player's height window
             }
-            if (!SmashRules.Wants(kind, sw, () => IsNearBuildZone(player, ref near), from))
+            if (!SmashRules.Wants(kind, sw, from, _world, player, ref near))
             {
                 NoteLeft(player, target.Template, kind, sw, from, ref near);
                 continue;

@@ -439,6 +439,8 @@ internal sealed class BlastMining
         foreach (var s in _subscriptions) s.Dispose();
         _subscriptions.Clear();
         lock (_gate) { _observations.Clear(); _edits.Clear(); _sequence = _unknown = 0; }
+        _stepBuf.Clear();
+        _afterBuf.Clear();
         _carry.Clear(); _templates.Clear(); _catalog = null; _players = [];
     }
 
