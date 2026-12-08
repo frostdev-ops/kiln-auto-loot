@@ -89,6 +89,152 @@ public sealed class PopupUiTests
     }
 
     [Fact]
+    public void Size_slider_uses_real_percent_bounds_so_typing_or_fast_stepping_cannot_multiply_by_five()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = PopupLayout.DefaultSize });
+            var window = Window(popup);
+            try
+            {
+                using (var ui = new FakeUi())
+                {
+                    PopupDraw(window)(ui.Draw, 16);
+                    var call = Assert.Single(ui.IntSliders);
+                    Assert.Equal("##size", call.Id);
+                    Assert.Equal(PopupLayout.DefaultSize, call.Value);
+                    Assert.Equal(PopupLayout.MinSize, call.Min);
+                    Assert.Equal(PopupLayout.MaxSize, call.Max);
+                }
+
+                // A +10 slider step (e.g. Shift+Right / gamepad fast tweak) moves 100 % -> 110 %, never 100 % -> 150 %.
+                using (var ui = new FakeUi())
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? value + 10 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Equal(110, popup.Current.Size);
+                }
+
+                // Typing 100 in ImGui's Ctrl+Click / Tab numeric edit gives 100 %, never 100 * 5 -> clamped to 200 %.
+                using (var ui = new FakeUi(withLayout: true) { UnclampedInput = true })
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? 100 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Equal(100, popup.Current.Size);
+                    Assert.Contains("100 %", ui.WindowTexts);
+                }
+
+                // Out-of-range Ctrl+Click numeric entry (ImGui TempInputScalar is unclamped by default) clamps to 50-200 %.
+                using (var ui = new FakeUi(withLayout: true) { UnclampedInput = true })
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? 300 : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Equal(PopupLayout.MaxSize, popup.Current.Size);
+                    Assert.Contains("200 %", ui.WindowTexts);
+                }
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Moving_offset_sliders_keeps_a_non_multiple_of_five_note_size()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 103 });
+            var window = Window(popup);
+            try
+            {
+                using var ui = new FakeUi();
+                ui.FloatEdit = (id, value) => id == "##offsetX" ? 12.5f : value;
+                PopupDraw(window)(ui.Draw, 16);
+                Assert.Equal(12.5f, popup.Current.OffsetX);
+                Assert.Equal(103, popup.Current.Size);
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Reopening_the_window_after_closing_it_with_X_does_not_commit_a_discarded_popup_edit()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var open = true;
+            var popup = new SkippedPopup(() => open, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 100 });
+            var window = Window(popup);
+            try
+            {
+                using (var ui = new FakeUi())
+                {
+                    ui.IntEdit = (id, value) => id == "##size" ? (value == 20 ? 30 : 150) : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                }
+                Assert.Equal(150, popup.Current.Size);
+                Assert.Equal(100, popup.Saved.Size);
+
+                // Closing via the window's title-bar X does not call SettingsWindow.Close(); SkippedPopup discards _preview.
+                open = false;
+                using (var ui = new FakeUi())
+                    typeof(SkippedPopup).GetMethod("DrawNow", Private)!.CreateDelegate<Action<UiDraw>>(popup)(ui.Draw);
+                Assert.Equal(100, popup.Current.Size);
+                Assert.Equal(100, popup.Saved.Size);
+
+                // Reopening F8 later must not resurrect and save that discarded 150 % edit.
+                window.Open();
+                Assert.Equal(100, popup.Saved.Size);
+                Assert.Equal(100, popup.Current.Size);
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
+    public void Popup_sliders_mute_size_grab_when_disabled_and_draw_the_updated_value_on_the_same_frame()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, a => { a(); return true; }, () => "sample");
+            popup.Start();
+            var window = Window(popup);
+            try
+            {
+                // At Kiln's default place (!own), all three sliders are greyed out including the size slider's grab handle.
+                using (var ui = new FakeUi(withLayout: true))
+                {
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Contains("##offsetX", ui.MutedGrabSliders);
+                    Assert.Contains("##offsetY", ui.MutedGrabSliders);
+                    Assert.Contains("##size", ui.MutedGrabSliders);
+                }
+
+                // When dragged in a corner, each slider's centered label reflects the updated value on the same frame.
+                popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, OffsetX = 0, Size = 100 });
+                using (var ui = new FakeUi(withLayout: true))
+                {
+                    ui.FloatEdit = (id, value) => id == "##offsetX" ? 12.5f : value;
+                    ui.IntEdit = (id, value) => id == "##size" ? (value == 20 ? 30 : 150) : value;
+                    PopupDraw(window)(ui.Draw, 16);
+                    Assert.Contains("12.5 %", ui.WindowTexts);
+                    Assert.Contains("150 %", ui.WindowTexts);
+                }
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Fact]
     public void Moving_the_note_does_not_draw_editable_settings_under_it()
     {
         using var kiln = new KilnHarness();
@@ -261,16 +407,30 @@ public sealed class PopupUiTests
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawText(float x, float y, uint color, float size, Text text);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PushStyle(uint style);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate float ScaleHere();
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SingleFloat(float x);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void VoidPtr(nint ptr);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PushColorFn(uint slot, uint color);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PopColorFn(uint count);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawRectInFn(uint layer, float x0, float y0, float x1, float y1, uint color, float rounding, float thickness);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawTextInFn(uint layer, float x, float y, uint color, float size, float wrap, Text text);
         private readonly List<Delegate> _callbacks = [];
         private readonly FieldInfo _field;
         private readonly object? _previous;
         private readonly nint _table;
         private readonly Type _type;
+        private readonly FieldInfo? _field3;
+        private readonly object? _previous3;
+        private readonly nint _table3;
         public readonly UiDraw Draw = (UiDraw)Activator.CreateInstance(typeof(UiDraw), nonPublic: true)!;
         public Func<string, float, float>? FloatEdit;
         public Func<string, int, int>? IntEdit;
+        public bool UnclampedInput;
         public int SliderCalls, Rectangles;
         public bool HeaderOpen = true, TabsOpen = true;
+        public readonly List<(string Id, int Value, int Min, int Max)> IntSliders = [];
+        public readonly List<string> MutedGrabSliders = [];
+        public readonly List<string> WindowTexts = [];
+        private readonly Stack<uint> _colorSlots = new();
         // With a LookModel (below) the fake also keeps what was drawn, in order, and answers sizes and scales like Kiln does.
         public readonly List<(float X, float Y, string Text, float Size)> Texts = [];
         public readonly List<(float X0, float Y0, float X1, float Y1, float Rounding)> Rects = [];
@@ -279,7 +439,7 @@ public sealed class PopupUiTests
         private readonly nint _chromeTable;
         private readonly Type? _chrome;
 
-        public unsafe FakeUi(LookModel? model = null)
+        public unsafe FakeUi(LookModel? model = null, bool withLayout = false)
         {
             _model = model;
             var native = typeof(UiDraw).Assembly.GetType("Kiln.UiNative")!;
@@ -303,7 +463,9 @@ public sealed class PopupUiTests
             Put("SliderFloat", new FloatSlider((Text text, ref float value, float min, float max) =>
             {
                 SliderCalls++;
-                var next = Math.Clamp(FloatEdit?.Invoke(text.ToString(), value) ?? value, min, max);
+                var id = text.ToString();
+                if (_colorSlots.Contains((uint)UiColorSlot.SliderGrab)) MutedGrabSliders.Add(id);
+                var next = Math.Clamp(FloatEdit?.Invoke(id, value) ?? value, min, max);
                 var changed = next != value;
                 value = next;
                 return changed ? (byte)1 : (byte)0;
@@ -311,12 +473,17 @@ public sealed class PopupUiTests
             Put("SliderInt", new IntSlider((Text text, ref int value, int min, int max) =>
             {
                 SliderCalls++;
-                var next = Math.Clamp(IntEdit?.Invoke(text.ToString(), value) ?? value, min, max);
+                var id = text.ToString();
+                IntSliders.Add((id, value, min, max));
+                if (_colorSlots.Contains((uint)UiColorSlot.SliderGrab)) MutedGrabSliders.Add(id);
+                var edited = IntEdit?.Invoke(id, value) ?? value;
+                var next = UnclampedInput ? edited : Math.Clamp(edited, min, max);
                 var changed = next != value;
                 value = next;
                 return changed ? (byte)1 : (byte)0;
             }));
             Put("SameLine", new Pair((_, _) => { }));
+            Put("Dummy", new Pair((_, _) => { }));
             Put("IsItemHovered", new BoolQuery(() => 0));
             Put("Spacing", new Nothing(() => { }));
             Put("Separator", new Nothing(() => { }));
@@ -334,6 +501,30 @@ public sealed class PopupUiTests
             frameField.FieldType.GetField("Height")!.SetValue(frame, 1080f);
             frameField.FieldType.GetField("DpiScale")!.SetValue(frame, model?.ClassicScale ?? 1f);
             frameField.SetValue(Draw, frame);
+            if (withLayout)
+            {
+                Marshal.WriteInt32(_table, length);
+                var type3 = native.GetNestedType("Table3", BindingFlags.Public)!;
+                _field3 = native.GetField("_table3", BindingFlags.Static | BindingFlags.NonPublic)!;
+                _previous3 = _field3.GetValue(null);
+                var length3 = Marshal.SizeOf(type3);
+                _table3 = Marshal.AllocHGlobal(length3);
+                Marshal.Copy(new byte[length3], 0, _table3, length3);
+                foreach (var field in type3.GetFields().Where(f => f.FieldType.IsFunctionPointer))
+                    Put3(type3, field.Name, new BoolQuery(() => 0));
+                Put3(type3, "SetNextItemWidth", new SingleFloat(_ => { }));
+                Put3(type3, "GetCursor", new VoidPtr(_ => { }));
+                Put3(type3, "SetCursorPos", new Pair((_, _) => { }));
+                Put3(type3, "GetItem", new VoidPtr(_ => { }));
+                Put3(type3, "DrawRectIn", new DrawRectInFn((_, _, _, _, _, _, _, _) => { }));
+                Put3(type3, "DrawTextIn", new DrawTextInFn((_, _, _, _, _, _, text) => WindowTexts.Add(text.ToString())));
+                Put3(type3, "PushColor", new PushColorFn((slot, _) => _colorSlots.Push(slot)));
+                Put3(type3, "PopColor", new PopColorFn(count =>
+                {
+                    for (var i = 0; i < count && _colorSlots.Count > 0; i++) _colorSlots.Pop();
+                }));
+                _field3.SetValue(null, Pointer.Box((void*)_table3, _field3.FieldType));
+            }
             if (model is { } m)
             {
                 // The table answers like the game's kiln.ui does inside and outside a look: a pushed look (ui.Look) is the
@@ -376,9 +567,20 @@ public sealed class PopupUiTests
             Marshal.WriteIntPtr(_table + (int)Marshal.OffsetOf(_type, name), Marshal.GetFunctionPointerForDelegate(callback));
         }
 
+        private void Put3(Type type3, string name, Delegate callback)
+        {
+            _callbacks.Add(callback);
+            Marshal.WriteIntPtr(_table3 + (int)Marshal.OffsetOf(type3, name), Marshal.GetFunctionPointerForDelegate(callback));
+        }
+
         public void Dispose()
         {
             _field.SetValue(null, _previous);
+            if (_field3 is not null)
+            {
+                _field3.SetValue(null, _previous3);
+                Marshal.FreeHGlobal(_table3);
+            }
             if (_chrome is not null)
             {
                 _chrome.GetMethod("ResetForTests", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null, null);
