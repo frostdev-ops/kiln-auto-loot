@@ -35,6 +35,8 @@ internal sealed class BlastMining
     private readonly Action<string> _line;
     private readonly object _gate = new();
     private readonly List<Observation> _observations = [];
+    private readonly List<Observation> _stepBuf = [];
+    private readonly List<Observation> _afterBuf = [];
     private readonly List<Edit> _edits = [];
     private readonly List<NativeAttachment> _handles = [];
     private readonly List<EventSubscription> _subscriptions = [];
@@ -87,10 +89,43 @@ internal sealed class BlastMining
     public IReadOnlyList<uint> Players => _players;
     public Action<BlastShot, string?, IReadOnlyDictionary<byte, long>, IReadOnlyList<(uint Item, int Count)>>? Ran { get; set; }
 
+    private static bool ContainsPlayer(uint[] players, uint id)
+    {
+        for (var i = 0; i < players.Length; i++)
+            if (players[i] == id) return true;
+        return false;
+    }
+
     public void SetPlayers(IReadOnlyCollection<uint> players)
     {
         var now = _players;
-        if (now.Length == players.Count && players.All(p => Array.IndexOf(now, p) >= 0)) return;
+        if (players.Count == 0)
+        {
+            if (now.Length != 0) _players = [];
+            return;
+        }
+        if (players is IReadOnlyList<uint> list && now.Length == list.Count)
+        {
+            var same = true;
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (ContainsPlayer(now, list[i])) continue;
+                same = false;
+                break;
+            }
+            if (same) return;
+        }
+        else if (now.Length == players.Count)
+        {
+            var same = true;
+            foreach (var p in players)
+            {
+                if (ContainsPlayer(now, p)) continue;
+                same = false;
+                break;
+            }
+            if (same) return;
+        }
         _players = [.. players];
     }
 
@@ -110,11 +145,15 @@ internal sealed class BlastMining
     public void Step()
     {
         if (!_taking && _handles.Count > 0) _taking = Ready();
-        Observation[] observations;
-        lock (_gate) observations = [.. _observations];
-        var starts = 0;
-        foreach (var o in observations)
+        _stepBuf.Clear();
+        lock (_gate)
         {
+            if (_observations.Count > 0) _stepBuf.AddRange(_observations);
+        }
+        var starts = 0;
+        for (var i = 0; i < _stepBuf.Count; i++)
+        {
+            var o = _stepBuf[i];
             if (o.Completed)
             {
                 try { Count(o); }
@@ -135,16 +174,25 @@ internal sealed class BlastMining
             }
             catch (Exception) { o.Invalid = true; Interlocked.Increment(ref _failed); }
         }
+        _stepBuf.Clear();
         PruneEdits();
     }
 
     /// <summary>Post: the game's jobs have finished. Read once, without extending the window into another sim step.</summary>
     public void AfterStep()
     {
-        Observation[] observations;
-        lock (_gate) observations = _observations.Where(o => o.Seen && !o.Completed).ToArray();
-        foreach (var o in observations)
+        _afterBuf.Clear();
+        lock (_gate)
         {
+            for (var i = 0; i < _observations.Count; i++)
+            {
+                var o = _observations[i];
+                if (o.Seen && !o.Completed) _afterBuf.Add(o);
+            }
+        }
+        for (var i = 0; i < _afterBuf.Count; i++)
+        {
+            var o = _afterBuf[i];
             try
             {
                 if (!o.Invalid && o.Before is not null && o.Own is { Finished: true } own &&
@@ -154,6 +202,7 @@ internal sealed class BlastMining
             catch (Exception) { Interlocked.Increment(ref _failed); }
             finally { o.Completed = true; }
         }
+        _afterBuf.Clear();
     }
 
     private void Remove(Observation o) { lock (_gate) _observations.Remove(o); }
@@ -161,10 +210,19 @@ internal sealed class BlastMining
     {
         lock (_gate)
         {
-            var active = _observations.Where(o => o.Before is not null).ToArray();
-            if (active.Length == 0) { _edits.Clear(); return; }
-            var oldest = active.Min(o => o.Start);
-            _edits.RemoveAll(e => e.Sequence <= oldest);
+            if (_edits.Count == 0) return;
+            var hasActive = false;
+            var oldest = long.MaxValue;
+            for (var i = 0; i < _observations.Count; i++)
+            {
+                var o = _observations[i];
+                if (o.Before is null) continue;
+                hasActive = true;
+                if (o.Start < oldest) oldest = o.Start;
+            }
+            if (!hasActive) { _edits.Clear(); return; }
+            for (var i = _edits.Count - 1; i >= 0; i--)
+                if (_edits[i].Sequence <= oldest) _edits.RemoveAt(i);
         }
     }
 

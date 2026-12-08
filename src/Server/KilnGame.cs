@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The real game layer: Kiln 0.2.0-dev.28 calls. Tick thread only; server world only.
+using System.Runtime.InteropServices;
 using Kiln;
 using KilnAutoLoot.Core;
 
@@ -16,11 +17,23 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
     private readonly bool _moves = Capabilities.Is("items.move");
     private readonly bool _combat = Capabilities.Is("kiln.combat");
     private readonly bool _sight = Capabilities.Is("queries.line_of_sight");
+    private readonly List<GamePlayer> _playersBuf = [];
+    private readonly List<KilnAutoLoot.Core.InventorySlotRead> _bagSlotsBuf = [];
+
+    [StructLayout(LayoutKind.Sequential, Size = 16)]
+    private struct Bytes16 { }
+
+    [StructLayout(LayoutKind.Sequential, Size = 28)]
+    private struct Bytes28 { }
+
+    [StructLayout(LayoutKind.Sequential, Size = 32)]
+    private struct Bytes32 { }
 
     public IReadOnlyList<GamePlayer> Players()
     {
         var all = Kiln.Players.All;
-        var list = new List<GamePlayer>(all.Count);
+        _playersBuf.Clear();
+        if (_playersBuf.Capacity < all.Count) _playersBuf.Capacity = all.Count;
         foreach (var p in all)
         {
             if (p.State != PlayerState.InGame || p.IsDead || p.Position is not { } at) continue;
@@ -28,9 +41,9 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
             var nearBase = p.IsInBase || p.Is(PlayerStateId.IsNearBuildingZone);
             // a user group without "access inventories" gets no prompt at a chest: no farm animal's produce either
             var inventories = !p.PermissionsKnown || p.Can(PlayerPermissions.AccessInventories);
-            list.Add(new GamePlayer(p.Entity, at, ui, nearBase, inventories));
+            _playersBuf.Add(new GamePlayer(p.Entity, at, ui, nearBase, inventories));
         }
-        return list;
+        return _playersBuf;
     }
 
     public IReadOnlyList<EntityId> Find(string component) => World.Find(component);
@@ -106,7 +119,30 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         item = 0;
         amount = 0;
         rarity = -1;
-        return Pickup() is { } l && World.ReadBytes(entity, l.Component) is { } bytes && l.TryRead(bytes, out item, out amount, out rarity);
+        return Pickup() is { } l && ReadPickupWithLayout(entity, l, out item, out amount, out rarity);
+    }
+
+    /// <summary>Reads ground pickup fields directly onto the stack via <see cref="World.TryRead{T}"/> when the build's
+    /// pickup component fits in a fixed stack buffer (avoiding World.ReadBytes's per-call byte[] allocation).</summary>
+    internal static bool ReadPickupWithLayout(EntityId entity, PickupLayout l, out uint item, out int amount, out int rarity)
+    {
+        item = 0;
+        amount = 0;
+        rarity = -1;
+        var need = Math.Max(l.ItemAt + 4, Math.Max(l.AmountAt + l.AmountSize, l.RarityAt + 1));
+        if (need <= 8 && l.Size >= 8)
+            return World.TryRead<ulong>(entity, l.Component, out var raw) &&
+                   l.TryRead(MemoryMarshal.AsBytes(new ReadOnlySpan<ulong>(in raw)), out item, out amount, out rarity);
+        if (need <= 16 && l.Size >= 16)
+            return World.TryRead<Bytes16>(entity, l.Component, out var raw) &&
+                   l.TryRead(MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes16>(in raw)), out item, out amount, out rarity);
+        if (need <= 28 && l.Size >= 28)
+            return World.TryRead<Bytes28>(entity, l.Component, out var raw) &&
+                   l.TryRead(MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes28>(in raw)), out item, out amount, out rarity);
+        if (need <= 32 && l.Size >= 32)
+            return World.TryRead<Bytes32>(entity, l.Component, out var raw) &&
+                   l.TryRead(MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes32>(in raw)), out item, out amount, out rarity);
+        return World.ReadBytes(entity, l.Component) is { } bytes && l.TryRead(bytes, out item, out amount, out rarity);
     }
 
     public bool HasInventory(EntityId entity) => Ecs.Has<Ecs.Inventory>(entity);
@@ -137,14 +173,16 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
     {
         if (!_items || Items.Read(player) is not { } inv) return null;
         var (bar0, bar1) = ActionBars(player);
-        var slots = new List<KilnAutoLoot.Core.InventorySlotRead>(inv.Slots.Count);
+        _bagSlotsBuf.Clear();
+        if (_bagSlotsBuf.Capacity < inv.Slots.Count) _bagSlotsBuf.Capacity = inv.Slots.Count;
         foreach (var s in inv.Slots)
         {
             var at = s.Link >= 0 && s.Link < inv.Inventories.Count ? inv.Inventories[s.Link].Inventory.Value : 0u;
-            slots.Add(new KilnAutoLoot.Core.InventorySlotRead(s.IsEmpty ? 0 : s.Item.Value, s.IsEmpty ? 0 : s.Count,
+            _bagSlotsBuf.Add(new KilnAutoLoot.Core.InventorySlotRead(s.IsEmpty ? 0 : s.Item.Value, s.IsEmpty ? 0 : s.Count,
                 s.Category == InventoryCategory.Generic, at));
         }
-        var (list, free) = KilnAutoLoot.Core.BackpackRead.From(slots, bar0, bar1);
+        var (list, free) = KilnAutoLoot.Core.BackpackRead.From(_bagSlotsBuf, bar0, bar1);
+        _bagSlotsBuf.Clear();
         return new BagRead(list, free);
     }
 

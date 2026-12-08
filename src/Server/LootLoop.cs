@@ -105,13 +105,40 @@ internal sealed class LootLoop
     private int _workAt, _workSightRetries;
     private bool _retrySightNextStep;
     private bool _scanOpen;
-    private IEnumerator<bool>? _preparing;
+    private bool _prepActive;
+    private PrepStage _prepStage;
+    private readonly List<PlayerLoot> _recomputeBuf = [];
+    private readonly List<GamePlayer> _prepPlayers = [];
+    private readonly List<(EntityId Player, bool Read)> _appliedSettings = [];
+    private bool _hasPendingSettings;
+    private bool _recomputeInit, _playersInit;
+    private int _prepIdx, _prepRotateIdx, _prepListIdx, _prepOrder, _prepCheap;
+    private PlayerLoot? _prepPlayer;
+    private GamePlayer _prepGp;
+    private float _prepRadius;
+    private double _prepRadiusSq;
     private IReadOnlyList<GamePlayer> _livePlayers = [];
     private long _scanMicros;
     private int _scanSteps;
     private StepWork _step;
     private long _stepEnd = long.MaxValue;
+    public long LastStepMicros { get; private set; }
     private long? _lastSlowLine;
+
+    private enum PrepStage
+    {
+        IgnoreRecompute,
+        JoinPlayers,
+        PlayerStart,
+        EnemyPrepare,
+        EnemyCheck,
+        FishPrepare,
+        FishScan,
+        ListStart,
+        ListPrepare,
+        ListScan,
+        DrainOrdered,
+    }
     private readonly HashSet<(EntityId Player, ulong Key, ulong Slot, string State)> _moveNotes = [];
     private int _moveLines;
     private bool _moveCapSaid;
@@ -232,29 +259,43 @@ internal sealed class LootLoop
 
     /// <summary>A settings message from a player's game: kept as the player's latest, applied by
     /// <see cref="ApplyQueuedSettings"/> (a newer one before that replaces it).</summary>
-    public void QueuePersonal(EntityId player, string json, uint[]? skipIds, uint[]? onlyIds = null) =>
+    public void QueuePersonal(EntityId player, string json, uint[]? skipIds, uint[]? onlyIds = null)
+    {
         Join(player).PendingSettings = (json ?? "", skipIds ?? [], onlyIds ?? []);
+        _hasPendingSettings = true;
+    }
 
     /// <summary>On the tick: applies each player's latest settings message when the last one was applied at least
     /// <see cref="SettingsGapMs"/> ago, so a game that sends many costs one application per gap, and at most
     /// <see cref="SettingsPerTick"/> per tick. Returns the players
     /// applied, with whether their JSON read (false = the previous settings stay).</summary>
-    public List<(EntityId Player, bool Read)> ApplyQueuedSettings()
+    public IReadOnlyList<(EntityId Player, bool Read)> ApplyQueuedSettings()
     {
-        var applied = new List<(EntityId, bool)>();
+        if (!_hasPendingSettings) return [];
+        _appliedSettings.Clear();
+        var anyLeft = false;
         var now = _clock.NowMs;
         foreach (var p in _players.Values)
         {
-            if (applied.Count >= SettingsPerTick) break;
             if (p.PendingSettings is not { } pending) continue;
-            if (p.SettingsAppliedAt is { } at && now - at < SettingsGapMs) continue;
+            if (_appliedSettings.Count >= SettingsPerTick)
+            {
+                anyLeft = true;
+                break;
+            }
+            if (p.SettingsAppliedAt is { } at && now - at < SettingsGapMs)
+            {
+                anyLeft = true;
+                continue;
+            }
             p.PendingSettings = null;
             p.SettingsAppliedAt = now;
             var sent = SettingsJson.Read(pending.Json);
             SetPersonal(p.Entity, sent, pending.SkipIds, pending.OnlyIds);
-            applied.Add((p.Entity, sent is not null));
+            _appliedSettings.Add((p.Entity, sent is not null));
         }
-        return applied;
+        if (!anyLeft) _hasPendingSettings = false;
+        return _appliedSettings.Count == 0 ? [] : _appliedSettings;
     }
 
     public void SetWindowOpen(EntityId player, bool open)
@@ -404,9 +445,15 @@ internal sealed class LootLoop
         _work.Clear();
         _workAt = _workSightRetries = 0;
         _scanOpen = false;
-        _preparing?.Dispose();
-        _preparing = null;
+        _prepActive = false;
+        _recomputeInit = _playersInit = false;
+        _recomputeBuf.Clear();
+        _prepPlayers.Clear();
+        _prepPlayer = null;
+        _appliedSettings.Clear();
+        _hasPendingSettings = false;
         _livePlayers = [];
+        LastStepMicros = 0;
         _index.Reset();
     }
 
@@ -487,6 +534,7 @@ internal sealed class LootLoop
     /// <see cref="SlowStepMicros"/> leaves one "slow scan" key line (at most one per <see cref="SlowLineGapMs"/>).</summary>
     public void Step()
     {
+        LastStepMicros = 0;
         var now = _clock.NowMs;
         if (!_scanOpen)
         {
@@ -498,6 +546,7 @@ internal sealed class LootLoop
         if (!_scanOpen) Begin();
         Continue(started, StepBudgetMicros);
         var spent = _micros() - started;
+        LastStepMicros = spent;
         if (spent > SlowStepMicros) SlowLine(spent, now);
     }
 
@@ -514,6 +563,7 @@ internal sealed class LootLoop
         _step = default;
         Begin();
         Continue(started, long.MaxValue);
+        LastStepMicros = _micros() - started;
     }
 
     /// <summary>Starts a scan. Discovery, ordering and enemy checks are resumed by Continue, not done here.</summary>
@@ -536,37 +586,249 @@ internal sealed class LootLoop
             _lastBlink = now;
             Counters.Rechecks++;
         }
-        _preparing = Prepare().GetEnumerator();
+        _prepActive = true;
+        _prepStage = PrepStage.IgnoreRecompute;
+        _recomputeInit = _playersInit = false;
     }
 
-    private IEnumerable<bool> Prepare()
+    private bool StepPreparation()
     {
-        if (_ignoreVersion != _data.Items.Version)
-            foreach (var player in _players.Values.ToArray())
+        while (true)
+        {
+            switch (_prepStage)
             {
-                Recompute(player);
-                yield return true;
+                case PrepStage.IgnoreRecompute:
+                    if (!_recomputeInit)
+                    {
+                        if (_ignoreVersion != _data.Items.Version)
+                        {
+                            _recomputeBuf.Clear();
+                            _recomputeBuf.AddRange(_players.Values);
+                            _prepIdx = 0;
+                            _recomputeInit = true;
+                        }
+                        else
+                        {
+                            _prepStage = PrepStage.JoinPlayers;
+                            continue;
+                        }
+                    }
+                    if (_prepIdx < _recomputeBuf.Count)
+                    {
+                        Recompute(_recomputeBuf[_prepIdx++]);
+                        return true;
+                    }
+                    _recomputeBuf.Clear();
+                    _recomputeInit = false;
+                    _prepStage = PrepStage.JoinPlayers;
+                    continue;
+
+                case PrepStage.JoinPlayers:
+                    if (!_playersInit)
+                    {
+                        _prepPlayers.Clear();
+                        if (_prepPlayers.Capacity < _livePlayers.Count) _prepPlayers.Capacity = _livePlayers.Count;
+                        for (var i = 0; i < _livePlayers.Count; i++) _prepPlayers.Add(_livePlayers[i]);
+                        _playerIds.Clear();
+                        _prepIdx = 0;
+                        _playersInit = true;
+                    }
+                    if (_prepIdx < _prepPlayers.Count)
+                    {
+                        var gp = _prepPlayers[_prepIdx++];
+                        _playerIds.Add(gp.Entity);
+                        Join(gp.Entity);
+                        return true;
+                    }
+                    _playersInit = false;
+                    _reachOf.Clear();
+                    for (var i = 0; i < _prepPlayers.Count; i++)
+                    {
+                        var gp = _prepPlayers[i];
+                        _reachOf.Add((gp.Position, Reach(Join(gp.Entity).Settings)));
+                    }
+                    _index.Begin(_reachOf);
+                    _step.Players = _prepPlayers.Count;
+                    _prepRotateIdx = 0;
+                    _prepStage = PrepStage.PlayerStart;
+                    continue;
+
+                case PrepStage.PlayerStart:
+                    while (_prepRotateIdx < _prepPlayers.Count)
+                    {
+                        var gp = _prepPlayers[(_prepRotateIdx + _rotate) % _prepPlayers.Count];
+                        var p = Join(gp.Entity);
+                        _prepPlayer = p;
+                        _prepGp = gp;
+                        Counters.PlayerScans++;
+                        if (!Ready(p, gp))
+                        {
+                            _prepRotateIdx++;
+                            continue;
+                        }
+                        if (p.Settings.EnemyPause)
+                        {
+                            _prepStage = PrepStage.EnemyPrepare;
+                            if (_index.StartPrepare(EnemyComponent)) return true;
+                            goto case PrepStage.EnemyPrepare;
+                        }
+                        goto AfterEnemyChecks;
+                    }
+                    if (_prepPlayers.Count > 0) _rotate = (_rotate + 1) % _prepPlayers.Count;
+                    _prepPlayer = null;
+                    return false;
+
+                case PrepStage.EnemyPrepare:
+                    if (_index.StepPrepare()) return true;
+                    _prepIdx = 0;
+                    _prepStage = PrepStage.EnemyCheck;
+                    goto case PrepStage.EnemyCheck;
+
+                case PrepStage.EnemyCheck:
+                {
+                    var enemyNear = _index.Near(EnemyComponent);
+                    var p = _prepPlayer!;
+                    var gp = _prepGp;
+                    if (_prepIdx < enemyNear.Count)
+                    {
+                        var (e, at) = enemyNear[_prepIdx++];
+                        var enemyStart = _micros();
+                        var inspectBefore = _step.InspectMicros;
+                        var pauses = at.DistanceTo(gp.Position) <= p.Settings.EnemyDistance &&
+                            Classify(e) is { Rule: { } er } && Release.IsPausingEnemy(er, _game.IsDead(e));
+                        _step.EnemyMicros += _micros() - enemyStart - (_step.InspectMicros - inspectBefore);
+                        if (pauses)
+                        {
+                            p.Enemy.EnemySeen();
+                            Counters.EnemyNear++;
+                            _prepIdx = enemyNear.Count;
+                        }
+                        return true;
+                    }
+                    goto AfterEnemyChecks;
+                }
+
+                AfterEnemyChecks:
+                {
+                    var p = _prepPlayer!;
+                    var gp = _prepGp;
+                    var s = p.Settings;
+                    if (p.Enemy.Paused(s.EnemyPause))
+                    {
+                        Counters.EnemyPauses++;
+                        ProbeTrace.Note(gp.Entity, "player: paused, an enemy is near (Pause near enemies)");
+                        _prepRotateIdx++;
+                        _prepStage = PrepStage.PlayerStart;
+                        continue;
+                    }
+                    ProbeTrace.Note(gp.Entity, "player: looked around");
+                    Counters.PlayersLooting++;
+                    _ordered.Clear();
+                    _seen.Clear();
+                    _prepOrder = 0;
+                    _prepCheap = 0;
+                    _prepIdx = 0;
+                    _prepListIdx = 0;
+                    _prepRadius = LootRules.SearchRadius(s);
+                    var rp = _prepRadius + 1e-6;
+                    _prepRadiusSq = rp * rp;
+                    if (s.Fish && !s.CorpsesOnly && _spotsDue)
+                    {
+                        _prepStage = PrepStage.FishPrepare;
+                        if (_index.StartPrepare(FishingSpotComponent)) return true;
+                        goto case PrepStage.FishPrepare;
+                    }
+                    _prepStage = PrepStage.ListStart;
+                    continue;
+                }
+
+                case PrepStage.FishPrepare:
+                    if (_index.StepPrepare()) return true;
+                    _prepIdx = 0;
+                    _prepStage = PrepStage.FishScan;
+                    goto case PrepStage.FishScan;
+
+                case PrepStage.FishScan:
+                {
+                    var spots = _index.Near(FishingSpotComponent);
+                    var gp = _prepGp;
+                    var s = _prepPlayer!.Settings;
+                    while (_prepIdx < spots.Count)
+                    {
+                        var (e, at) = spots[_prepIdx++];
+                        var d = at.DistanceTo(gp.Position);
+                        if (d <= s.Radius && !_spotsSaid.Contains(e)) _ordered.Enqueue((e, true), (0, d, _prepOrder++));
+                        if (++_prepCheap % CandidateIndex.CheapTurn == 0) return true;
+                    }
+                    _prepListIdx = 0;
+                    _prepStage = PrepStage.ListStart;
+                    continue;
+                }
+
+                case PrepStage.ListStart:
+                {
+                    var lists = Lists();
+                    if (_prepListIdx < lists.Length)
+                    {
+                        _prepStage = PrepStage.ListPrepare;
+                        if (_index.StartPrepare(lists[_prepListIdx])) return true;
+                        goto case PrepStage.ListPrepare;
+                    }
+                    _prepStage = PrepStage.DrainOrdered;
+                    goto case PrepStage.DrainOrdered;
+                }
+
+                case PrepStage.ListPrepare:
+                    if (_index.StepPrepare()) return true;
+                    _prepIdx = 0;
+                    _prepStage = PrepStage.ListScan;
+                    goto case PrepStage.ListScan;
+
+                case PrepStage.ListScan:
+                {
+                    var list = Lists()[_prepListIdx];
+                    var near = _index.Near(list);
+                    var p = _prepPlayer!;
+                    var gp = _prepGp;
+                    var s = p.Settings;
+                    while (_prepIdx < near.Count)
+                    {
+                        var (e, at) = near[_prepIdx++];
+                        double dx = at.X - gp.Position.X, dy = at.Y - gp.Position.Y, dz = at.Z - gp.Position.Z;
+                        var d2 = dx * dx + dy * dy + dz * dz;
+                        var classified = false;
+                        if (d2 <= _prepRadiusSq)
+                        {
+                            var d = Math.Sqrt(d2);
+                            if (d <= _prepRadius && !_playerIds.Contains(e) && _seen.Add(e))
+                            {
+                                if (s.CorpsesOnly)
+                                {
+                                    classified = true;
+                                    if (Classify(e) is { Rule: { } rule, Key: var key })
+                                        RememberFallen(key, at, rule, rule.Group == Group.Enemy && _game.IsDead(e));
+                                }
+                                _ordered.Enqueue((e, false), (1, d, _prepOrder++));
+                            }
+                        }
+                        if (classified || ++_prepCheap % CandidateIndex.CheapTurn == 0) return true;
+                    }
+                    _prepListIdx++;
+                    _prepStage = PrepStage.ListStart;
+                    continue;
+                }
+
+                case PrepStage.DrainOrdered:
+                    while (_ordered.TryDequeue(out var next, out _))
+                    {
+                        _work.Add((_prepPlayer!, _prepGp, next.Id, next.Spot, _prepPlayer!.Settings.CorpsesOnly));
+                        if (++_prepCheap % CandidateIndex.CheapTurn == 0) return true;
+                    }
+                    _prepRotateIdx++;
+                    _prepStage = PrepStage.PlayerStart;
+                    continue;
             }
-        // Snapshot the players for discovery. Continue refreshes live state each step before using prepared work.
-        var players = _livePlayers;
-        _playerIds.Clear();
-        foreach (var gp in players)
-        {
-            _playerIds.Add(gp.Entity);
-            Join(gp.Entity);
-            yield return true;
         }
-        _reachOf.Clear();
-        foreach (var gp in players) _reachOf.Add((gp.Position, Reach(Join(gp.Entity).Settings)));
-        _index.Begin(_reachOf);
-        _step.Players = players.Count;
-        // Lazy per-player discovery below avoids searching at all while everybody is paused/off.
-        for (var i = 0; i < players.Count; i++)
-        {
-            var gp = players[(i + _rotate) % players.Count];
-            foreach (var turn in ScanPlayer(Join(gp.Entity), gp)) yield return turn;
-        }
-        if (players.Count > 0) _rotate = (_rotate + 1) % players.Count;
     }
 
     /// <summary>At most one indivisible operation beyond the deadline, including preparation. No minimum target
@@ -585,20 +847,16 @@ internal sealed class LootLoop
         var turns = 0;
         // one clock read per turn: the end of one turn is the start of the next (0.2.22; three before)
         var now = _micros();
-        while (_preparing is not null && (turns == 0 || now - stepStart < budget))
+        while (_prepActive && (turns == 0 || now - stepStart < budget))
         {
             t0 = now;
             var inspectBefore = _step.InspectMicros;
             var enemyBefore = _step.EnemyMicros;
-            var more = _preparing.MoveNext();
+            var more = StepPreparation();
             now = _micros();
             _step.StartMicros += now - t0 - (_step.InspectMicros - inspectBefore) - (_step.EnemyMicros - enemyBefore);
             turns++;
-            if (!more)
-            {
-                _preparing.Dispose();
-                _preparing = null;
-            }
+            if (!more) _prepActive = false;
         }
         _step.Finds = _index.Finds;
         _step.FindMicros = _index.FindMicros;
@@ -611,7 +869,7 @@ internal sealed class LootLoop
         var targetsStart = _micros();
         var inspected = _step.InspectMicros;
         _calls.On = true;   // each game call of the targets is timed: a slow one is named in the "slow scan" line
-        while (_preparing is null && _workAt < _work.Count && _micros() - stepStart < budget)
+        while (!_prepActive && _workAt < _work.Count && _micros() - stepStart < budget)
         {
             var (p, _, e, spot, fallenReady) = _work[_workAt++];
             var sightRetries = _workSightRetries;
@@ -643,14 +901,15 @@ internal sealed class LootLoop
         _calls.On = false;
         _step.TargetMicros = _micros() - targetsStart - (_step.InspectMicros - inspected);
         _scanMicros += _micros() - stepStart;
-        if (_preparing is not null || _workAt < _work.Count)
+        if (_prepActive || _workAt < _work.Count)
         {
-            foreach (var gp in _livePlayers)
-                ProbeTrace.Note(gp.Entity, $"player: scan paused at its time budget ({(_preparing is not null ? "candidate discovery/order or enemy checks" : "targets")}); resumes next server step");
+            for (var i = 0; i < _livePlayers.Count; i++)
+                ProbeTrace.Note(_livePlayers[i].Entity, $"player: scan paused at its time budget ({(_prepActive ? "candidate discovery/order or enemy checks" : "targets")}); resumes next server step");
             return;
         }
 
         _scanOpen = false;
+        _lastScan = _clock.NowMs;
         _work.Clear();
         _workAt = _workSightRetries = 0;
         if (_near is { } report && report.Scan == _scanNumber) FinishNear(report);
@@ -685,7 +944,7 @@ internal sealed class LootLoop
             (w.TargetMicros, "the target rules and game reads"),
         };
         var top = phases.MaxBy(x => x.Micros);
-        var left = _preparing is not null ? "candidate discovery/order or enemy checks left for the next steps"
+        var left = _prepActive ? "candidate discovery/order or enemy checks left for the next steps"
             : _scanOpen ? $"{_work.Count - _workAt} targets left for the next steps" : "the scan is done";
         _keyLine($"slow scan: {Ms(spent)} ms in one server step, most in {top.Name} ({Ms(top.Micros)} ms). " +
                  $"start {Ms(w.StartMicros)} ms: {w.Players} player(s), Players {Ms(w.PlayerMicros)} ms, {w.Finds} World.Find ({Ms(w.FindMicros)} ms, slowest call {Ms(w.SlowestFind)} ms), " +
@@ -734,88 +993,6 @@ internal sealed class LootLoop
         return true;
     }
 
-    private IEnumerable<bool> ScanPlayer(PlayerLoot p, GamePlayer gp)
-    {
-        var s = p.Settings;
-        Counters.PlayerScans++;
-        if (!Ready(p, gp)) yield break;
-        // Preparation also slices enemy classification, radius filtering and priority-queue insertion/removal.
-        if (s.EnemyPause)
-        {
-            foreach (var turn in _index.Prepare(EnemyComponent)) yield return turn;
-            foreach (var (e, at) in _index.Near(EnemyComponent))
-            {
-                var enemyStart = _micros();
-                var inspectBefore = _step.InspectMicros;
-                var pauses = at.DistanceTo(gp.Position) <= s.EnemyDistance &&
-                    Classify(e) is { Rule: { } er } && Release.IsPausingEnemy(er, _game.IsDead(e));
-                _step.EnemyMicros += _micros() - enemyStart - (_step.InspectMicros - inspectBefore);
-                if (pauses)
-                {
-                    p.Enemy.EnemySeen();
-                    Counters.EnemyNear++;
-                }
-                yield return true;
-                if (pauses) break;
-            }
-        }
-        if (p.Enemy.Paused(s.EnemyPause))
-        {
-            Counters.EnemyPauses++;
-            ProbeTrace.Note(gp.Entity, "player: paused, an enemy is near (Pause near enemies)");
-            yield break;
-        }
-        ProbeTrace.Note(gp.Entity, "player: looked around");
-        Counters.PlayersLooting++;
-        // one player's preparation at a time (Prepare runs them in turn), so the queue and the set are the loop's own,
-        // emptied here (one left over by a scan that ended early holds nothing of this one)
-        var ordered = _ordered;
-        var seen = _seen;
-        ordered.Clear();
-        seen.Clear();
-        var order = 0;
-        var cheap = 0;
-        if (s.Fish && !s.CorpsesOnly && _spotsDue)
-        {
-            foreach (var turn in _index.Prepare(FishingSpotComponent)) yield return turn;
-            foreach (var (e, at) in _index.Near(FishingSpotComponent))
-            {
-                var d = at.DistanceTo(gp.Position);
-                if (d <= s.Radius && !_spotsSaid.Contains(e)) ordered.Enqueue((e, true), (0, d, order++));
-                if (++cheap % CandidateIndex.CheapTurn == 0) yield return true;
-            }
-        }
-        var radius = LootRules.SearchRadius(s);
-        foreach (var component in Lists())
-        {
-            foreach (var turn in _index.Prepare(component)) yield return turn;
-            foreach (var (e, at) in _index.Near(component))
-            {
-                var d = at.DistanceTo(gp.Position);
-                var classified = false;
-                if (d <= radius && !_playerIds.Contains(e) && seen.Add(e))
-                {
-                    // Discover every fallen source before any pickup is taken: a farther target may be the closer
-                    // boss to a drop. One candidate per turn keeps this inside the preparation step budget.
-                    if (s.CorpsesOnly)
-                    {
-                        classified = true;
-                        if (Classify(e) is { Rule: { } rule, Key: var key })
-                            RememberFallen(key, at, rule, rule.Group == Group.Enemy && _game.IsDead(e));
-                    }
-                    ordered.Enqueue((e, false), (1, d, order++));
-                }
-                // a turn after each game call (Classify), else after CheapTurn candidates (a few microseconds)
-                if (classified || ++cheap % CandidateIndex.CheapTurn == 0) yield return true;
-            }
-        }
-        while (ordered.TryDequeue(out var next, out _))
-        {
-            _work.Add((p, gp, next.Id, next.Spot, s.CorpsesOnly));
-            if (++cheap % CandidateIndex.CheapTurn == 0) yield return true;
-        }
-    }
-
     /// <summary>The component lists a player's targets come from, the build's pickup component first.</summary>
     private string[] Lists()
     {
@@ -834,24 +1011,13 @@ internal sealed class LootLoop
         // critters (fishing bait swarms), and fish while Fish is on: one kiln.log line each, taken or why not
         // (CritterWatch)
         if (classified is { Rule: { } wr, Key: var wk } && WatchOf(p, wr) is { } watch)
-        {
-            var critter = wr.Group == Group.Critter;
-            if (watch.Seen(wk) && critter) Counters.CrittersSeen++;
-            if (watch.Again(wk, _clock.NowMs, ms => WatchLine(p, wr, d2, dy,
-                    $"still there {ms} ms after its take was sent: the game did not hand the {Thing(wr)} over " +
-                    $"({LiveState(e)})")) is { } still)
-            {
-                if (critter) Counters.CrittersStuck++;
-                _keyLine(still);
-            }
-        }
+            CheckStuckWatch(p, e, wk, wr, watch, d2, dy);
         if (!HeightAllows(p, gp, e, classified?.Rule, classified?.Key ?? 0, at)) return;
         if (classified is not { Rule: { } rule, Key: var key })
         {
             ProbeTrace.Note(e, "table: not in the template table (never taken)");
             Counters.UnknownTemplates++;   // a template not in templates.txt: never
-            if (TemplateOf(e) is { } g && _critters.Unknown(g, () => _game.TemplateName(g), _data.Templates.BaitNote) is { } unknown)
-                _keyLine(unknown);
+            if (TemplateOf(e) is { } g && !_critters.UnknownSeen(g)) LogUnknownTemplate(g);
             return;
         }
         if ((rule.Flags & TemplateFlags.Decor) != 0 && p.Settings.OldBooks && gp.NearBase)
@@ -975,6 +1141,25 @@ internal sealed class LootLoop
         _ => v.ToString(),
     };
 
+    private void CheckStuckWatch(PlayerLoot p, EntityId e, ulong wk, TemplateRule wr, CritterWatch watch, float d2, double dy)
+    {
+        var critter = wr.Group == Group.Critter;
+        if (watch.Seen(wk) && critter) Counters.CrittersSeen++;
+        if (watch.Again(wk, _clock.NowMs, ms => WatchLine(p, wr, d2, dy,
+                $"still there {ms} ms after its take was sent: the game did not hand the {Thing(wr)} over " +
+                $"({LiveState(e)})")) is { } still)
+        {
+            if (critter) Counters.CrittersStuck++;
+            _keyLine(still);
+        }
+    }
+
+    private void LogUnknownTemplate(Guid g)
+    {
+        if (_critters.Unknown(g, () => _game.TemplateName(g), _data.Templates.BaitNote) is { } unknown)
+            _keyLine(unknown);
+    }
+
     // ---------------------------------------------------------------- container path
 
     /// <summary>An enemy fell here: remember its source before looting can empty and remove the corpse.</summary>
@@ -1002,7 +1187,7 @@ internal sealed class LootLoop
         {
             ProbeTrace.Note(e, $"container: refused ({verdict})");
             CountRefusal(p, verdict, noticeItem);
-            UnreadLine(p, e, key, rule, d2, () => CorpseRefusal(verdict, rule, s));
+            if (!_unread.Told(key)) UnreadRefusalLine(p, e, key, rule, d2, verdict);
             if (verdict == Verdict.YieldIgnored && noticeItem != 0 && Release.IsHarvest(rule)) SkipLeftLine(p, rule, noticeItem);
             return;
         }
@@ -1089,9 +1274,7 @@ internal sealed class LootLoop
         {
             var age = _clock.NowMs - p.PendingSince.GetValueOrDefault(key, _clock.NowMs);
             ProbeTrace.Note(e, $"loot: Items.Move still pending ({age} ms); no duplicate queued");
-            if (age >= MovePendingMs)
-                MoveLine(p, key, 0, "pending", () => $"move: player {p.Entity} source {e} {rule.Name}: pending {age} ms; " +
-                    $"{p.PendingMoves[key]} result(s) not received; no duplicate queued");
+            if (age >= MovePendingMs) LogPendingMoveLine(p, e, key, rule, age);
             return;
         }
         if (p.MoveRetryAt.TryGetValue(key, out var retry))
@@ -1461,6 +1644,13 @@ internal sealed class LootLoop
         write($"loot: player {p.Entity} left {rule.Name}: it gives {ItemName(item)}, which is on your skip list");
     }
 
+    private void UnreadRefusalLine(PlayerLoot p, EntityId e, ulong key, TemplateRule rule, float d2, Verdict verdict) =>
+        UnreadLine(p, e, key, rule, d2, () => CorpseRefusal(verdict, rule, p.Settings));
+
+    private void LogPendingMoveLine(PlayerLoot p, EntityId e, ulong key, TemplateRule rule, long age) =>
+        MoveLine(p, key, 0, "pending", () => $"move: player {p.Entity} source {e} {rule.Name}: pending {age} ms; " +
+            $"{p.PendingMoves[key]} result(s) not received; no duplicate queued");
+
     private static string CorpseRefusal(Verdict v, TemplateRule rule, PersonalSettings s) => v switch
     {
         Verdict.GroupOff when (s.Corpses || s.CorpsesOnly) && LootRules.CorpseKind(rule.Flags) == DropSource.Boss =>
@@ -1539,7 +1729,7 @@ internal sealed class LootLoop
         var withInventory = _game.HasInventory(e);
         // "Loot corpses only": a drop only enemies leave is a defeated enemy's; one other things drop too is when an
         // enemy fell near it
-        var drop = s.CorpsesOnly ? LootRules.DropSourceOf(rule.Flags, () => _fallen.Near(at)) : DropSource.None;
+        var drop = s.CorpsesOnly ? CheckDropSource(rule.Flags, at) : DropSource.None;
         var verdict = LootRules.Decide(JudgedBy(rule, liveItem, withInventory), released: false, d2, s, p.Filter, out var noticeItem,
             gp.NearBase, drop);
         var wanted = verdict == Verdict.Allowed;
@@ -1732,6 +1922,11 @@ internal sealed class LootLoop
         }
     }
 
+    private DropSource CheckDropSource(TemplateFlags flags, WorldPosition at) =>
+        (flags & TemplateFlags.FromEnemy) != 0 ? DropSource.Enemy
+        : (flags & TemplateFlags.MaybeFromEnemy) != 0 ? _fallen.Near(at)
+        : DropSource.None;
+
     /// <summary>The height fallback is checked both before sight and on the first Unknown answer itself.</summary>
     private bool HeightAllows(PlayerLoot p, GamePlayer gp, EntityId e, TemplateRule? rule, ulong key, WorldPosition at)
     {
@@ -1739,13 +1934,19 @@ internal sealed class LootLoop
         if ((rule is not null && !HeightWindow.AppliesTo(rule.Group)) || SightDecides(p) || HeightWindow.Allows(dy, p.Settings)) return true;
         ProbeTrace.Note(e, $"height: outside the height window fallback (dy {dy:0.0} m)");
         Counters.HeightOut++;
+        if (rule is not null && (rule.Group == Group.Fish || !_unread.Told(key)))
+            LogHeightRefusal(p, e, rule, key, gp.Position, at, dy);
+        return false;
+    }
+
+    private void LogHeightRefusal(PlayerLoot p, EntityId e, TemplateRule rule, ulong key, WorldPosition playerPos, WorldPosition targetAt, double dy)
+    {
         var outside = dy < 0
             ? $"{-dy:0.0} m below you, deeper than Depth below me ({p.Settings.HeightBelow:0} m)"
             : $"{dy:0.0} m above you, higher than Height above me ({p.Settings.HeightAbove:0} m)";
-        var d2 = DistanceSquared(gp.Position, at);
-        if (rule is { Group: Group.Fish }) WatchLeft(p, key, rule, d2, dy, outside);
-        if (rule is not null) UnreadLine(p, e, key, rule, d2, () => "it is " + outside);
-        return false;
+        var d2 = DistanceSquared(playerPos, targetAt);
+        if (rule.Group == Group.Fish) WatchLeft(p, key, rule, d2, dy, outside);
+        UnreadLine(p, e, key, rule, d2, () => "it is " + outside);
     }
 
     /// <summary>Line of sight decides what is in reach for this player (0.2.8): "Only what I can see" is on, the server
@@ -1780,7 +1981,7 @@ internal sealed class LootLoop
             rays = pending.Rays;
             pendingUntil = pending.Until;
             trace.Note(e, cached: true);
-            return BodySamples();
+            return CheckBodySamples(p, gp, e, key, targetAt, now, pendingUntil, trace, nextSample, rays);
         }
         p.PendingSight.Remove(key);
         var primary = _game.LineOfSight(gp.Entity, e, corpse: bodyCorpse);
@@ -1794,13 +1995,13 @@ internal sealed class LootLoop
                 return false;
             case Sight.Hidden when bodyCorpse && primary.Obstruction is not null:
                 _sightUnknownUntil = 0;
-                return BodySamples();
+                return CheckBodySamples(p, gp, e, key, targetAt, now, pendingUntil, trace, nextSample, rays);
             case Sight.Hidden:
                 // a closed door (0.2.22, no voxel obstruction) hides a corpse too: no lower samples
                 _sightUnknownUntil = 0;
                 Counters.SightBlocked++;
                 if (primary.Door is not null) Counters.SightDoor++;
-                Remember(false);
+                RememberSight(p, key, now, visible: false, trace);
                 return false;
             case Sight.Unknown when _game.SightAvailable:
                 // the check did not answer: "Only what I can see" leaves the target until one does (0.2.22; before, the
@@ -1809,80 +2010,81 @@ internal sealed class LootLoop
                 _sightUnknownUntil = now + SightRetryMs;
                 Counters.SightUnknown++;
                 ProbeTrace.Note(e, "sight: no answer; left until one comes (Only what I can see)");
-                Remember(false);
+                RememberSight(p, key, now, visible: false, trace);
                 return false;
             case Sight.Unknown:
                 // no line-of-sight check on this server: the height window decides, as documented
                 _sightUnknownUntil = now + SightRetryMs;
-                Remember(true);
+                RememberSight(p, key, now, visible: true, trace);
                 return HeightAllows(p, gp, e, rule, key, targetAt);
             default:
                 _sightUnknownUntil = 0;
-                Remember(true);
+                RememberSight(p, key, now, visible: true, trace);
                 return true;
         }
+    }
 
-        bool BodySamples()
+    private bool CheckBodySamples(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, WorldPosition targetAt,
+        long now, long pendingUntil, SightTrace trace, SightSample nextSample, int rays)
+    {
+        while (true)
         {
-            while (true)
+            // Each completed hit advances the stage before the next budget check. A continuation therefore spends
+            // no more primary/low rays on a corpse whose remaining sample still needs the shared ray budget.
+            if (rays >= 3)
             {
-                // Each completed hit advances the stage before the next budget check. A continuation therefore spends
-                // no more primary/low rays on a corpse whose remaining sample still needs the shared ray budget.
-                if (rays >= 3)
-                {
-                    SavePending();
-                    ProbeTrace.Note(e, "sight: three ray attempts spent; incomplete body check held until reevaluation, no take and no hidden cache");
+                SavePendingSight(p, key, pendingUntil, trace, nextSample, rays);
+                ProbeTrace.Note(e, "sight: three ray attempts spent; incomplete body check held until reevaluation, no take and no hidden cache");
+                return false;
+            }
+            if (_micros() >= _stepEnd)
+            {
+                SavePendingSight(p, key, pendingUntil, trace, nextSample, rays);
+                _retrySightNextStep = true;
+                ProbeTrace.Note(e, $"sight: {nextSample} waits for a later step's time budget; completed voxel hits retained");
+                return false;
+            }
+            var body = _game.LineOfSight(gp.Entity, e, nextSample, corpse: true);
+            if (body.State != Sight.Later) rays++; // BudgetExceeded did not cast a ray; Unknown is counted conservatively
+            trace = nextSample == SightSample.CorpseBody ? trace with { Body = body } : trace with { Upper = body };
+            trace.Sample(e, nextSample, body);
+            switch (body.State)
+            {
+                case Sight.Visible:
+                    _sightUnknownUntil = 0;
+                    RememberSight(p, key, now, visible: true, trace);  // only a definitively clear ray can rescue the known voxel hits
+                    return true;
+                case Sight.Hidden when nextSample == SightSample.CorpseBody && body.Obstruction is not null:
+                    nextSample = SightSample.CorpseUpper; // one more small height in the same body-origin column
+                    continue;
+                case Sight.Hidden:
+                    _sightUnknownUntil = 0;
+                    Counters.SightBlocked++;
+                    if (body.Door is not null) Counters.SightDoor++;
+                    RememberSight(p, key, now, visible: false, trace);
                     return false;
-                }
-                if (_micros() >= _stepEnd)
-                {
-                    SavePending();
-                    _retrySightNextStep = true;
-                    ProbeTrace.Note(e, $"sight: {nextSample} waits for a later step's time budget; completed voxel hits retained");
+                default:
+                    // BudgetExceeded/Unknown is neither "hidden" nor permission to loot through a known voxel.
+                    if (body.Reason == DoorSight.IndexUnavailable) Counters.SightDoorWait++;
+                    SavePendingSight(p, key, pendingUntil, trace, nextSample, rays);
+                    _retrySightNextStep = body.State == Sight.Later;
+                    ProbeTrace.Note(e, $"sight: {nextSample} unanswered; completed voxel hits retained, no take and no hidden cache");
                     return false;
-                }
-                var body = _game.LineOfSight(gp.Entity, e, nextSample, corpse: true);
-                if (body.State != Sight.Later) rays++; // BudgetExceeded did not cast a ray; Unknown is counted conservatively
-                trace = nextSample == SightSample.CorpseBody ? trace with { Body = body } : trace with { Upper = body };
-                trace.Sample(e, nextSample, body);
-                switch (body.State)
-                {
-                    case Sight.Visible:
-                        _sightUnknownUntil = 0;
-                        Remember(true);  // only a definitively clear ray can rescue the known voxel hits
-                        return true;
-                    case Sight.Hidden when nextSample == SightSample.CorpseBody && body.Obstruction is not null:
-                        nextSample = SightSample.CorpseUpper; // one more small height in the same body-origin column
-                        continue;
-                    case Sight.Hidden:
-                        _sightUnknownUntil = 0;
-                        Counters.SightBlocked++;
-                        if (body.Door is not null) Counters.SightDoor++;
-                        Remember(false);
-                        return false;
-                    default:
-                        // BudgetExceeded/Unknown is neither "hidden" nor permission to loot through a known voxel.
-                        if (body.Reason == DoorSight.IndexUnavailable) Counters.SightDoorWait++;
-                        SavePending();
-                        _retrySightNextStep = body.State == Sight.Later;
-                        ProbeTrace.Note(e, $"sight: {nextSample} unanswered; completed voxel hits retained, no take and no hidden cache");
-                        return false;
-                }
             }
         }
+    }
 
-        void SavePending()
-        {
-            if (!p.PendingSight.ContainsKey(key) && p.PendingSight.Count >= 2048) p.PendingSight.Clear();
-            p.PendingSight[key] = new(pendingUntil, trace, nextSample, rays);
-        }
+    private static void SavePendingSight(PlayerLoot p, ulong key, long pendingUntil, SightTrace trace, SightSample nextSample, int rays)
+    {
+        if (!p.PendingSight.ContainsKey(key) && p.PendingSight.Count >= 2048) p.PendingSight.Clear();
+        p.PendingSight[key] = new(pendingUntil, trace, nextSample, rays);
+    }
 
-        void Remember(bool visible)
-        {
-            p.PendingSight.Remove(key);
-            if (p.Sight.Count > 2048) p.Sight.Clear();
-            p.Sight[key] = (now + SightCacheMs, visible, trace);
-        }
+    private void RememberSight(PlayerLoot p, ulong key, long now, bool visible, SightTrace trace)
+    {
+        p.PendingSight.Remove(key);
+        if (p.Sight.Count > 2048) p.Sight.Clear();
+        p.Sight[key] = (now + SightCacheMs, visible, trace);
     }
 
     /// <summary>Line of sight answered "hidden" for this target lately (InSight false for another reason: the step's

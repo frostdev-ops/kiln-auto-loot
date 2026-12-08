@@ -24,7 +24,11 @@ internal sealed class CandidateIndex(IGame game, Func<long> micros)
 
     private readonly Dictionary<EntityId, WorldPosition?> _positions = new();
     private readonly Dictionary<string, Found> _near = new(StringComparer.Ordinal);
-    private readonly List<(WorldPosition At, double Reach)> _reach = [];
+    private readonly List<(WorldPosition At, double ReachSq)> _reach = [];
+    private Found? _prepFound;
+    private IReadOnlyList<EntityId>? _prepIds;
+    private int _prepIndex;
+    private int _prepCheap;
 
     /// <summary>This step's World.Find calls and position reads, with their individual and total times.</summary>
     public int Finds, Reads, Entities;
@@ -41,7 +45,14 @@ internal sealed class CandidateIndex(IGame game, Func<long> micros)
             found.Ready = false;
         }
         _reach.Clear();
-        _reach.AddRange(players);
+        for (var i = 0; i < players.Count; i++)
+        {
+            var r = players[i].Reach + 1e-6;
+            _reach.Add((players[i].At, r * r));
+        }
+        _prepFound = null;
+        _prepIds = null;
+        _prepIndex = _prepCheap = 0;
         Step();
     }
 
@@ -53,14 +64,13 @@ internal sealed class CandidateIndex(IGame game, Func<long> micros)
 
     public void Reset() => Begin([]);
 
-    /// <summary>Bounded turns: one per Find and per position read, and one per <see cref="CheapTurn"/> candidates whose
-    /// position this scan already read. The caller checks its deadline between turns.</summary>
-    public IEnumerable<bool> Prepare(string component)
+    /// <summary>Begins preparing <paramref name="component"/> (runs World.Find = one bounded turn if not yet ready).
+    /// Returns true if Find ran and <see cref="StepPrepare"/> should advance position reads.</summary>
+    public bool StartPrepare(string component)
     {
         if (!_near.TryGetValue(component, out var found)) _near[component] = found = new Found();
-        if (found.Ready) yield break;
+        if (found.Ready) return false;
         found.Ready = true;
-        var near = found.Near;
         var t0 = micros();
         var ids = game.Find(component);
         var spent = micros() - t0;
@@ -68,17 +78,30 @@ internal sealed class CandidateIndex(IGame game, Func<long> micros)
         SlowestFind = Math.Max(SlowestFind, spent);
         Finds++;
         Entities += ids.Count;
-        yield return true;
-        var cheap = 0;
-        for (var i = 0; i < ids.Count; i++)
+        _prepFound = found;
+        _prepIds = ids;
+        _prepIndex = 0;
+        _prepCheap = 0;
+        return true;
+    }
+
+    /// <summary>Advances one bounded turn of position reads for the active component: returns after each fresh position
+    /// read or <see cref="CheapTurn"/> cached reads. Returns true while more candidates remain, false when done.</summary>
+    public bool StepPrepare()
+    {
+        var ids = _prepIds;
+        var found = _prepFound;
+        if (ids is null || found is null) return false;
+        var near = found.Near;
+        while (_prepIndex < ids.Count)
         {
-            var id = ids[i];
+            var id = ids[_prepIndex++];
             var read = false;
             if (!_positions.TryGetValue(id, out var at))
             {
-                t0 = micros();
+                var t0 = micros();
                 at = game.PositionOf(id);
-                spent = micros() - t0;
+                var spent = micros() - t0;
                 ReadMicros += spent;
                 SlowestRead = Math.Max(SlowestRead, spent);
                 Reads++;
@@ -86,18 +109,25 @@ internal sealed class CandidateIndex(IGame game, Func<long> micros)
                 read = true;
             }
             if (at is { } p && InReach(p)) near.Add((id, p));
-            if (read || ++cheap >= CheapTurn)
+            if (read || ++_prepCheap >= CheapTurn)
             {
-                cheap = 0;
-                yield return true;
+                _prepCheap = 0;
+                return true;
             }
         }
+        _prepIds = null;
+        _prepFound = null;
+        return false;
     }
 
     private bool InReach(WorldPosition p)
     {
-        foreach (var r in _reach)
-            if (p.DistanceTo(r.At) <= r.Reach) return true;
+        for (var i = 0; i < _reach.Count; i++)
+        {
+            var r = _reach[i];
+            double dx = p.X - r.At.X, dy = p.Y - r.At.Y, dz = p.Z - r.At.Z;
+            if (dx * dx + dy * dy + dz * dz <= r.ReachSq) return true;
+        }
         return false;
     }
 
