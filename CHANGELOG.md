@@ -1,7 +1,10 @@
 # Changelog
 
 ## 0.2.34
-- **The Skipped note's Size slider works directly in percent (50–200 %).** Typing a number with Ctrl+Click or Tab, or
+- **Smoother server performance (fewer tick spikes and GC pauses).** Spreads heavy ruin-smash work across server ticks,
+  paces idle LootLoop scans, and eliminates background allocations on idle and paused ticks so hosted and dedicated
+  servers stay responsive.
+- **The Skipped note's Size slider works directly in percent (50-200 %).** Typing a number with Ctrl+Click or Tab, or
   stepping fast with a key or controller, now uses real percents instead of five-percent steps that multiplied your
   number by five. Hand-edited sizes that are not a multiple of five stay intact when you move the note's position, the
   slider grab greys out while at Kiln's own place, and the slider label updates on the same frame as you move it.
