@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.35
+- **New opt-in setting: "Still loot skipped items inside a Flame Altar"** (F8 > Filters, off by default; suggested by
+  HTR). Items on your skip list stay left behind out in the wild while still being auto-looted normally inside active
+  Flame Altar bases across plants, crops, loose pickups, chests, corpses, and felled trees. Only mode, F11 gather
+  focus, minimum gear rarity, quest items, group switches, and bag rules still apply as usual.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.34
 - **Smoother server performance (fewer tick spikes and GC pauses).** Spreads heavy ruin-smash work across server ticks,
   paces idle LootLoop scans, and eliminates background allocations on idle and paused ticks so hosted and dedicated
