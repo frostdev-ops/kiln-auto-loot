@@ -547,8 +547,9 @@ internal sealed class Smash
             if (kind == SmashKind.Tree)
             {
                 var yield = table.TreeYield(target.Template);
-                var ignoreSkip = s.LootSkippedInBase && filter is { Picks: false } && filter.Skip.Ids.Count > 0 && _world.InAltarBase(target.Position);
-                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped, cutSkipped, ignoreSkip);
+                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped, cutSkipped);
+                if (refusal == ItemRefusal.Skipped && s.LootSkippedInBase && _world.InAltarBase(target.Position))
+                    refusal = ItemRefusal.None;
                 if (refusal != ItemRefusal.None)
                 {
                     TreesLeft++;

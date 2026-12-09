@@ -2,6 +2,8 @@
 // Opt-in LootSkippedInBase: inside an active player Flame Altar build zone, items on the Skip list are still looted
 // (bushes, crops, ground drops, chests, corpses, unread piles, walk-over holds and pulls), while targets outside bases,
 // abandoned altars, Only mode, gather focus, minimum gear rarity, quest items, group switches and bag rules still decide.
+using System.Numerics;
+using System.Reflection;
 using Kiln;
 using KilnAutoLoot.Client;
 using KilnAutoLoot.Core;
@@ -463,5 +465,278 @@ public sealed class SkipInBaseTests
         link.SetInfo(new ServerInfoMsg(SettingsJson.Write(effective), "{}", 0, true, false, true, true, 0));
         Assert.True(link.Info!.Effective!.LootSkippedInBase);
         Assert.True(link.Effective(edited)!.LootSkippedInBase);
+    }
+
+    [Fact]
+    public void AltarZones_pinning_caching_cleanup_exceptions_and_invalid_positions()
+    {
+        var available = true;
+        var reads = 0;
+        var bases = new List<PlayerBase>();
+        Exception? fault = null;
+        var zones = new AltarZones(() => available, () =>
+        {
+            reads++;
+            if (fault is not null) throw fault;
+            return bases;
+        });
+
+        // PinStep + Dispose with zero Contains calls: zero Build.Bases reads and zero allocations
+        using (zones.PinStep()) { }
+        var b0 = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 200; i++)
+            using (zones.PinStep()) { }
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - b0);
+        Assert.Equal(0, reads);
+
+        // NaN / Infinity positions never read bases and return false
+        foreach (var bad in new[]
+        {
+            new WorldPosition(double.NaN, 0, 0),
+            new WorldPosition(0, double.PositiveInfinity, 0),
+            new WorldPosition(0, 0, double.NegativeInfinity),
+        })
+        {
+            using var _ = zones.PinStep();
+            Assert.False(zones.Contains(bad));
+        }
+        Assert.Equal(0, reads);
+
+        // Capability off: zero reads, fails closed
+        available = false;
+        bases.Add(new PlayerBase(new EntityId(1), new WorldPosition(0, 0, 0), new Vector3(10, 10, 10), false));
+        using (zones.PinStep()) Assert.False(zones.Contains(new WorldPosition(0, 0, 0)));
+        Assert.Equal(0, reads);
+        available = true;
+
+        // Pinned step caches one Build.Bases read across multiple queries; abandoned altars are ignored
+        bases.Clear();
+        bases.Add(new PlayerBase(new EntityId(1), new WorldPosition(0, 0, 0), new Vector3(10, 10, 10), Abandoned: true));
+        bases.Add(new PlayerBase(new EntityId(2), new WorldPosition(50, 0, 0), new Vector3(5, 5, 5), Abandoned: false));
+        using (zones.PinStep())
+        {
+            Assert.False(zones.Contains(new WorldPosition(0, 0, 0)));
+            Assert.True(zones.Contains(new WorldPosition(55, 5, -5)));
+            Assert.False(zones.Contains(new WorldPosition(56, 0, 0)));
+            Assert.Equal(1, reads);
+        }
+
+        // Mid-session altar placement and removal are seen immediately on the next step
+        bases.Add(new PlayerBase(new EntityId(3), new WorldPosition(0, 0, 0), new Vector3(10, 10, 10), Abandoned: false));
+        using (zones.PinStep()) Assert.True(zones.Contains(new WorldPosition(3, 0, 0)));
+        Assert.Equal(2, reads);
+
+        bases.Clear();   // empty Build.Bases returns false and is cached within the step
+        using (zones.PinStep())
+        {
+            Assert.False(zones.Contains(new WorldPosition(3, 0, 0)));
+            Assert.False(zones.Contains(new WorldPosition(50, 0, 0)));
+            Assert.Equal(3, reads);
+        }
+
+        // Throwing Build.Bases fails closed and is capped to one attempt per pinned step, recovering next step
+        foreach (var ex in new Exception[]
+        {
+            new KilnUnavailableException("kiln.build", "pending"),
+            new BuildException("not ready", 1),
+            new InvalidOperationException("no world"),
+        })
+        {
+            fault = ex;
+            var before = reads;
+            using (zones.PinStep())
+            {
+                Assert.False(zones.Contains(new WorldPosition(0, 0, 0)));
+                Assert.False(zones.Contains(new WorldPosition(50, 0, 0)));
+            }
+            Assert.Equal(before + 1, reads);
+        }
+        fault = null;
+        bases.Add(new PlayerBase(new EntityId(4), new WorldPosition(0, 0, 0), new Vector3(8, 8, 8), Abandoned: false));
+        using (zones.PinStep()) Assert.True(zones.Contains(new WorldPosition(8, 0, 0)));
+
+        // Unpinned calls read fresh bounds without keeping stale state
+        var unpinnedBefore = reads;
+        Assert.True(zones.Contains(new WorldPosition(0, 0, 0)));
+        bases.Clear();
+        Assert.False(zones.Contains(new WorldPosition(0, 0, 0)));
+        Assert.Equal(unpinnedBefore + 2, reads);
+    }
+
+    [Fact]
+    public void Planted_berry_bush_inside_altar_follows_cropsInBase_when_loot_skipped_in_base_is_on()
+    {
+        // Plants = false, CropsInBase = true: planted bush (Grown) inside altar IS harvested even with yield skipped;
+        // planted bush outside altar stays skipped; wild bush stays GroupOff.
+        var rig = new LoopRig(s =>
+        {
+            s.SkipList = "=Material_PlantFibre";
+            s.LootSkippedInBase = true;
+            s.Plants = false;
+            s.CropsInBase = true;
+            s.Crops = true;
+            s.OpenDelay = 0f;
+            s.Radius = 40f;
+        });
+        rig.Game.AddAltarBase(0, 0, 0, half: 10f);
+        rig.Game.PlayerList[0] = rig.Game.PlayerList[0] with { NearBase = true };
+
+        var plantedIn = rig.Game.Add(LoopRig.Algae, 3, LoopRig.OfferInv);
+        var plantedOut = rig.Game.Add(LoopRig.Algae, 15, LoopRig.OfferInv);
+        var wildIn = rig.Game.Add(LoopRig.Bush, 4, LoopRig.OfferInv);
+
+        rig.Loop.Scan();
+
+        Assert.Contains(rig.Game.Loots, l => l.Host == plantedIn.Id);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == plantedOut.Id);
+        Assert.DoesNotContain(rig.Game.Loots, l => l.Host == wildIn.Id);
+
+        // Plants = true, CropsInBase = false: planted bush inside altar stays unharvested (GroupOff, zero AltarBaseChecks)
+        var rigOff = new LoopRig(s =>
+        {
+            s.SkipList = "=Material_PlantFibre";
+            s.LootSkippedInBase = true;
+            s.Plants = true;
+            s.CropsInBase = false;
+            s.OpenDelay = 0f;
+        });
+        rigOff.Game.AddAltarBase(0, 0, 0, half: 10f);
+        rigOff.Game.PlayerList[0] = rigOff.Game.PlayerList[0] with { NearBase = true };
+        var plantedOff = rigOff.Game.Add(LoopRig.Algae, 3, LoopRig.OfferInv);
+        var cropOff = rigOff.Game.Add(LoopRig.Crop, 4, LoopRig.OfferInv);
+
+        rigOff.Loop.Scan();
+
+        Assert.Empty(rigOff.Game.Loots);
+        Assert.Equal(2, rigOff.Loop.Counters.GroupOff);
+        Assert.Equal(0, rigOff.Game.AltarBaseChecks);
+        Assert.DoesNotContain(plantedOff.Id, rigOff.Game.Interacts.Select(i => i.Host));
+        Assert.DoesNotContain(cropOff.Id, rigOff.Game.Interacts.Select(i => i.Host));
+    }
+
+    [Fact]
+    public void Toggling_lootSkippedInBase_off_inside_base_reapplies_pickup_hold_and_pull_hold()
+    {
+        bool InBase(WorldPosition at) => Math.Abs(at.X) <= 10 && Math.Abs(at.Y) <= 10 && Math.Abs(at.Z) <= 10;
+        var asked = new List<EntityId>();
+        var hold = new PickupHold(asked.Add, InBase);
+        var rig = new LoopRig(ps =>
+        {
+            ps.SkipList = "=Material_T1_Twigs";
+            ps.LootSkippedInBase = true;
+            ps.FellTrees = true;
+            ps.TreesWithSkipped = SkippedTrees.CutDown;
+        });
+        var p = rig.Loop.Players[rig.Player];
+        var dropIn = rig.Game.Add(LoopRig.Twig, 2, [], pickupItem: Twigs);
+        hold.Set(p, on: true);
+
+        var pulls = new PullHold();
+        var world = new FakePullWorld();
+        world.Player(rig.Player.Value, x: 0);
+        world.Drop(dropIn.Id.Value, taggedFor: rig.Player.Value, x: 2.0);
+
+        // While LootSkippedInBase = true, drop inside base is allowed through and not pulled-held
+        Assert.False(hold.Holds(p.Entity, Twigs, dropIn.Position));
+        pulls.Step(world, hold, _ => Twigs, nowMs: 0);
+        Assert.False(pulls.Keeps(dropIn.Id));
+        Assert.Equal(rig.Player.Value, world[dropIn.Id.Value].Tag);
+
+        // Toggle LootSkippedInBase back off (simulating SetPersonal / Recompute)
+        rig.Loop.SetPersonal(rig.Player, new PersonalSettings
+        {
+            SkipList = "=Material_T1_Twigs",
+            LootSkippedInBase = false,
+            FellTrees = true,
+            TreesWithSkipped = SkippedTrees.CutDown,
+        });
+        hold.Set(p, on: true);
+        Assert.Equal([p.Entity], asked);
+        Assert.True(hold.Holds(p.Entity, Twigs, dropIn.Position));
+        Assert.True(LootServer.HoldsCollected(rig.Loop, hold, p.Entity, dropIn.Id, null));
+
+        // OnPickingUp handler also blocks walk-over pickup (including null e.Position fallback via GroundEntity)
+        var server = new LootServer(rig.Data);
+        const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(LootServer).GetField("_loop", PrivateInstance)!.SetValue(server, rig.Loop);
+        typeof(LootServer).GetField("_hold", PrivateInstance)!.SetValue(server, hold);
+        typeof(LootServer).GetField("_nextHeldLine", PrivateInstance)!.SetValue(server, long.MaxValue);
+        var onPickingUp = typeof(LootServer).GetMethod("OnPickingUp", PrivateInstance)!.CreateDelegate<Action<ItemPickingUpEvent>>(server);
+
+        var evNullPos = new ItemPickingUpEvent(new DecisionId(1, 1),
+            new EventEntityKey(p.Entity.Value, false, 0, 1, 1, 1),
+            new EventEntityKey(dropIn.Id.Value, false, 0, 2, 0, 0),
+            new ItemId(Twigs), 1, null, 1);
+        onPickingUp(evNullPos);
+        Assert.True(evNullPos.Canceled);
+
+        // PullHold immediately re-applies exclude override when LootSkippedInBase turns off
+        pulls.Step(world, hold, _ => Twigs, nowMs: PullHold.RestoreEveryMs);
+        world.GameStep(pulls);
+        Assert.True(pulls.Keeps(dropIn.Id));
+        Assert.Equal((byte)1, world[dropIn.Id.Value].Override);
+
+        // When LootSkippedInBase is true and OnPickingUp gets null e.Position, GroundEntity's base position lets it through
+        rig.Loop.SetPersonal(rig.Player, new PersonalSettings
+        {
+            SkipList = "=Material_T1_Twigs",
+            LootSkippedInBase = true,
+            FellTrees = true,
+            TreesWithSkipped = SkippedTrees.CutDown,
+        });
+        hold.Set(p, on: true);
+        var evAllowedNullPos = new ItemPickingUpEvent(new DecisionId(2, 1),
+            new EventEntityKey(p.Entity.Value, false, 0, 1, 1, 1),
+            new EventEntityKey(dropIn.Id.Value, false, 0, 2, 0, 0),
+            new ItemId(Twigs), 1, null, 2);
+        onPickingUp(evAllowedNullPos);
+        Assert.False(evAllowedNullPos.Canceled);
+    }
+
+    [Fact]
+    public void Non_skipped_items_empty_skip_list_and_disabled_setting_do_zero_altar_base_checks()
+    {
+        var rigDisabled = new LoopRig(s =>
+        {
+            s.SkipList = "=Material_PlantFibre, =Material_T1_Twigs, =Material_T1_Stone";
+            s.LootSkippedInBase = false;
+            s.OpenDelay = 0f;
+        });
+        rigDisabled.Game.AddAltarBase(0, 0, 0, half: 20f);
+        rigDisabled.Game.Add(LoopRig.Bush, 2, LoopRig.OfferInv);
+        rigDisabled.Game.Add(LoopRig.Twig, 3, [], pickupItem: Twigs);
+        var chestDisabled = rigDisabled.Game.Add(LoopRig.Chest, 4, [LootLoop.InventoryComponent]);
+        chestDisabled.Slots = [new ContainerSlot(1, Stone, 2)];
+        rigDisabled.Loop.Scan();
+        rigDisabled.ScanAfter(LootLoop.ScanEveryMs);
+        Assert.Equal(0, rigDisabled.Game.AltarBaseChecks);
+
+        var rigNonSkipped = new LoopRig(s =>
+        {
+            s.SkipList = "=Food_Apple";
+            s.LootSkippedInBase = true;
+            s.OpenDelay = 0f;
+        });
+        rigNonSkipped.Game.AddAltarBase(0, 0, 0, half: 20f);
+        rigNonSkipped.Game.Add(LoopRig.Bush, 2, LoopRig.OfferInv);
+        rigNonSkipped.Game.Add(LoopRig.Twig, 3, [], pickupItem: Twigs);
+        var chestNonSkipped = rigNonSkipped.Game.Add(LoopRig.Chest, 4, [LootLoop.InventoryComponent]);
+        chestNonSkipped.Slots = [new ContainerSlot(1, Stone, 2), new ContainerSlot(2, Flint, 1)];
+        rigNonSkipped.Loop.Scan();
+        rigNonSkipped.ScanAfter(LootLoop.ScanEveryMs);
+        Assert.Equal(0, rigNonSkipped.Game.AltarBaseChecks);
+
+        var rigEmptySkip = new LoopRig(s =>
+        {
+            s.SkipList = "";
+            s.LootSkippedInBase = true;
+            s.OpenDelay = 0f;
+        });
+        rigEmptySkip.Game.AddAltarBase(0, 0, 0, half: 20f);
+        var chestEmpty = rigEmptySkip.Game.Add(LoopRig.Chest, 4, [LootLoop.InventoryComponent]);
+        chestEmpty.Slots = [new ContainerSlot(1, Stone, 2)];
+        rigEmptySkip.Loop.Scan();
+        rigEmptySkip.ScanAfter(LootLoop.ScanEveryMs);
+        Assert.Equal(0, rigEmptySkip.Game.AltarBaseChecks);
     }
 }

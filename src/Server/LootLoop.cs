@@ -1343,7 +1343,8 @@ internal sealed class LootLoop
         // the game's own loot-all also tops up stacks on the action bar, Items.Move does not (lab, review of 0.2.13): when
         // the slot filter lets every slot through and the whole inventory fits the bag as the loot-all sees it, nothing
         // has to stay and the loot-all goes; otherwise each slot is planned for Items.Move (backpack stacks only)
-        var inAltarBase = s.LootSkippedInBase && !p.Filter.Picks && ContainsSkipped(slots, p.Filter.Skip) && _game.InAltarBase(at);
+        var inAltarBase = s.LootSkippedInBase && !p.Filter.Picks && p.Filter.Skip.Ids.Count > 0 &&
+                          ContainsSkipped(slots, p.Filter.Skip) && _game.InAltarBase(at);
         if (plan is not null &&
             slots.All(x => LootRules.Slot(x.Item, x.Rarity, s, _data.Quest, p.Filter, _data.Items, inAltarBase) == SlotRule.Take) &&
             BagRules.Fits(slots.Select(x => (x.Item, x.Count)).ToList(), s, plan, p.Limits) == BagRefusal.None)

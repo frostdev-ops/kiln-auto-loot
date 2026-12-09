@@ -7,7 +7,7 @@ using Kiln;
 namespace KilnAutoLoot.Server;
 
 #pragma warning disable KILN121
-internal sealed class AltarZones
+internal sealed class AltarZones(Func<bool>? available = null, Func<IReadOnlyList<PlayerBase>>? readBases = null)
 {
     private readonly List<PlayerBase> _active = [];
     private bool _pinned;
@@ -22,15 +22,25 @@ internal sealed class AltarZones
 
     public bool Contains(WorldPosition at)
     {
-        if (!Capabilities.Is("kiln.build")) return false;
+        if (!double.IsFinite(at.X) || !double.IsFinite(at.Y) || !double.IsFinite(at.Z)) return false;
+        if (!(available is null ? Capabilities.Is("kiln.build") : available())) return false;
         if (!_pinned || !_loaded)
         {
-            if (!Load()) return false;
+            var ok = Load();
             if (_pinned) _loaded = true;
+            if (!ok) return false;
         }
+        var hit = false;
         for (var i = 0; i < _active.Count; i++)
-            if (_active[i].Contains(at)) return true;
-        return false;
+        {
+            if (_active[i].Contains(at))
+            {
+                hit = true;
+                break;
+            }
+        }
+        if (!_pinned) _active.Clear();
+        return hit;
     }
 
     private bool Load()
@@ -38,9 +48,10 @@ internal sealed class AltarZones
         _active.Clear();
         try
         {
-            var bases = Build.Bases;
+            var bases = readBases is null ? Build.Bases : readBases();
+            if (bases is null) return false;
             for (var i = 0; i < bases.Count; i++)
-                if (!bases[i].Abandoned) _active.Add(bases[i]);
+                if (bases[i] is { Abandoned: false } b) _active.Add(b);
             return true;
         }
         catch (Exception e) when (e is KilnUnavailableException or BuildException or InvalidOperationException)
@@ -56,6 +67,7 @@ internal sealed class AltarZones
         {
             zones._pinned = false;
             zones._loaded = false;
+            zones._active.Clear();
         }
     }
 }

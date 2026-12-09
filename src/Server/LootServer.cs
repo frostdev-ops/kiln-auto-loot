@@ -595,13 +595,24 @@ internal sealed class LootServer
     /// the Any check runs before that.</summary>
     private void OnPickingUp(ItemPickingUpEvent e)
     {
-        if (_hold.Any && !e.Canceled && _hold.Holds(e.Receiver, e.Item.Value, e.Position))
+        if (_hold.Any && !e.Canceled && HoldsPickingUp(_loop, _hold, e))
         {
             e.Cancel();
             if (_clock.NowMs >= _nextHeldLine) HeldLine();
             return;
         }
         PickupLooted(e);
+    }
+
+    private static bool HoldsPickingUp(LootLoop? loop, PickupHold hold, ItemPickingUpEvent e)
+    {
+        var at = e.Position;
+        if (at is null && !e.GroundEntity.IsNone && hold.MayAllowInBase(e.Receiver, e.Item.Value))
+        {
+            try { at = loop?.PositionOf(e.GroundEntity); }
+            catch (Exception) { }
+        }
+        return hold.Holds(e.Receiver, e.Item.Value, at);
     }
 
     // Keep the existing capture on the allowed path: C# otherwise allocates it even on a refused pickup's early return.

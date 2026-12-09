@@ -38,8 +38,13 @@ public sealed class SmashRunTests
         public readonly List<(EntityId Player, EntityId Target, SmashKind Kind)> Hits = [];
         public bool SaveZone, BuildZone;
         public readonly List<(WorldPosition Center, float Half, bool Abandoned)> AltarBases = [];
-        public bool InAltarBase(WorldPosition at) => AltarBases.Any(b => !b.Abandoned &&
-            Math.Abs(at.X - b.Center.X) <= b.Half && Math.Abs(at.Y - b.Center.Y) <= b.Half && Math.Abs(at.Z - b.Center.Z) <= b.Half);
+        public int InAltarBaseCalls;
+        public bool InAltarBase(WorldPosition at)
+        {
+            InAltarBaseCalls++;
+            return AltarBases.Any(b => !b.Abandoned &&
+                Math.Abs(at.X - b.Center.X) <= b.Half && Math.Abs(at.Y - b.Center.Y) <= b.Half && Math.Abs(at.Z - b.Center.Z) <= b.Half);
+        }
         public int CandidateCalls, BuildZoneCalls;
         /// <summary>The work clock (microseconds): each Inspect costs InspectCostMicros.</summary>
         public long Micros, InspectCostMicros;
@@ -822,5 +827,21 @@ public sealed class SmashRunTests
         var onlyOther = Filter(FilterMode.Only, skip: [Logs], only: [PalmWood]);
         _smash.Run(Player, Origin, s, new ServerLimits(), onlyOther);
         Assert.DoesNotContain(_world.Hits, h => h.Target == inBase);
+
+        // Non-skipped trees and LootSkippedInBase=false must not query InAltarBase
+        var palm = _world.Add(TPalm, 3);
+        _world.Entities.RemoveAll(e => e.Entity == inBase || e.Entity == outside);
+        _now += 1000;
+        _world.InAltarBaseCalls = 0;
+        _smash.Run(Player, Origin, s, new ServerLimits(), skip);
+        Assert.Contains(_world.Hits, h => h.Target == palm);
+        Assert.Equal(0, _world.InAltarBaseCalls);
+
+        s.LootSkippedInBase = false;
+        _world.Add(TTree, 2);
+        _now += 1000;
+        _world.InAltarBaseCalls = 0;
+        _smash.Run(Player, Origin, s, new ServerLimits(), skip);
+        Assert.Equal(0, _world.InAltarBaseCalls);
     }
 }
