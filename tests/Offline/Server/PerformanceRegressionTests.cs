@@ -307,6 +307,7 @@ public sealed class PerformanceRegressionTests(ITestOutputHelper output)
         }
         public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) => inner.Within(candidates, at, radius);
         public WorldPosition? PositionOf(EntityId entity) => inner.PositionOf(entity);
+        public bool InAltarBase(WorldPosition at) => inner.InAltarBase(at);
         public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
         public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
         public string? TemplateName(Guid template) => inner.TemplateName(template);
@@ -372,6 +373,7 @@ public sealed class PerformanceRegressionTests(ITestOutputHelper output)
             Micros += positionCostMicros;
             return inner.Entities.TryGetValue(entity, out var e) ? e.Position : null;
         }
+        public bool InAltarBase(WorldPosition at) => inner.InAltarBase(at);
 
         public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
         public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);

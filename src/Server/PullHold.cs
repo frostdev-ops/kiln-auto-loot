@@ -238,7 +238,8 @@ internal sealed class PullHold
             return;
         }
         var item = k?.Item ?? ItemOf(itemOf, drop);
-        if (!hold.Leaves(player, item))
+        WorldPosition? at = hold.MayAllowInBase(player, item) && world.TryPosition(drop, out var pos) ? pos : null;
+        if (!hold.Leaves(player, item, at))
         {
             _taken++;
             return;
@@ -316,7 +317,7 @@ internal sealed class PullHold
                 _gone.Add(drop);   // gone (collected, despawned), or the id is another entity's now
                 continue;
             }
-            if (!k.Excluded || (hold.Leaves(k.Player, k.Item) && Near(world, k.Player, drop))) continue;
+            if (!k.Excluded || (Near(world, k.Player, drop, out var dropPos) && hold.Leaves(k.Player, k.Item, dropPos))) continue;
             if (world.SetExclude(drop, false))
             {
                 k.Excluded = false;
@@ -328,8 +329,13 @@ internal sealed class PullHold
         _gone.Clear();
     }
 
-    private static bool Near(IWorld world, EntityId player, EntityId drop) =>
-        world.TryPosition(player, out var p) && world.TryPosition(drop, out var d) && p.DistanceTo(d) <= RestoreMeters;
+    private static bool Near(IWorld world, EntityId player, EntityId drop, out WorldPosition dropPos)
+    {
+        if (world.TryPosition(player, out var p) && world.TryPosition(drop, out dropPos))
+            return p.DistanceTo(dropPos) <= RestoreMeters;
+        dropPos = default;
+        return false;
+    }
 
     /// <summary>The mod unloads while the world may keep running: no more adds, and every override of ours is cleared
     /// (what the program already added has landed: the tick thread runs between steps).</summary>

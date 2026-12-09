@@ -95,7 +95,7 @@ internal static class SettingCatalog
         new("filters", [
             new(null, [
                 C("itemFilter"), new("skipList", WidgetKind.ItemList, SettingOwner.Personal),
-                new("onlyList", WidgetKind.ItemList, SettingOwner.Personal), B("skipNotice"), C("minGearRarity"),
+                new("onlyList", WidgetKind.ItemList, SettingOwner.Personal), B("lootSkippedInBase"), B("skipNotice"), C("minGearRarity"),
             ]),
         ]),
         new("where", [

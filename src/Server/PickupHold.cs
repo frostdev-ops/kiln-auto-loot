@@ -32,10 +32,10 @@ using KilnAutoLoot.Core;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class PickupHold(Action<EntityId> reevaluate)
+internal sealed class PickupHold(Action<EntityId> reevaluate, Func<WorldPosition, bool>? inAltarBase = null)
 {
-    // the players the choice is in effect for, with the filter it was last set with (a new filter: ask again)
-    private readonly Dictionary<EntityId, (PlayerLoot Player, ItemFilter Filter)> _on = new();
+    // the players the choice is in effect for, with the filter it was last set with (a new filter or base rule: ask again)
+    private readonly Dictionary<EntityId, (PlayerLoot Player, ItemFilter Filter, bool LootSkippedInBase)> _on = new();
 
     /// <summary>The choice is in effect for at least one player. False: the walk-over pickup handler does nothing.</summary>
     public bool Any => _on.Count > 0;
@@ -69,12 +69,13 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
         }
         if (_on.TryGetValue(id, out var was))
         {
-            if (ReferenceEquals(was.Player, player) && ReferenceEquals(was.Filter, player.Filter)) return;
-            _on[id] = (player, player.Filter);
-            Reevaluate(id);   // the skip list, the only list or the gather focus changed
+            if (ReferenceEquals(was.Player, player) && ReferenceEquals(was.Filter, player.Filter) &&
+                was.LootSkippedInBase == player.Settings.LootSkippedInBase) return;
+            _on[id] = (player, player.Filter, player.Settings.LootSkippedInBase);
+            Reevaluate(id);   // the skip list, the only list, the gather focus or LootSkippedInBase changed
             return;
         }
-        _on[id] = (player, player.Filter);
+        _on[id] = (player, player.Filter, player.Settings.LootSkippedInBase);
     }
 
     /// <summary>The player left the world: nothing of theirs to ask again.</summary>
@@ -104,14 +105,22 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
     public static bool GameCollects(bool injected, bool byPlayer, uint offerId, bool bypassInteraction) =>
         !injected && byPlayer && offerId == 0 && bypassInteraction;
 
+    /// <summary>True when the drop's position may let a skipped item through (<see cref="PersonalSettings.LootSkippedInBase"/>
+    /// is on for <paramref name="receiver"/> and the skip list alone refuses <paramref name="item"/>).</summary>
+    public bool MayAllowInBase(EntityId receiver, uint item) =>
+        item != 0 && inAltarBase is not null && _on.TryGetValue(receiver, out var on) &&
+        on.Player.Settings.LootSkippedInBase && on.Player.Filter.Check(item) == ItemRefusal.Skipped;
+
     /// <summary>One walk-over pickup (ItemPickingUpEvent, Pre) or collected drop (a LootEvent that
     /// <see cref="GameCollects"/>, Pre): true = refuse it (Cancel), so the item stays on the
     /// ground. Only for a receiver the choice is in effect for, and only an item their filter leaves (the loot loop's
-    /// ItemFilter.Check: skip list, only list, gather focus); an item id of 0 (not known) is let through.</summary>
-    public bool Holds(EntityId receiver, uint item)
+    /// ItemFilter.Check: skip list, only list, gather focus); when <see cref="PersonalSettings.LootSkippedInBase"/> is on
+    /// and <paramref name="at"/> lies inside an active Flame Altar build zone, skip-list items are allowed through. An
+    /// item id of 0 (not known) is let through.</summary>
+    public bool Holds(EntityId receiver, uint item, WorldPosition? at = null)
     {
         if (_on.Count == 0 || item == 0 || !_on.TryGetValue(receiver, out var on)) return false;
-        var why = on.Player.Filter.Check(item);
+        var why = Check(on.Player, item, at);
         if (why == ItemRefusal.None) return false;
         Held++;
         Last = (receiver, item, why);
@@ -121,8 +130,16 @@ internal sealed class PickupHold(Action<EntityId> reevaluate)
     /// <summary>Whether <paramref name="receiver"/>'s filter leaves <paramref name="item"/> while the choice is in effect
     /// for them: <see cref="Holds"/> without counting (PullHold asks it each step for drops the game pulls, and again for
     /// those it keeps in place). An item id of 0 (not known) is not left.</summary>
-    public bool Leaves(EntityId receiver, uint item) =>
-        item != 0 && _on.TryGetValue(receiver, out var on) && on.Player.Filter.Check(item) != ItemRefusal.None;
+    public bool Leaves(EntityId receiver, uint item, WorldPosition? at = null) =>
+        item != 0 && _on.TryGetValue(receiver, out var on) && Check(on.Player, item, at) != ItemRefusal.None;
+
+    private ItemRefusal Check(PlayerLoot player, uint item, WorldPosition? at)
+    {
+        var why = player.Filter.Check(item);
+        if (why == ItemRefusal.Skipped && player.Settings.LootSkippedInBase && at is { } pos && inAltarBase?.Invoke(pos) == true)
+            return ItemRefusal.None;
+        return why;
+    }
 
     private void Reevaluate(EntityId player)
     {

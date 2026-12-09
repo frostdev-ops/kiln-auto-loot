@@ -28,6 +28,9 @@ internal interface ISmashWorld
     }
     bool InSaveZone(EntityId player);
     bool NearBuildZone(EntityId player);
+    /// <summary>True when <paramref name="at"/> lies inside an active player Flame Altar build zone (abandoned altars
+    /// left out).</summary>
+    bool InAltarBase(WorldPosition at) => false;
     /// <summary>One smash hit from <paramref name="player"/> on the target (fire and forget).</summary>
     void Hit(EntityId player, in SmashTarget target, SmashKind kind);
     /// <summary>The server can check line of sight (capability queries.line_of_sight).</summary>
@@ -43,8 +46,9 @@ internal interface ISmashWorld
     PropOrigin Origin(EntityId entity) => PropOrigin.Unknown;
 }
 
-internal sealed class KilnSmashWorld : ISmashWorld
+internal sealed class KilnSmashWorld(AltarZones? altars = null) : ISmashWorld
 {
+    private readonly AltarZones _altars = altars ?? new AltarZones();
     /// <summary>The run-time component smash targets carry. The template's keen::ecs::Destructible would be the natural test, but
     /// that one (and MiningNode) is template data only: World.Find("Destructible") finds nothing on a running server
     /// (lab 2026-11-14). CheckPlayerInRange is on 1236 of the 1241 smash.txt templates and on a spawned barrel, tree and
@@ -91,6 +95,7 @@ internal sealed class KilnSmashWorld : ISmashWorld
     // the two player states smashing tests: in a save zone (nothing at all) and near a build zone
     public bool InSaveZone(EntityId player) => PlayerStates.Is(player, PlayerStateId.InSaveZone);
     public bool NearBuildZone(EntityId player) => PlayerStates.Is(player, PlayerStateId.IsNearBuildingZone);
+    public bool InAltarBase(WorldPosition at) => _altars.Contains(at);
 
     public void Hit(EntityId player, in SmashTarget target, SmashKind kind) => SmashHit.Hit(player, target, kind);
 

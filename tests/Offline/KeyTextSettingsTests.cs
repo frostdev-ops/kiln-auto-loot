@@ -25,7 +25,7 @@ public class TextsTests
     public void Every_setting_has_a_label_and_help_in_both_languages()
     {
         var keys = AllSettingKeys();
-        Assert.Equal(60, keys.Count);   // 0.2.27: blastMining, allowBlastMining
+        Assert.Equal(61, keys.Count);   // 0.2.35: lootSkippedInBase
         foreach (var k in keys)
             foreach (var g in new[] { false, true })
             {

@@ -11,7 +11,7 @@ namespace KilnAutoLoot.Server;
 
 internal enum GameCall
 {
-    Players, Find, Within, PositionOf, Inspect, SpawnStamp, TemplateName, TryPickupItem, PickupDetails, HasInventory,
+    Players, Find, Within, PositionOf, InAltarBase, Inspect, SpawnStamp, TemplateName, TryPickupItem, PickupDetails, HasInventory,
     OfferOf, IsDead, Slots, FreeSlots, Bag, LineOfSight, Interact, Loot, Move,
 }
 
@@ -117,6 +117,14 @@ internal sealed class GameCalls(IGame game, Func<long> micros) : IGame
         var t0 = Start();
         var r = game.PositionOf(entity);
         Done(GameCall.PositionOf, t0, entity);
+        return r;
+    }
+
+    public bool InAltarBase(WorldPosition at)
+    {
+        var t0 = Start();
+        var r = game.InAltarBase(at);
+        Done(GameCall.InAltarBase, t0);
         return r;
     }
 

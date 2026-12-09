@@ -258,7 +258,7 @@ public class CatalogTests
                       "critters", "crops", "cropsInBase", "animalProduce", "fish"], On("looting"));
         Assert.Equal(["corpses", "bosses", "elites", "chests", "openDelay", "leaveQuestItems"], On("containers"));
         Assert.Equal(["smash", "smashBuildables", "fellTrees", "treesWithSkipped", "smashHives", "blastMining"], On("smashing"));
-        Assert.Equal(["itemFilter", "skipList", "onlyList", "skipNotice", "minGearRarity"], On("filters"));
+        Assert.Equal(["itemFilter", "skipList", "onlyList", "lootSkippedInBase", "skipNotice", "minGearRarity"], On("filters"));
         Assert.Equal(["heightAbove", "heightBelow", "visibleOnly", "fillCarriedStacks", "keepFreeSlots", "carryLimits"], On("where"));
         Assert.Equal(["groundRadius", "collectiblesRadius", "plantsRadius", "cropsRadius", "corpsesRadius", "chestsRadius",
                       "enemyPause", "enemyDistance"], On("ranges"));

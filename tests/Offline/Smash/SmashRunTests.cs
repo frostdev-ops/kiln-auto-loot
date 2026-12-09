@@ -37,6 +37,9 @@ public sealed class SmashRunTests
         public readonly List<SmashTarget> Entities = [];
         public readonly List<(EntityId Player, EntityId Target, SmashKind Kind)> Hits = [];
         public bool SaveZone, BuildZone;
+        public readonly List<(WorldPosition Center, float Half, bool Abandoned)> AltarBases = [];
+        public bool InAltarBase(WorldPosition at) => AltarBases.Any(b => !b.Abandoned &&
+            Math.Abs(at.X - b.Center.X) <= b.Half && Math.Abs(at.Y - b.Center.Y) <= b.Half && Math.Abs(at.Z - b.Center.Z) <= b.Half);
         public int CandidateCalls, BuildZoneCalls;
         /// <summary>The work clock (microseconds): each Inspect costs InspectCostMicros.</summary>
         public long Micros, InspectCostMicros;
@@ -789,5 +792,35 @@ public sealed class SmashRunTests
         }
         Assert.DoesNotContain(_world.Hits, h => h.Target == tree);
         Assert.Equal(1, _smash.TreesLeft);
+    }
+
+    [Fact]
+    public void Loot_skipped_in_base_fells_skipped_trees_inside_altar_bounds_only_and_keeps_only_mode()
+    {
+        var inBase = _world.Add(TTree, 2);
+        var outside = _world.Add(TTree, 15);
+        _world.AltarBases.Add((Origin, 10f, false));
+        _world.BuildZone = false;
+
+        var s = Felling();
+        s.Radius = 25f;
+        var skip = Filter(skip: [Logs]);
+
+        _smash.Run(Player, Origin, s, new ServerLimits(), skip);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == inBase);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == outside);
+
+        s.LootSkippedInBase = true;
+        _now += 1000;
+        _world.Hits.Clear();
+        _smash.Run(Player, Origin, s, new ServerLimits(), skip);
+        Assert.Contains(_world.Hits, h => h.Target == inBase);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == outside);
+
+        _now += 1000;
+        _world.Hits.Clear();
+        var onlyOther = Filter(FilterMode.Only, skip: [Logs], only: [PalmWood]);
+        _smash.Run(Player, Origin, s, new ServerLimits(), onlyOther);
+        Assert.DoesNotContain(_world.Hits, h => h.Target == inBase);
     }
 }

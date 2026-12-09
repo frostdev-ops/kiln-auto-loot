@@ -33,6 +33,8 @@ public sealed class PersonalSettings
     [Comment("What your grown farm animals have ready (milk, wool, ...), within the main radius. Babies and pets are never touched. On a server, only for players whose user group may access inventories. Off by default.")] public bool AnimalProduce { get; set; }
     [Comment("Items the mod leaves where they are, comma separated. =Name = that one item, #Group = a whole group, a plain word = every item whose name contains it.")]
     public string SkipList { get; set; } = "";
+    [Comment("Inside a player's Flame Altar build zone: still auto-loot items on the skip list (Only mode and gather focus still decide as usual).")]
+    public bool LootSkippedInBase { get; set; } = false;
     [Comment("Show a short note when an item on the skip list stays behind.")] public bool SkipNotice { get; set; } = true;
 
     // Which list decides, and gear rarity

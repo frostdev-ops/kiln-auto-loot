@@ -272,4 +272,54 @@ public class LootRulesTests
         Assert.True(LootRules.KeepInContainer(1, s, quest, ignore));
         Assert.False(LootRules.KeepInContainer(2, s, quest, ignore));
     }
+
+    [Fact]
+    public void Loot_skipped_in_base_defaults_off_and_overrides_only_the_skip_list_inside_an_altar()
+    {
+        var defaults = new PersonalSettings();
+        Assert.False(defaults.LootSkippedInBase);
+
+        var bush = Rule(Group.Plant, TemplateFlags.None, 3);
+        var crop = Rule(Group.Farm, TemplateFlags.None, 3);
+        var skipFibre = ItemFilter.SkipOnly(Ignore("=Material_PlantFibre"));
+        Assert.Equal(Verdict.YieldIgnored, LootRules.Decide(bush, true, 1f, defaults, skipFibre, out _, inBase: true, inAltarBase: true));
+
+        var enabled = new PersonalSettings { LootSkippedInBase = true, CropsInBase = true };
+        Assert.Equal(Verdict.Allowed, LootRules.Decide(bush, true, 1f, enabled, skipFibre, out var nIn, inBase: true, inAltarBase: true));
+        Assert.Equal(0u, nIn);
+        Assert.Equal(Verdict.YieldIgnored, LootRules.Decide(bush, true, 1f, enabled, skipFibre, out var nOut, inBase: false, inAltarBase: false));
+        Assert.Equal(3u, nOut);
+        Assert.Equal(Verdict.Allowed, LootRules.Decide(crop, true, 1f, enabled, skipFibre, out _, inBase: true, inAltarBase: true));
+
+        enabled.CropsInBase = false;
+        Assert.Equal(Verdict.GroupOff, LootRules.Decide(crop, true, 1f, enabled, skipFibre, out _, inBase: true, inAltarBase: true));
+        enabled.CropsInBase = true;
+
+        var only = new ItemFilter(FilterMode.Only, skipFibre.Skip, Ignore("=Material_T1_Stone"), 0);
+        Assert.Equal(Verdict.NotListed, LootRules.Decide(bush, true, 1f, enabled, only, out _, inBase: true, inAltarBase: true));
+        var focus = new ItemFilter(FilterMode.Skip, skipFibre.Skip, null, 2);
+        Assert.Equal(Verdict.NotFocus, LootRules.Decide(bush, true, 1f, enabled, focus, out _, inBase: true, inAltarBase: true));
+    }
+
+    [Fact]
+    public void Loot_skipped_in_base_keeps_quest_rarity_only_and_focus_slot_rules()
+    {
+        var gearItems = ItemTable.Parse(new StringReader(
+            ItemsText + "9\tSword_Common\tCommon Sword\t\t1\tWeapons\tWeapons\n"));
+        var quest = Quest(4);
+        var skipAll = new IgnoreList("=Material_T1_Twigs, =Quest_Key, =Sword_Common", gearItems);
+        var s = new PersonalSettings { LootSkippedInBase = true, LeaveQuestItems = true, MinGearRarity = GearRarity.Rare };
+        var filter = ItemFilter.SkipOnly(skipAll);
+
+        Assert.Equal(SlotRule.KeepIgnored, LootRules.Slot(1, -1, s, quest, filter, gearItems, inAltarBase: false));
+        Assert.Equal(SlotRule.Take, LootRules.Slot(1, -1, s, quest, filter, gearItems, inAltarBase: true));
+        Assert.Equal(SlotRule.KeepQuest, LootRules.Slot(4, -1, s, quest, filter, gearItems, inAltarBase: true));
+        Assert.Equal(SlotRule.KeepRarity, LootRules.Slot(9, (int)GearRarity.Common, s, quest, filter, gearItems, inAltarBase: true));
+        Assert.Equal(SlotRule.Take, LootRules.Slot(9, (int)GearRarity.Rare, s, quest, filter, gearItems, inAltarBase: true));
+
+        var onlyFilter = new ItemFilter(FilterMode.Only, skipAll, Ignore("=Material_T1_Stone"), 0);
+        Assert.Equal(SlotRule.KeepNotListed, LootRules.Slot(1, -1, s, quest, onlyFilter, gearItems, inAltarBase: true));
+        var focusFilter = new ItemFilter(FilterMode.Skip, skipAll, null, 2);
+        Assert.Equal(SlotRule.KeepNotFocus, LootRules.Slot(1, -1, s, quest, focusFilter, gearItems, inAltarBase: true));
+    }
 }

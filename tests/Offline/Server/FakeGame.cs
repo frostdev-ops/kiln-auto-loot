@@ -70,8 +70,30 @@ internal sealed class FakeGame : IGame
     public readonly Dictionary<EntityId, long> InspectCost = new();
     public readonly HashSet<EntityId> Inspected = [];
     public int InspectCalls;
+    public int AltarBaseChecks;
+    public readonly List<(WorldPosition Center, System.Numerics.Vector3 Half, bool Abandoned)> AltarBases = [];
     private uint _next = 100;
     private long _stamp;
+
+    public void AddAltarBase(double cx, double cy, double cz, float half = 40f, bool abandoned = false) =>
+        AltarBases.Add((new WorldPosition(cx, cy, cz), new System.Numerics.Vector3(half, half, half), abandoned));
+
+    public void AddAltarBase(WorldPosition center, System.Numerics.Vector3 half, bool abandoned = false) =>
+        AltarBases.Add((center, half, abandoned));
+
+    public bool InAltarBase(WorldPosition at)
+    {
+        AltarBaseChecks++;
+        foreach (var b in AltarBases)
+        {
+            if (b.Abandoned) continue;
+            if (Math.Abs(at.X - b.Center.X) <= b.Half.X &&
+                Math.Abs(at.Y - b.Center.Y) <= b.Half.Y &&
+                Math.Abs(at.Z - b.Center.Z) <= b.Half.Z)
+                return true;
+        }
+        return false;
+    }
 
     public EntityId AddPlayer(double x = 0, double y = 0, double z = 0, bool uiOpen = false, bool nearBase = false)
     {

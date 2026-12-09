@@ -114,8 +114,11 @@ internal static class SmashRules
     /// <paramref name="cutDown"/> (0.2.25, "Trees with skipped items: Cut down", <see cref="CutsSkippedTrees"/>): what the
     /// filter leaves stays on the ground (PickupHold), so in skip mode a tree comes down for any one item it gives that
     /// is not skipped, as a picking filter's tree does; one whose every known item is skipped stays (<paramref name="item"/>
-    /// = its first), as felling it would give the player nothing. An unknown yield still comes down in skip mode.</summary>
-    public static ItemRefusal TreeLeft(IReadOnlyList<uint> yield, ItemFilter? filter, out uint item, bool cutDown = false)
+    /// = its first), as felling it would give the player nothing. An unknown yield still comes down in skip mode.
+    /// <paramref name="ignoreSkip"/>: inside a Flame Altar build zone with LootSkippedInBase on, skip mode leaves
+    /// no tree standing; picking filters still apply.</summary>
+    public static ItemRefusal TreeLeft(IReadOnlyList<uint> yield, ItemFilter? filter, out uint item, bool cutDown = false,
+        bool ignoreSkip = false)
     {
         item = 0;
         if (filter is null) return ItemRefusal.None;
@@ -125,6 +128,7 @@ internal static class SmashRules
             for (var i = 0; i < yield.Count; i++) if (filter.Allows(yield[i])) return ItemRefusal.None;
             return filter.Unlisted;
         }
+        if (ignoreSkip) return ItemRefusal.None;
         if (cutDown)
         {
             if (yield.Count == 0) return ItemRefusal.None;

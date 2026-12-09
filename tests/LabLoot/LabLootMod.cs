@@ -230,6 +230,7 @@ public sealed class Probe
         public IReadOnlyList<EntityId> Find(string component) => inner.Find(component);
         public IReadOnlyList<EntityId> Within(IReadOnlyList<EntityId> candidates, WorldPosition at, double radius) => inner.Within(candidates, at, radius);
         public WorldPosition? PositionOf(EntityId entity) => inner.PositionOf(entity);
+        public bool InAltarBase(WorldPosition at) => inner.InAltarBase(at);
         public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
         public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
         public string? TemplateName(Guid template) => inner.TemplateName(template);

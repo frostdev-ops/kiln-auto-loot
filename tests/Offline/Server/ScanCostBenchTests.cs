@@ -117,6 +117,8 @@ internal sealed class BenchGame(FakeGame inner) : IGame
         return inner.Entities.TryGetValue(entity, out var e) ? e.Position : null;
     }
 
+    public bool InAltarBase(WorldPosition at) => inner.InAltarBase(at);
+
     public Inspected? Inspect(EntityId entity) => inner.Inspect(entity);
     public long SpawnStamp(EntityId entity) => inner.SpawnStamp(entity);
     public string? TemplateName(Guid template) => inner.TemplateName(template);

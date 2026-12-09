@@ -392,6 +392,9 @@ internal sealed class LootLoop
         p.HandRequests.RemoveAt(i);
     }
 
+    /// <summary>Where an entity is right now (null when it has no position).</summary>
+    internal WorldPosition? PositionOf(EntityId e) => _game.PositionOf(e);
+
     /// <summary>The item of a ground pickup the player is about to take by hand (read before the game acts); null when
     /// the target is no pickup or goes down the container path. A critter's is the bait it gives.</summary>
     public uint? HandPickupItem(EntityId host)
@@ -1191,6 +1194,11 @@ internal sealed class LootLoop
             return;
         }
         var verdict = LootRules.Decide(rule, released: true, d2, s, p.Filter, out var noticeItem, gp.NearBase);
+        if (verdict == Verdict.YieldIgnored && s.LootSkippedInBase && !p.Filter.Picks && _game.InAltarBase(at))
+        {
+            verdict = Verdict.Allowed;
+            noticeItem = 0;
+        }
         if (verdict != Verdict.Allowed)
         {
             ProbeTrace.Note(e, $"container: refused ({verdict})");
@@ -1247,7 +1255,7 @@ internal sealed class LootLoop
             p.LivestockNext[key] = now + LivestockEveryMs;
             Counters.LivestockReads++;
             ProbeTrace.Note(e, "livestock: produce read");
-            TakeFromContainer(p, gp, e, key, rule, offer);
+            TakeFromContainer(p, gp, e, key, rule, offer, at);
             return;
         }
         var step = p.Visits.Next(key, offer.Usable, offer.OfferId, s.OpenDelay, Release.HarvestOnce(rule));
@@ -1270,13 +1278,13 @@ internal sealed class LootLoop
                 p.Visits.Accepted(key, offer.OfferId);
                 break;
             case TargetStep.Loot:
-                TakeFromContainer(p, gp, e, key, rule, offer);
+                TakeFromContainer(p, gp, e, key, rule, offer, at);
                 break;
         }
     }
 
     /// <summary>Step 6: loot-all, or Items.Move per slot when the slot filter keeps something.</summary>
-    private void TakeFromContainer(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, Offer offer)
+    private void TakeFromContainer(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, Offer offer, WorldPosition at)
     {
         if (p.PendingMoves.ContainsKey(key))
         {
@@ -1312,7 +1320,7 @@ internal sealed class LootLoop
             // item filter judged a crystal's yield before, a pile's is judged here, and a bag rule that cannot see the
             // amounts leaves it (as for a harvest)
             ProbeTrace.Note(e, "loot: unread ground loot or drop, loot-all like a harvest");
-            TakeUnread(p, gp, e, key, rule, offer, readEmpty: false);
+            TakeUnread(p, gp, e, key, rule, offer, readEmpty: false, at);
             return;
         }
         if (slots is null)
@@ -1335,8 +1343,9 @@ internal sealed class LootLoop
         // the game's own loot-all also tops up stacks on the action bar, Items.Move does not (lab, review of 0.2.13): when
         // the slot filter lets every slot through and the whole inventory fits the bag as the loot-all sees it, nothing
         // has to stay and the loot-all goes; otherwise each slot is planned for Items.Move (backpack stacks only)
+        var inAltarBase = s.LootSkippedInBase && !p.Filter.Picks && ContainsSkipped(slots, p.Filter.Skip) && _game.InAltarBase(at);
         if (plan is not null &&
-            slots.All(x => LootRules.Slot(x.Item, x.Rarity, s, _data.Quest, p.Filter, _data.Items) == SlotRule.Take) &&
+            slots.All(x => LootRules.Slot(x.Item, x.Rarity, s, _data.Quest, p.Filter, _data.Items, inAltarBase) == SlotRule.Take) &&
             BagRules.Fits(slots.Select(x => (x.Item, x.Count)).ToList(), s, plan, p.Limits) == BagRefusal.None)
         {
             foreach (var slot in slots)
@@ -1346,7 +1355,7 @@ internal sealed class LootLoop
             }
         }
         else foreach (var slot in slots)
-            switch (LootRules.Slot(slot.Item, slot.Rarity, s, _data.Quest, p.Filter, _data.Items))   // quest, filter, rarity, take
+            switch (LootRules.Slot(slot.Item, slot.Rarity, s, _data.Quest, p.Filter, _data.Items, inAltarBase))   // quest, filter, rarity, take
             {
                 case SlotRule.KeepQuest:
                     Counters.QuestKept++;
@@ -1404,7 +1413,7 @@ internal sealed class LootLoop
             // nothing to take: corpses and chests stay as they are; others still get the loot-all (harvest-like), a
             // creature's pile as when it cannot be read (its default inventory comes with the loot-all)
             if (kept || Release.SkipWhenEmpty(rule)) return;
-            if (Release.IsDrop(rule)) TakeUnread(p, gp, e, key, rule, offer, readEmpty: true);
+            if (Release.IsDrop(rule)) TakeUnread(p, gp, e, key, rule, offer, readEmpty: true, at);
             else SendLoot(p, gp, e, key, offer);
             return;
         }
@@ -1538,14 +1547,22 @@ internal sealed class LootLoop
     private static string CleanMoveText(string text) => text.Replace('\r', ' ').Replace('\n', ' ') is { } clean
         ? clean[..Math.Min(clean.Length, 240)] : "";
 
+    private static bool ContainsSkipped(IReadOnlyList<ContainerSlot> slots, IgnoreList skip)
+    {
+        for (var i = 0; i < slots.Count; i++)
+            if (skip.Contains(slots[i].Item)) return true;
+        return false;
+    }
+
     /// <summary>The loot-all of a target whose contents cannot be seen (a fog-nest crystal, a creature's pile): taken whole.
     /// The crystal's yield was judged by LootRules.Decide. A pile's is judged here, as it comes whole: in skip mode one
-    /// whose yield holds a skipped item stays; a picking filter (only list, gather focus) needs a yield item it takes
+    /// whose yield holds a skipped item stays (unless LootSkippedInBase allows it in a Flame Altar build zone); a picking filter (only list, gather focus) needs a yield item it takes
     /// (Decide lets a corpse without a known yield through for its slots, which cannot be seen here). With a bag rule on
     /// the contents have to fit (HarvestFits; with keepFreeSlots alone, the most its yield can give). A pile left whole
     /// says so once in kiln.log (PileLine).
     /// <paramref name="readEmpty"/>: its inventory was read and empty (else it cannot be read).</summary>
-    private void TakeUnread(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, Offer offer, bool readEmpty)
+    private void TakeUnread(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, TemplateRule rule, Offer offer, bool readEmpty,
+        WorldPosition at)
     {
         if (Release.IsDrop(rule))
         {
@@ -1563,7 +1580,8 @@ internal sealed class LootLoop
                     return;
                 }
             }
-            else if (LootRules.FirstIgnoredYield(rule, p.Filter.Skip) is var skipped and not 0)
+            else if (LootRules.FirstIgnoredYield(rule, p.Filter.Skip) is var skipped and not 0 &&
+                     !(p.Settings.LootSkippedInBase && _game.InAltarBase(at)))
             {
                 ProbeTrace.Note(e, $"loot: the pile's yield holds skipped item {skipped}");
                 Counters.YieldSkipped++;
@@ -1740,6 +1758,18 @@ internal sealed class LootLoop
         var drop = s.CorpsesOnly ? CheckDropSource(rule.Flags, at) : DropSource.None;
         var verdict = LootRules.Decide(JudgedBy(rule, liveItem, withInventory), released: false, d2, s, p.Filter, out var noticeItem,
             gp.NearBase, drop);
+        var checkedAltar = false;
+        var inAltarBase = false;
+        if (verdict == Verdict.YieldIgnored && s.LootSkippedInBase && !p.Filter.Picks)
+        {
+            inAltarBase = _game.InAltarBase(at);
+            checkedAltar = true;
+            if (inAltarBase)
+            {
+                verdict = Verdict.Allowed;
+                noticeItem = 0;
+            }
+        }
         var wanted = verdict == Verdict.Allowed;
         if (!wanted)
         {
@@ -1749,7 +1779,12 @@ internal sealed class LootLoop
         }
         var details = _game.PickupDetails(e) ?? new GroundItem(1, GearRules.UnknownRarity);
         if (wanted)   // the pickup's own item: the item filter, then the rarity rule
-            switch (p.Filter.Check(item))
+        {
+            var refusal = p.Filter.Check(item);
+            if (refusal == ItemRefusal.Skipped && s.LootSkippedInBase &&
+                (checkedAltar ? inAltarBase : _game.InAltarBase(at)))
+                refusal = ItemRefusal.None;
+            switch (refusal)
             {
                 case ItemRefusal.Skipped:
                     wanted = false;
@@ -1775,6 +1810,7 @@ internal sealed class LootLoop
                     }
                     break;
             }
+        }
         // the bag: a pickup is taken whole, so its whole amount has to fit
         if (wanted && BagRules.NeedsBag(s, p.Limits) &&
             CountBag(BagRules.Pickup(item, details.Amount, s, BagOf(p, gp), p.Limits)))

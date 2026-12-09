@@ -9,12 +9,20 @@ using KilnAutoLoot.Net;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class LootServer(Data data)
+internal sealed class LootServer
 {
     private const string StatusId = "kiln-auto-loot.server";
     private const long CounterLineMs = 5000;   // the debug counter line every 5 s
 
-    public Data Data { get; } = data;
+    public LootServer(Data data)
+    {
+        Data = data;
+        _altars = new AltarZones();
+        _smash = new Smash(data, new KilnSmashWorld(_altars));
+        _hold = new PickupHold(ReevaluatePickup, _altars.Contains);
+    }
+
+    public Data Data { get; }
 
     /// <summary>The server settings (kiln-auto-loot-server.json), registered at the first ServerStartedEvent and kept
     /// for the whole process (a config cannot be registered twice); null outside a running server world. In a hosted game
@@ -43,8 +51,9 @@ internal sealed class LootServer(Data data)
     private SalvageServer? _salvage;
 
     private readonly TickClock _clock = new();
-    private readonly Smash _smash = new(data);
-    private readonly PickupHold _hold = new(ReevaluatePickup);   // 0.2.25: "Trees with skipped items: Cut down"
+    private readonly AltarZones _altars;
+    private readonly Smash _smash;
+    private readonly PickupHold _hold;                            // 0.2.25: "Trees with skipped items: Cut down"
     private readonly PullHold _pulls = new();                      // 0.2.30: and what it holds is not pulled either
     private readonly PullHold.IWorld _pullWorld = new KilnPullWorld();
     private IDisposable? _pullBinding;                              // the program, bound for one world
@@ -273,7 +282,7 @@ internal sealed class LootServer(Data data)
         }
         _clock.Advance(0);
         if (_context is not null) _diag ??= new DiagLog(Path.Combine(_context.DataDirectory, "kiln-auto-loot.log"));
-        var game = new KilnGame(KeyLine) { SightRays = SightRays };
+        var game = new KilnGame(KeyLine, _altars) { SightRays = SightRays };
         _loop = new LootLoop(game, _clock, Data, SendNotice, KeyLine) { CounterLine = text => _diag?.Write(text) };
         _loop.Configure(s);
         _nextCounterLine = _clock.NowMs + CounterLineMs;
@@ -497,6 +506,7 @@ internal sealed class LootServer(Data data)
         if (!_enabled) return;
         try
         {
+            using var _ = _altars.PinStep();
             SyncPickupHolds();   // setting/filter changes must release refusals even if looting or smashing faults
             if (_looting) PullStep();   // before the step: a pickup tagged in the last one is released in the next
             if (_looting) _loop.Step();
@@ -524,7 +534,7 @@ internal sealed class LootServer(Data data)
     private void OnLoot(LootEvent e)
     {
         if (_hold.Any && !e.Canceled && PickupHold.GameCollects(e.Injected, e.ByPlayer, e.OfferId, e.BypassInteraction) &&
-            HoldsCollected(_loop, _hold, e.Guest, e.Host))
+            HoldsCollected(_loop, _hold, e.Guest, e.Host, e.HostPosition))
         {
             e.Cancel();
             // 0.2.31: the game pulls this drop toward the player now; PullHold keeps it in place from the next step on
@@ -558,10 +568,15 @@ internal sealed class LootServer(Data data)
     /// <summary>Whether PickupHold refuses the game's collection of <paramref name="drop"/> for <paramref name="player"/>:
     /// the drop's item as a take by hand reads it (its own, or its template's on the updated game). A read that fails or
     /// names no item lets the game take it, as before 0.2.29.</summary>
-    internal static bool HoldsCollected(LootLoop? loop, PickupHold hold, EntityId player, EntityId drop)
+    internal static bool HoldsCollected(LootLoop? loop, PickupHold hold, EntityId player, EntityId drop, WorldPosition? at = null)
     {
         if (loop is null || !hold.Covers(player)) return false;
-        try { return loop.HandPickupItem(drop) is { } item && hold.Holds(player, item); }
+        try
+        {
+            if (loop.HandPickupItem(drop) is not { } item) return false;
+            if (at is null && hold.MayAllowInBase(player, item)) at = loop.PositionOf(drop);
+            return hold.Holds(player, item, at);
+        }
         catch (Exception) { return false; }   // never fault the loot event
     }
 
@@ -580,7 +595,7 @@ internal sealed class LootServer(Data data)
     /// the Any check runs before that.</summary>
     private void OnPickingUp(ItemPickingUpEvent e)
     {
-        if (_hold.Any && !e.Canceled && _hold.Holds(e.Receiver, e.Item.Value))
+        if (_hold.Any && !e.Canceled && _hold.Holds(e.Receiver, e.Item.Value, e.Position))
         {
             e.Cancel();
             if (_clock.NowMs >= _nextHeldLine) HeldLine();
@@ -849,8 +864,8 @@ internal sealed class LootServer(Data data)
                      $"hives {B(s.SmashHives)}, blastMining {B(s.BlastMining)}, radius {s.Radius:0} " +
                      $"(ground {s.GroundRadius:0}, collectibles {s.CollectiblesRadius:0}, plants {s.PlantsRadius:0}, " +
                      $"crops {s.CropsRadius:0}, corpses {s.CorpsesRadius:0}, chests {s.ChestsRadius:0}), " +
-                     $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, skip \"{SkipText(s.SkipList)}\", " +
-                     $"only \"{Short(s.OnlyList)}\"");
+                     $"height {s.HeightAbove:0}/{s.HeightBelow:0}, filter {s.ItemFilter}, lootSkippedInBase {B(s.LootSkippedInBase)}, " +
+                     $"skip \"{SkipText(s.SkipList)}\", only \"{Short(s.OnlyList)}\"");
     }
 
     /// <summary>The skip list for the settings line, whole up to <see cref="MaxSkipText"/> characters (0.2.16: it was cut

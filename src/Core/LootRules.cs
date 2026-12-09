@@ -45,7 +45,7 @@ public static class LootRules
     /// the elites switch for an elite's. Everything else is <see cref="Verdict.GroupOff"/>. Without it
     /// <paramref name="drop"/> changes nothing: an enemy's drop on the ground is ground loot, as before.</para></summary>
     public static Verdict Decide(TemplateRule? rule, bool released, float distanceSquared, PersonalSettings s, ItemFilter filter,
-        out uint noticeItem, bool inBase = false, DropSource drop = DropSource.None)
+        out uint noticeItem, bool inBase = false, DropSource drop = DropSource.None, bool inAltarBase = false)
     {
         var ignore = filter.Skip;
         noticeItem = 0;
@@ -93,7 +93,7 @@ public static class LootRules
             foreach (var id in rule.Yield) if (filter.Allows(id)) return Verdict.Allowed;
             return filter.Focus != 0 ? Verdict.NotFocus : Verdict.NotListed;
         }
-        if (rule.Yield.Count > 0)   // the yield against the ignore list
+        if (!(s.LootSkippedInBase && inAltarBase) && rule.Yield.Count > 0)   // the yield against the ignore list
         {
             bool harvested = group is Group.Plant or Group.Farm or Group.Ground;
             uint first = 0;
@@ -173,10 +173,11 @@ public static class LootRules
     /// <summary>The slot filter with the player's whole item filter and the rarity rule, in this order: quest item, the
     /// item filter (skip list, only list or gather focus), gear below minGearRarity, take.</summary>
     /// <param name="rarity">the slot's rarity (<see cref="GearRules.UnknownRarity"/> when not known).</param>
-    public static SlotRule Slot(uint itemId, int rarity, PersonalSettings s, QuestItems quest, ItemFilter filter, ItemTable items)
+    public static SlotRule Slot(uint itemId, int rarity, PersonalSettings s, QuestItems quest, ItemFilter filter, ItemTable items,
+        bool inAltarBase = false)
     {
         if (s.LeaveQuestItems && quest.Contains(itemId)) return SlotRule.KeepQuest;
-        switch (filter.Check(itemId))
+        switch (filter.Check(itemId, s.LootSkippedInBase && inAltarBase))
         {
             case ItemRefusal.Skipped: return SlotRule.KeepIgnored;
             case ItemRefusal.NotListed: return SlotRule.KeepNotListed;

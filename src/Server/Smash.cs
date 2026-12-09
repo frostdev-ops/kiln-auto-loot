@@ -184,7 +184,7 @@ internal sealed class Smash
         public long IgnoreUntilMs;
     }
 
-    public Smash(Data data) : this(data, new KilnSmashWorld(), () => Environment.TickCount64, () => data.Smash) { }
+    public Smash(Data data, ISmashWorld? world = null) : this(data, world ?? new KilnSmashWorld(), () => Environment.TickCount64, () => data.Smash) { }
 
     internal Smash(Data data, ISmashWorld world, Func<long> nowMs, Func<SmashTable> table, Func<long>? micros = null)
     {
@@ -547,7 +547,8 @@ internal sealed class Smash
             if (kind == SmashKind.Tree)
             {
                 var yield = table.TreeYield(target.Template);
-                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped, cutSkipped);
+                var ignoreSkip = s.LootSkippedInBase && filter is { Picks: false } && filter.Skip.Ids.Count > 0 && _world.InAltarBase(target.Position);
+                var refusal = SmashRules.TreeLeft(yield, filter, out var skipped, cutSkipped, ignoreSkip);
                 if (refusal != ItemRefusal.None)
                 {
                     TreesLeft++;

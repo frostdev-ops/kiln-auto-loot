@@ -10,8 +10,9 @@ using KilnAutoLoot.Core;
 
 namespace KilnAutoLoot.Server;
 
-internal sealed class KilnGame(Action<string> logOnce) : IGame
+internal sealed class KilnGame(Action<string> logOnce, AltarZones? altars = null) : IGame
 {
+    private readonly AltarZones _altars = altars ?? new AltarZones();
     private bool _sightUnknownLogged;
     private readonly bool _items = Capabilities.Is("kiln.items");
     private readonly bool _moves = Capabilities.Is("items.move");
@@ -52,6 +53,8 @@ internal sealed class KilnGame(Action<string> logOnce) : IGame
         Nearby.Within(candidates, at, radius);
 
     public WorldPosition? PositionOf(EntityId entity) => World.Position(entity);
+
+    public bool InAltarBase(WorldPosition at) => _altars.Contains(at);
 
     public Inspected? Inspect(EntityId entity) =>
         Spawn.Inspect(entity) is { } info ? new Inspected(info.Template, info.Serial) : null;

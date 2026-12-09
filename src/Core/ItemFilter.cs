@@ -40,14 +40,16 @@ public sealed class ItemFilter
     /// <summary>The refusal a picking filter gives an item it does not list.</summary>
     public ItemRefusal Unlisted => Focus != 0 ? ItemRefusal.NotFocus : ItemRefusal.NotListed;
 
-    public ItemRefusal Check(uint item)
+    public ItemRefusal Check(uint item, bool ignoreSkip = false)
     {
         if (Focus != 0) return item == Focus ? ItemRefusal.None : ItemRefusal.NotFocus;
         if (Mode == FilterMode.Only) return Only is not null && Only.Contains(item) ? ItemRefusal.None : ItemRefusal.NotListed;
-        return Skip.Contains(item) ? ItemRefusal.Skipped : ItemRefusal.None;
+        return !ignoreSkip && Skip.Contains(item) ? ItemRefusal.Skipped : ItemRefusal.None;
     }
 
     public bool Allows(uint item) => Check(item) == ItemRefusal.None;
+
+    public bool Allows(uint item, bool ignoreSkip) => Check(item, ignoreSkip) == ItemRefusal.None;
 
     /// <summary>A skip-mode filter over a skip list (no only list, no focus).</summary>
     public static ItemFilter SkipOnly(IgnoreList skip) => new(FilterMode.Skip, skip, null, 0);

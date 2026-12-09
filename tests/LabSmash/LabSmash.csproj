@@ -29,6 +29,7 @@
     <Compile Include="../../src/Server/SmashTable.cs" Link="Mod/SmashTable.cs" />
     <Compile Include="../../src/Server/SmashRules.cs" Link="Mod/SmashRules.cs" />
     <Compile Include="../../src/Server/SmashWorld.cs" Link="Mod/SmashWorld.cs" />
+    <Compile Include="../../src/Server/AltarZones.cs" Link="Mod/AltarZones.cs" />
     <Compile Include="../../src/Server/SmashHit.cs" Link="Mod/SmashHit.cs" />
     <Compile Include="../../src/Server/Smash.cs" Link="Mod/Smash.cs" />
     <Compile Include="../../src/Server/ProbeTrace.cs" Link="Mod/ProbeTrace.cs" />

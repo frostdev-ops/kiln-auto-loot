@@ -48,6 +48,7 @@ public sealed class Pace
         public WorldPosition? PositionOf(EntityId entity) => inner.PositionOf(entity);
         public bool InSaveZone(EntityId player) { try { return inner.InSaveZone(player); } catch { return false; } }
         public bool NearBuildZone(EntityId player) { try { return inner.NearBuildZone(player); } catch { return false; } }
+        public bool InAltarBase(WorldPosition at) => inner.InAltarBase(at);
         public void Hit(EntityId player, in SmashTarget target, SmashKind kind) => inner.Hit(player, target, kind);
         public bool SightAvailable => inner.SightAvailable;
 

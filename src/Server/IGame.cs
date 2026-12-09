@@ -89,6 +89,10 @@ internal interface IGame
     /// <summary>World.Position.</summary>
     WorldPosition? PositionOf(EntityId entity);
 
+    /// <summary>True when <paramref name="at"/> lies inside an active player Flame Altar build zone (abandoned altars
+    /// left out).</summary>
+    bool InAltarBase(WorldPosition at) => false;
+
     /// <summary>Spawn.Inspect.</summary>
     Inspected? Inspect(EntityId entity);
 

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: MIT
+// Active player Flame Altar build zones (kiln.build's Build.Bases, abandoned altars left out). Tick thread only.
+// Pinned once per server step by LootServer while OnTick runs so PullHold, LootLoop and Smash share a single Build.Bases
+// read; unpinned calls (walk-over Pre events, lab probes) read fresh bounds when asked.
+using Kiln;
+
+namespace KilnAutoLoot.Server;
+
+#pragma warning disable KILN121
+internal sealed class AltarZones
+{
+    private readonly List<PlayerBase> _active = [];
+    private bool _pinned;
+    private bool _loaded;
+
+    public StepScope PinStep()
+    {
+        _pinned = true;
+        _loaded = false;
+        return new StepScope(this);
+    }
+
+    public bool Contains(WorldPosition at)
+    {
+        if (!Capabilities.Is("kiln.build")) return false;
+        if (!_pinned || !_loaded)
+        {
+            if (!Load()) return false;
+            if (_pinned) _loaded = true;
+        }
+        for (var i = 0; i < _active.Count; i++)
+            if (_active[i].Contains(at)) return true;
+        return false;
+    }
+
+    private bool Load()
+    {
+        _active.Clear();
+        try
+        {
+            var bases = Build.Bases;
+            for (var i = 0; i < bases.Count; i++)
+                if (!bases[i].Abandoned) _active.Add(bases[i]);
+            return true;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or BuildException or InvalidOperationException)
+        {
+            _active.Clear();
+            return false;
+        }
+    }
+
+    internal readonly struct StepScope(AltarZones zones) : IDisposable
+    {
+        public void Dispose()
+        {
+            zones._pinned = false;
+            zones._loaded = false;
+        }
+    }
+}
+#pragma warning restore KILN121

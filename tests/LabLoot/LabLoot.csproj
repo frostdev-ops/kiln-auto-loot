@@ -11,7 +11,7 @@
     <AssemblyName>KilnAutoLootLabLoot</AssemblyName>
     <RootNamespace>KilnAutoLoot.LabLoot</RootNamespace>
     <KilnSide>server</KilnSide>
-    <KilnServices>Players;World;Spawn;Gameplay;Items;Combat;Creatures;Queries;Abilities;Content;Assets;Ui;Network;Client;Saves;Game;Settings;Chat;Testing</KilnServices>
+    <KilnServices>Players;World;Spawn;Gameplay;Items;Combat;Creatures;Queries;Abilities;Content;Assets;Ui;Network;Client;Saves;Game;Settings;Chat;Build;Testing</KilnServices>
     <KilnGameIds>None</KilnGameIds>
     <Nullable>enable</Nullable>
     <KilnIncludeModFolders>false</KilnIncludeModFolders>
@@ -26,6 +26,7 @@
     <Compile Include="../../src/Server/GameData/*.cs" LinkBase="Mod/GameData" />
     <Compile Include="../../src/Server/LootLoop.cs" Link="Mod/LootLoop.cs" />
     <Compile Include="../../src/Server/KilnGame.cs" Link="Mod/KilnGame.cs" />
+    <Compile Include="../../src/Server/AltarZones.cs" Link="Mod/AltarZones.cs" />
     <Compile Include="../../src/Server/IGame.cs" Link="Mod/IGame.cs" />
     <Compile Include="../../src/Server/PickupMoves.cs" Link="Mod/PickupMoves.cs" />
     <Compile Include="../../src/Server/FallenEnemies.cs" Link="Mod/FallenEnemies.cs" />
