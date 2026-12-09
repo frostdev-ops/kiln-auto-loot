@@ -109,10 +109,14 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
 - **Coming from 0.2.30 or older that you copied in by hand?** Delete its `kiln-auto-loot` folder from `kiln/mods/`. A
   folder with the same id wins over a `.kiln`, so the old version would keep running (Kiln's log and the launcher's
   Mods page say so).
-- **Your settings are kept.** They never lived in the mod's folder: your settings and the world's are in `kiln/config/`
-  (the `kiln-auto-loot-*.json` files), your profiles, the notes you have seen, the counter log and the game data cache
-  in `kiln/data/kiln-auto-loot/` (with launcher profiles, in that profile's folders). Updating or removing the mod
-  leaves them alone.
+- **Your settings are kept.** They never lived in the mod's folder: your settings and the world's (`kiln-auto-loot-*.json`)
+  live in Kiln's active config folder — with a **Kiln Launcher profile**, that is the profile's `config/` folder
+  (`%LOCALAPPDATA%\Kiln\profiles\<profile>\config\` on Windows, `~/.local/share/kiln/profiles/<profile>/config/` on Linux,
+  or `kiln/profiles/<profile>/config/` in copy mode; also reachable from the launcher's **Configs** tab or in-game
+  **Kiln menu > Settings > Kiln Auto Loot**), and only without a launcher profile (manual drop-in install or dedicated
+  server) in `<game>/kiln/config/`. Your profiles, the notes you have seen, the counter log and the game data cache live
+  in `kiln/data/kiln-auto-loot/` (shared by default, or in the profile's `data/kiln-auto-loot/` when per-profile data is
+  on). Updating or removing the mod leaves them alone.
 - The launcher's update notice follows the GitHub releases (tag `v<version>`, file `kiln-auto-loot-<version>.zip`);
   a copy installed from the launcher's Nexus Mods catalog is checked there.
 
@@ -121,9 +125,12 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   Next profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
 - Every change is saved at once and takes effect at once, except switching the whole mod off and on (that needs the
   world to start again).
-- Your own settings are in `kiln/config/kiln-auto-loot-client.json` (the active profile), your profiles in
-  `kiln/data/kiln-auto-loot/profiles.json`, the world's settings in `kiln-auto-loot-server.json`. Where the Skipped
-  note shows and how big (F8 > Filters) is in `kiln/config/kiln-auto-loot-popup-client.json`.
+- Inside Kiln's active config folder (your launcher profile's `config/` folder as above, or `kiln/config/` without a
+  launcher profile): your own settings are in `kiln-auto-loot-client.json` (the active Auto Loot profile), the world's
+  settings in `kiln-auto-loot-server.json`, and where the Skipped note shows and how big (F8 > Filters) in
+  `kiln-auto-loot-popup-client.json` (created on load in the game client, not on a dedicated server; its full path is
+  logged as `popup:` in `kiln/logs/kiln.log`). Your saved Auto Loot profiles live in `kiln/data/kiln-auto-loot/profiles.json`
+  (or the launcher profile's `data/kiln-auto-loot/profiles.json` when per-profile data is on).
 - When you host, the World tab sets the stack size, the backpack cheat and the limits for your players. On a dedicated
   server those come from the server's file, and the server can cap what each player chooses (the window shows it).
 - Players who join without the mod get the server's default settings.

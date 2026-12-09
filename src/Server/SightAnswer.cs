@@ -11,7 +11,7 @@ internal readonly record struct SightHit(WorldPosition Position, double Distance
 /// decided it, a closed one (Hidden, no <paramref name="Obstruction"/>) or one Kiln could not judge (Unknown).</summary>
 internal readonly record struct SightAnswer(Sight State, SightHit? Obstruction = null, string? Reason = null, string? Door = null);
 
-internal sealed record SightTrace(WorldPosition From, WorldPosition To, SightAnswer Primary, SightAnswer? Body = null, SightAnswer? Upper = null)
+internal readonly record struct SightTrace(WorldPosition From, WorldPosition To, SightAnswer Primary, SightAnswer? Body = null, SightAnswer? Upper = null)
 {
     public const double EyeHeight = 1.5;
     // Not collider bounds: two small heights in the origin column, never an endpoint moved sideways past a wall.
@@ -64,4 +64,4 @@ internal sealed record SightTrace(WorldPosition From, WorldPosition To, SightAns
     }
 }
 
-internal sealed record PendingCorpseSight(long Until, SightTrace Trace, SightSample Next, int Rays);
+internal readonly record struct PendingCorpseSight(long Until, SightTrace Trace, SightSample Next, int Rays);

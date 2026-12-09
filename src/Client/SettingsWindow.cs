@@ -67,7 +67,6 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         var german = Texts.German(link.Personal.Language, GameLanguage.Current);
         lock (_lock)
         {
-            CommitPopupEdit();   // includes a numeric edit hidden by the window's own close button
             if (_window is null || german != _windowGerman)
             {
                 _window?.Dispose();
@@ -81,7 +80,8 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             _worldDrag.Clear();
             _stackDrag = null;
             _stackTextActive = false;
-            _popupEdit = null;
+            _popupEdit = null;   // discard any edit left behind by an external/X close
+            popup.DiscardPending();
             _ignore.Reset();
             _only.Reset();
             _carry.Reset();
@@ -104,7 +104,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     {
         if (_popupEdit is not { } edit) return;
         _popupEdit = null;
-        popup.Commit(edit);
+        if (popup.HasPreview) popup.Commit(edit);
     }
 
     /// <summary>Opens the window (if closed) for the Salvage tab's confirm of the marked gear.</summary>
@@ -519,18 +519,18 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         var bottom = PopupLayout.Bottom(place.Corner);
         var edit = place.Clone();
         var x = edit.OffsetX;
-        var (xMoved, xDone) = PopupSlider(ui, fs, "##offsetX", ref x, 0, PopupLayout.MaxOffset, Percent(x),
+        var (xMoved, xDone) = PopupSlider(ui, fs, "##offsetX", ref x, 0, PopupLayout.MaxOffset,
             T(right ? "popupFromRight" : "popupFromLeft"), T("popupOffsetHelp"), own);
         var y = edit.OffsetY;
-        var (yMoved, yDone) = PopupSlider(ui, fs, "##offsetY", ref y, 0, PopupLayout.MaxOffset, Percent(y),
+        var (yMoved, yDone) = PopupSlider(ui, fs, "##offsetY", ref y, 0, PopupLayout.MaxOffset,
             T(bottom ? "popupFromBottom" : "popupFromTop"), T("popupOffsetHelp"), own);
-        var size = (int)MathF.Round(edit.Size / 5f);
-        var (sizeMoved, sizeDone) = PopupSizeSlider(ui, fs, ref size, Percent(size * 5), own);
+        var size = edit.Size;
+        var (sizeMoved, sizeDone) = PopupSizeSlider(ui, fs, ref size, own);
         if (own && (xMoved || yMoved || sizeMoved))
         {
-            edit.OffsetX = MathF.Round(x, 1);
-            edit.OffsetY = MathF.Round(y, 1);
-            edit.Size = size * 5;
+            if (xMoved) edit.OffsetX = MathF.Round(x, 1);
+            if (yMoved) edit.OffsetY = MathF.Round(y, 1);
+            if (sizeMoved) edit.Size = size;
             _popupEdit = edit.Normalized();
         }
         if ((xDone || yDone || sizeDone) && _popupEdit is { } done)
@@ -541,14 +541,19 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         if (_popupEdit is { } held) popup.Preview(held);   // drawn (with the sample note) while the slider is held
         if (!own) Muted(ui, T("popupPickFirst"));
 
-        if (ui.Button(T(moving ? "popupMoveDone" : "popupMove") + "###popupMove")) popup.SetMoving(!moving);
+        if (ui.Button(T(moving ? "popupMoveDone" : "popupMove") + "###popupMove"))
+        {
+            if (!moving) CommitPopupEdit();
+            popup.SetMoving(!moving);
+        }
         ui.Tooltip(T("popupMoveHelp"));
         ui.SameLine();
         if (ui.Button(T("popupReset") + "###popupReset"))
         {
+            var latest = (_popupEdit ?? popup.Current).Normalized();
             _popupEdit = null;
             popup.SetMoving(false);
-            popup.Commit(place.ResetPosition());
+            popup.Commit(latest.ResetPosition());
         }
         ui.Tooltip(T("popupResetHelp"));
         if (moving) ui.Text(OnGreen, T("popupMoveHint"));
@@ -657,10 +662,10 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
     }
 
-    /// <summary>A slider with its value drawn over it, then the label; greyed out and unchanged while
+    /// <summary>A slider with its percent drawn over it, then the label; greyed out and unchanged while
     /// <paramref name="enabled"/> is false. Returns (changed, released).</summary>
     private static (bool Changed, bool Released) PopupSlider(UiDraw ui, float fs, string id, ref float v, float min, float max,
-        string shown, string label, string help, bool enabled)
+        string label, string help, bool enabled)
     {
         var before = v;
         bool changed;
@@ -679,7 +684,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
             changed = false;
         }
         v = Math.Clamp(v, min, max);
-        if (ui.HasLayout) Centered(ui, it, shown);
+        if (ui.HasLayout) Centered(ui, it, Percent(v));
         ui.Tooltip(help);
         ui.SameLine();
         if (enabled) ui.Text(label);
@@ -688,22 +693,28 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         return (changed, enabled && it.Deactivated);
     }
 
-    // Integer step indices keep normal keyboard/controller navigation from being rounded back to the old size.
-    private (bool Changed, bool Released) PopupSizeSlider(UiDraw ui, float fs, ref int step, string shown, bool enabled)
+    // Real percent bounds (50-200): normal keyboard/controller navigation advances without rounding back to the old size,
+    // fast tweak cannot multiply a 10-step jump by 5 (+50 %), and Ctrl+Click numeric entry edits actual percents.
+    private (bool Changed, bool Released) PopupSizeSlider(UiDraw ui, float fs, ref int size, bool enabled)
     {
-        var before = step;
-        ui.NextItemWidth(fs * 10f);
+        var before = size;
         bool changed;
-        if (ui.HasLayout)
-            using (ui.PushColor(UiColorSlot.Text, Clear)) changed = ui.Slider("##size", ref step, PopupLayout.MinSize / 5, PopupLayout.MaxSize / 5);
-        else changed = ui.Slider("##size", ref step, PopupLayout.MinSize / 5, PopupLayout.MaxSize / 5);
-        var it = ui.LastItem;
+        UiItem it;
+        using (enabled ? default : ui.PushColor(UiColorSlot.SliderGrab, ui.Palette.TextMuted))
+        {
+            ui.NextItemWidth(fs * 10f);
+            if (ui.HasLayout)
+                using (ui.PushColor(UiColorSlot.Text, Clear)) changed = ui.Slider("##size", ref size, PopupLayout.MinSize, PopupLayout.MaxSize);
+            else changed = ui.Slider("##size", ref size, PopupLayout.MinSize, PopupLayout.MaxSize);
+            it = ui.LastItem;
+        }
         if (!enabled)
         {
-            step = before;
+            size = before;
             changed = false;
         }
-        if (ui.HasLayout) Centered(ui, it, shown);
+        size = Math.Clamp(size, PopupLayout.MinSize, PopupLayout.MaxSize);
+        if (ui.HasLayout) Centered(ui, it, Percent(size));
         ui.Tooltip(T("popupSizeHelp"));
         ui.SameLine();
         if (enabled) ui.Text(T("popupSize"));

@@ -19,6 +19,13 @@ internal interface ISmashWorld
     long SpawnStamp(EntityId entity);
     /// <summary>World.Position: where a target already inspected is now; null when it is gone.</summary>
     WorldPosition? PositionOf(EntityId entity);
+    /// <summary>Reads the entity's position without boxing into a nullable when present.</summary>
+    bool TryGetPosition(EntityId entity, out WorldPosition position)
+    {
+        if (PositionOf(entity) is { } p) { position = p; return true; }
+        position = default;
+        return false;
+    }
     bool InSaveZone(EntityId player);
     bool NearBuildZone(EntityId player);
     /// <summary>One smash hit from <paramref name="player"/> on the target (fire and forget).</summary>
@@ -78,6 +85,8 @@ internal sealed class KilnSmashWorld : ISmashWorld
     public long SpawnStamp(EntityId entity) => World.TryRead<long>(entity, "SpawnTime", out var stamp) ? stamp : 0;
 
     public WorldPosition? PositionOf(EntityId entity) => World.Position(entity);
+
+    public bool TryGetPosition(EntityId entity, out WorldPosition position) => World.TryGetPosition(entity, out position);
 
     // the two player states smashing tests: in a save zone (nothing at all) and near a build zone
     public bool InSaveZone(EntityId player) => PlayerStates.Is(player, PlayerStateId.InSaveZone);

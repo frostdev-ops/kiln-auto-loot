@@ -60,7 +60,14 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         }
     }
 
-    /// <summary>Tick thread (ClientPart.Start): the file, kiln/config/kiln-auto-loot-popup-client.json.</summary>
+    /// <summary>True while an uncommitted slider or drag edit is active (render/any thread).</summary>
+    internal bool HasPreview => _preview is not null;
+
+    /// <summary>The resolved config file path on disk (Kiln's active config folder), or null before <see cref="Start"/>.</summary>
+    internal string? FilePath => _config?.FilePath;
+
+    /// <summary>Tick thread (ClientPart.Start): kiln-auto-loot-popup-client.json in Kiln's active config folder
+    /// (the launcher profile's config/ folder, or kiln/config/ without a profile).</summary>
     public void Start()
     {
         try
@@ -68,6 +75,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             _config = Config.Register<PopupSettings>(ConfigKind.Client, "popup");
             _config.Changed += OnFileChanged;
             _saved = _config.Value.Normalized();
+            AutoLootMod.ModContext?.Log.Info($"popup: {_config.FilePath} (corner={_saved.Corner}, size={_saved.Size}%)");
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -84,8 +92,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         lock (_lock)
         {
             _notes.Clear();
-            _moving = false;
-            _drag = null;
+            ClearPendingLocked();
             Unsubscribe();
         }
     }
@@ -116,6 +123,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     {
         lock (_lock)
         {
+            if (!on && _moving) _preview = null;
             _moving = on;
             _drag = null;
             _wasHeld = true;   // a button still down from the click that turned it on grabs nothing
@@ -125,6 +133,19 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
                 Subscribe();
             }
         }
+    }
+
+    /// <summary>Discards any uncommitted move or preview edit (when the window closed outside <see cref="SettingsWindow.Close"/>).</summary>
+    internal void DiscardPending()
+    {
+        lock (_lock) ClearPendingLocked();
+    }
+
+    private void ClearPendingLocked()
+    {
+        _moving = false;
+        _drag = null;
+        _preview = null;
     }
 
     /// <summary>The window's edit while a slider is held: drawn, not saved.</summary>
@@ -215,8 +236,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
             lock (_lock)
             {
                 _notes.Clear();
-                _moving = false;
-                _drag = null;
+                ClearPendingLocked();
                 Unsubscribe();
             }
         }
@@ -233,12 +253,7 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
         {
             for (var n = _notes.Count - 1; n >= 0; n--)
                 if (now - _notes[n].Start >= NoticeText.ToastMs) _notes.RemoveAt(n);
-            if (!open)
-            {
-                _moving = false;
-                _drag = null;
-                _preview = null;
-            }
+            if (!open) ClearPendingLocked();
             moving = _moving;
             place = Current;
             var own = place.Own;

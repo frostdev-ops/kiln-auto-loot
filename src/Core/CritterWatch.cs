@@ -88,6 +88,9 @@ public sealed class CritterWatch
     /// <summary>True once the swarm's take was sent and it is still around after <see cref="StillThereMs"/>.</summary>
     public bool Stuck(ulong key) => _byKey.TryGetValue(key, out var e) && e.StillLogged;
 
+    /// <summary>True once <see cref="Unknown"/> has already recorded this template.</summary>
+    public bool UnknownSeen(Guid template) => _templates.Contains(template);
+
     /// <summary>A template the table does not know: a line once per template when its name looks like a bait swarm, with
     /// its GUID and what the game data the mod read showed of it (<paramref name="noteOf"/>: TemplateTable.BaitNote; null
     /// = the data had no such template).</summary>

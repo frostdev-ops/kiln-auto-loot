@@ -78,15 +78,50 @@ internal sealed class Smash
     /// pass goes on in the next step (its time in this step is spent, or the game's ray budget).</summary>
     internal readonly record struct RunWork(int InReach, int Looked, int New, long InspectMicros, long SlowestInspect, bool Stopped);
 
-    /// <summary>One player's pass: the targets in reach when it started (nearest first), how far it got, what it hit.</summary>
-    private sealed class Pass(IReadOnlyList<EntityId> inReach, long startedMs)
+    /// <summary>One player's pass: candidates scanned incrementally, in-reach hits sorted nearest first, how far it got,
+    /// and what it hit. Kept per player across passes so nothing is allocated per 1 Hz run once warm.</summary>
+    private sealed class Pass
     {
-        public readonly IReadOnlyList<EntityId> InReach = inReach;
-        public readonly long StartedMs = startedMs;
+        public readonly List<EntityId> Candidates = [];
+        public readonly List<EntityId> InReach = [];
+        public readonly List<(double Dist, EntityId Id)> HitsBuf = [];
+        public readonly List<(double Dist, SmashTarget Target, SmashKind Kind)> Wanted = [];
+        public long StartedMs;
+        public bool Active;
+        public bool HasCandidates;
+        public bool Scanning;
+        public int ScanAt;
         public int Next;
         public int Hits;
-        public bool Done => Hits >= SmashRules.MaxTargetsPerStep || Next >= InReach.Count;
+        public bool Done => !Active || Hits >= SmashRules.MaxTargetsPerStep || (!Scanning && Next >= InReach.Count);
+
+        public void Reset(long startedMs)
+        {
+            Active = true;
+            HasCandidates = false;
+            Scanning = true;
+            Candidates.Clear();
+            InReach.Clear();
+            HitsBuf.Clear();
+            Wanted.Clear();
+            StartedMs = startedMs;
+            ScanAt = 0;
+            Next = 0;
+            Hits = 0;
+        }
+
+        public void Deactivate()
+        {
+            Active = false;
+            Candidates.Clear();
+            HitsBuf.Clear();
+            Wanted.Clear();
+        }
     }
+
+    private static readonly Comparison<(double Dist, EntityId Id)> CompareHitDist = (a, b) => a.Dist.CompareTo(b.Dist);
+    private static readonly Comparison<(double Dist, SmashTarget Target, SmashKind Kind)> CompareWantedDist =
+        (a, b) => a.Dist.CompareTo(b.Dist);
 
     // per player: the pass that is not finished yet
     private readonly Dictionary<uint, Pass> _passes = new();
@@ -220,6 +255,9 @@ internal sealed class Smash
         Sights = default;
         TreesLeft = 0;
         _unknownSaid = false;
+        LastRun = default;
+        _lastKnownPrune = 0;
+        _lastPrune = 0;
     }
 
     /// <summary>Once per second per player, tick thread: starts a new pass (an unfinished one of this player is dropped).
@@ -232,12 +270,17 @@ internal sealed class Smash
     public void Run(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
         bool cutSkipped = false)
     {
-        _passes.Remove(player.Value);
-        LastRun = default;
         var sw = SmashSwitches.Of(s, limits);
-        if (sw.Off) return;                                       // smashing off or no radius: nothing found
+        if (sw.Off)
+        {
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
+            LastRun = default;
+            return;                                       // smashing off or no radius: nothing found
+        }
         if (_world.InSaveZone(player))                            // nothing at all in a save zone
         {
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
+            LastRun = default;
             if (_inSaveZone.Add(player.Value)) Skipped?.Invoke(player, null, InSaveZoneNote);
             return;
         }
@@ -245,31 +288,31 @@ internal sealed class Smash
 
         var now = _nowMs();
         var table = Table;
-        if (table.Count == 0) return;
-        if (_candidatesAt is not { } at || now - at >= CandidateCacheMs)
+        if (table.Count == 0)
         {
-            _candidates = _world.Candidates();
-            _candidatesAt = now;
+            if (_passes.TryGetValue(player.Value, out var inactive)) inactive.Deactivate();
+            LastRun = default;
+            return;
         }
         PruneTries(now);
-        var pass = new Pass(_world.Within(_candidates, position, sw.Radius), now);   // nearest first
+        if (!_passes.TryGetValue(player.Value, out var pass)) _passes[player.Value] = pass = new Pass();
+        pass.Reset(now);
         Slice(player, position, pass, s, sw, table, now, filter, cutSkipped);
-        if (!pass.Done) _passes[player.Value] = pass;
+        if (pass.Done) pass.Deactivate();
     }
 
     /// <summary>A prop a player built (any kind), or a buildable prop the switch or a nearby base leaves: the counter log
     /// is told once per player, template and reason (Skipped), the player's game once per world session and notice
     /// (Notice): a player's piece left away from any base (PlayerBuilt), furniture left away from any base because "Also
     /// buildable furniture" is off where the server cannot tell who placed it (BuildablesOff). <paramref name="near"/> is
-    /// what the pass already asked (null: not asked); <paramref name="nearBuildZone"/> asks (once per pass).</summary>
-    private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, PropOrigin origin, bool? near,
-        Func<bool> nearBuildZone)
+    /// what the pass already asked (null: not asked); queried via <see cref="IsNearBuildZone"/> when needed.</summary>
+    private void NoteLeft(EntityId player, Guid template, SmashKind kind, in SmashSwitches sw, PropOrigin origin, ref bool? near)
     {
         if (origin == PropOrigin.Placed)
         {
             Note(player, template, PlacedNote);
             // near a base a player's furniture staying is no news (0.2.16 left it there too)
-            if (Notice is not null && !_told.Contains((player.Value, SmashNotice.PlayerBuilt)) && !nearBuildZone())
+            if (Notice is not null && !_told.Contains((player.Value, SmashNotice.PlayerBuilt)) && !IsNearBuildZone(player, ref near))
                 Tell(player, SmashNotice.PlayerBuilt);
             return;
         }
@@ -287,9 +330,11 @@ internal sealed class Smash
         }
         Note(player, template, BuildablesOffNote);
         // near a base the switch would not smash it either: the note's "to smash it too, turn it on" waits until it would
-        if (Notice is not null && !_told.Contains((player.Value, SmashNotice.BuildablesOff)) && !nearBuildZone())
+        if (Notice is not null && !_told.Contains((player.Value, SmashNotice.BuildablesOff)) && !IsNearBuildZone(player, ref near))
             Tell(player, SmashNotice.BuildablesOff);
     }
+
+    private bool IsNearBuildZone(EntityId player, ref bool? near) => near ??= _world.NearBuildZone(player);
 
     /// <summary>Why the item filter leaves a tree (SmashRules.TreeLeft), for the counter log's "smash: ... left" line.
     /// <paramref name="cutDown"/>: "Trees with skipped items: Cut down" was in effect (0.2.25).</summary>
@@ -343,7 +388,7 @@ internal sealed class Smash
     }
 
     /// <summary>The player has a pass that goes on in the next server step (call <see cref="Resume"/> then).</summary>
-    public bool Pending(EntityId player) => _passes.ContainsKey(player.Value);
+    public bool Pending(EntityId player) => _passes.TryGetValue(player.Value, out var pass) && !pass.Done;
 
     /// <summary>The next server step of the player's unfinished pass, tick thread; the switches, the limits and the save
     /// zone are checked again, the radius and the height window from <paramref name="position"/> (where the player is
@@ -351,31 +396,93 @@ internal sealed class Smash
     public void Resume(EntityId player, WorldPosition position, PersonalSettings s, ServerLimits limits, ItemFilter? filter = null,
         bool cutSkipped = false)
     {
-        if (!_passes.TryGetValue(player.Value, out var pass)) return;
+        if (!_passes.TryGetValue(player.Value, out var pass) || !pass.Active) return;
         var now = _nowMs();
         var sw = SmashSwitches.Of(s, limits);
         if (sw.Off || now - pass.StartedMs >= 1000 || Table.Count == 0 || _world.InSaveZone(player))
         {
-            _passes.Remove(player.Value);
+            pass.Deactivate();
             LastRun = default;
             return;
         }
         Slice(player, position, pass, s, sw, Table, now, filter, cutSkipped);
-        if (pass.Done) _passes.Remove(player.Value);
+        if (pass.Done) pass.Deactivate();
     }
 
-    /// <summary>One server step of a pass: from where it stopped, nearest first, until it has its 4, the list ends, the
-    /// step's RunBudgetMicros are spent (all players together) or the step's rays are (smashing's share or the game's
-    /// budget: then it stops at that target, to ask again).</summary>
+    private static void CopyCandidates(IReadOnlyList<EntityId> src, List<EntityId> dst)
+    {
+        dst.Clear();
+        if (dst.Capacity < src.Count) dst.Capacity = src.Count + Math.Max(256, src.Count / 4);
+        if (src is ICollection<EntityId> col) dst.AddRange(col);
+        else for (var i = 0; i < src.Count; i++) dst.Add(src[i]);
+    }
+
+    /// <summary>One server step of a pass: scans candidates into a sorted local list and works through them nearest
+    /// first, spending at most <see cref="RunBudgetMicros"/> per server step across candidate filtering and target
+    /// inspection.</summary>
     private void Slice(EntityId player, WorldPosition position, Pass pass, PersonalSettings s, SmashSwitches sw, SmashTable table, long now,
         ItemFilter? filter, bool cutSkipped)
     {
+        var started = _micros();
+        var budgetUsed = _stepMicros > 0;
+        if (pass.Scanning)
+        {
+            if (!pass.HasCandidates)
+            {
+                if (_candidatesAt is not { } cat || now - cat >= CandidateCacheMs)
+                {
+                    _candidates = _world.Candidates();
+                    _candidatesAt = now;
+                }
+                // Snapshot into the pass's own buffer: KilnSmashWorld.Candidates() reuses one List on its next call.
+                CopyCandidates(_candidates, pass.Candidates);
+                pass.HasCandidates = true;
+                if (pass.Candidates.Count > 0)
+                {
+                    budgetUsed = true;
+                    if (_stepMicros + (_micros() - started) >= RunBudgetMicros)
+                    {
+                        LastRun = new RunWork(0, 0, 0, 0, 0, true);
+                        _stepMicros += _micros() - started;
+                        return;
+                    }
+                }
+            }
+            var candidates = pass.Candidates;
+            var radius = (double)sw.Radius;
+            var rp = radius + 1e-6;
+            var radiusSq = rp * rp;
+            var scanned = 0;
+            while (pass.ScanAt < candidates.Count)
+            {
+                if (scanned > 0 && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+                {
+                    LastRun = new RunWork(0, 0, 0, 0, 0, true);
+                    _stepMicros += _micros() - started;
+                    return;
+                }
+                var e = candidates[pass.ScanAt++];
+                scanned++;
+                budgetUsed = true;
+                if (!_world.TryGetPosition(e, out var p)) continue;
+                double dx = p.X - position.X, dy = p.Y - position.Y, dz = p.Z - position.Z;
+                var d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > radiusSq) continue;
+                var d = Math.Sqrt(d2);
+                if (d <= radius) pass.HitsBuf.Add((d, e));
+            }
+            if (pass.HitsBuf.Count > 1) pass.HitsBuf.Sort(CompareHitDist);
+            for (var i = 0; i < pass.HitsBuf.Count; i++) pass.InReach.Add(pass.HitsBuf[i].Id);
+            pass.HitsBuf.Clear();
+            pass.Candidates.Clear();
+            pass.Scanning = false;
+        }
+
         bool? near = null;
-        bool NearBuildZone() => near ??= _world.NearBuildZone(player);
         var sightDecides = s.VisibleOnly && _world.SightAvailable;
 
-        var wanted = new List<(double Dist, SmashTarget Target, SmashKind Kind)>();
-        var started = _micros();
+        var wanted = pass.Wanted;
+        wanted.Clear();
         var inReach = pass.InReach;
         int looked = 0, fresh = 0;
         long inspectMicros = 0, slowest = 0;
@@ -386,7 +493,7 @@ internal sealed class Smash
         {
             var e = inReach[pass.Next];
             if (wanted.Count >= room) break;   // the nearest wanted ones are found, or this second's hits are
-            if (looked > 0 && _stepMicros + (_micros() - started) >= RunBudgetMicros)
+            if ((looked > 0 || budgetUsed) && _stepMicros + (_micros() - started) >= RunBudgetMicros)
             {
                 stopped = true;   // the rest goes on in the next server step
                 break;
@@ -397,7 +504,7 @@ internal sealed class Smash
             var originKept = false;
             if (_known.TryGetValue(e.Value, out var k) && k.Stamp == _world.SpawnStamp(e))
             {
-                found = _world.PositionOf(e) is { } here ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
+                found = _world.TryGetPosition(e, out var here) ? new SmashTarget(e, k.Template, k.Serial, here, k.Stamp) : null;
                 if (found is null) _known.Remove(e.Value);
                 else _known[e.Value] = (k.Template, k.Serial, k.Stamp, now, k.Origin);
                 origin = k.Origin;
@@ -432,11 +539,9 @@ internal sealed class Smash
                 ProbeTrace.Note(e, $"smash: {kind}, outside the height window");
                 continue;   // the player's height window
             }
-            ProbeTrace.Note(e, $"smash: {kind} placed by {from}, wanted {SmashRules.Wants(kind, sw, NearBuildZone, from)} (stones {sw.Stones}, " +
-                               $"buildables {sw.Buildables}, trees {sw.Trees}, hives {sw.Hives}), may hit {MayHit(target, now)}");
-            if (!SmashRules.Wants(kind, sw, NearBuildZone, from))
+            if (!SmashRules.Wants(kind, sw, from, _world, player, ref near))
             {
-                NoteLeft(player, target.Template, kind, sw, from, near, NearBuildZone);
+                NoteLeft(player, target.Template, kind, sw, from, ref near);
                 continue;
             }
             if (kind == SmashKind.Tree)
@@ -495,9 +600,10 @@ internal sealed class Smash
             wanted.Add((dist, target, kind));
         }
         LastRun = new RunWork(inReach.Count, looked, fresh, inspectMicros, slowest, stopped);
-        wanted.Sort((a, b) => a.Dist.CompareTo(b.Dist));
-        foreach (var (_, target, kind) in wanted)
+        if (wanted.Count > 1) wanted.Sort(CompareWantedDist);
+        for (var i = 0; i < wanted.Count; i++)
         {
+            var (_, target, kind) = wanted[i];
             pass.Hits++;
             if (!_recentHits.TryGetValue(player.Value, out var recent)) _recentHits[player.Value] = recent = new();
             recent.Enqueue(now);
@@ -507,6 +613,7 @@ internal sealed class Smash
             _world.Hit(player, target, kind);
             Hit?.Invoke(target, kind, sw);
         }
+        wanted.Clear();
         _stepMicros += _micros() - started;
     }
 
@@ -627,20 +734,14 @@ internal sealed class Smash
         if (now - _lastKnownPrune >= 1000)
         {
             _lastKnownPrune = now;
-            List<uint>? old = null;
             foreach (var (id, k) in _known)
-                if (now - k.SeenMs > KnownForgetMs) (old ??= []).Add(id);
-            if (old is not null) foreach (var id in old) _known.Remove(id);
-            List<(uint, uint)>? stale = null;
+                if (now - k.SeenMs > KnownForgetMs) _known.Remove(id);
             foreach (var (key, c) in _sight)
-                if (c.Until <= now) (stale ??= []).Add(key);
-            if (stale is not null) foreach (var key in stale) _sight.Remove(key);
+                if (c.Until <= now) _sight.Remove(key);
         }
         if (now - _lastPrune < 10_000) return;
         _lastPrune = now;
-        List<uint>? gone = null;
         foreach (var (id, tr) in _tries)
-            if (now - tr.LastMs > GiveUpMs * 2 && now >= tr.IgnoreUntilMs) (gone ??= []).Add(id);
-        if (gone is not null) foreach (var id in gone) _tries.Remove(id);
+            if (now - tr.LastMs > GiveUpMs * 2 && now >= tr.IgnoreUntilMs) _tries.Remove(id);
     }
 }

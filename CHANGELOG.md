@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.34
+- **Smoother server performance (fewer tick spikes and GC pauses).** Spreads heavy ruin-smash work across server ticks,
+  paces idle LootLoop scans, and eliminates background allocations on idle and paused ticks so hosted and dedicated
+  servers stay responsive.
+- **The Skipped note's Size slider works directly in percent (50-200 %).** Typing a number with Ctrl+Click or Tab, or
+  stepping fast with a key or controller, now uses real percents instead of five-percent steps that multiplied your
+  number by five. Hand-edited sizes that are not a multiple of five stay intact when you move the note's position, the
+  slider grab greys out while at Kiln's own place, and the slider label updates on the same frame as you move it.
+- **Closing the F8 window with X keeps discarded popup edits discarded.** Uncommitted slider or drag changes dropped
+  when closing via the title-bar X are no longer saved if you reopen F8 or leave the game later.
+- **Startup log and docs for `kiln-auto-loot-popup-client.json`.** When the game client loads, `kiln/logs/kiln.log`
+  logs the full path of `kiln-auto-loot-popup-client.json` (`popup: ...`, inside your active Kiln Launcher profile's
+  `config/` folder, or `<game>/kiln/config/` without a profile), and the README now reflects launcher profile folders.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.33
 - **The skipped-item notes are their old size again** (reported by HTR). Since 0.2.31 the "Skipped" note that Auto Loot
   draws in the corner you picked had grown (its text, box and gaps came out up to almost twice as big, depending on your

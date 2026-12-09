@@ -157,8 +157,12 @@ public static class LootRules
     {
         if (s.CorpsesOnly) return GroupRadius(Group.Corpse, s);
         float r = s.Radius;
-        foreach (var g in new[] { s.GroundRadius, s.CollectiblesRadius, s.PlantsRadius, s.CropsRadius, s.CorpsesRadius, s.ChestsRadius })
-            if (g > r) r = g;
+        if (s.GroundRadius > r) r = s.GroundRadius;
+        if (s.CollectiblesRadius > r) r = s.CollectiblesRadius;
+        if (s.PlantsRadius > r) r = s.PlantsRadius;
+        if (s.CropsRadius > r) r = s.CropsRadius;
+        if (s.CorpsesRadius > r) r = s.CorpsesRadius;
+        if (s.ChestsRadius > r) r = s.ChestsRadius;
         return r;
     }
 

@@ -54,6 +54,10 @@ internal sealed class LootServer(Data data)
     private long _nextPullErrorLog;
     private BlastMining? _blast;                                    // 0.2.27: bombs and explosive arrows mine
     private readonly List<uint> _blastPlayers = [];                // SyncBlastPlayers' list (kept to spare one a step)
+    private Action<BlastShot, string?, IReadOnlyDictionary<byte, long>, IReadOnlyList<(uint Item, int Count)>>? _blastLine;
+    private Action<SmashTarget, SmashKind, SmashSwitches>? _smashHitLine;
+    private Action<EntityId, Guid?, string>? _smashLeftLine;
+    private EntityId _smashPlayer;
     private readonly List<EventSubscription> _subscriptions = [];
     private readonly HashSet<EntityId> _badJsonLogged = [];
     private ModConfig<ServerSettings>? _config;
@@ -497,7 +501,7 @@ internal sealed class LootServer(Data data)
             if (_looting) PullStep();   // before the step: a pickup tagged in the last one is released in the next
             if (_looting) _loop.Step();
             var step = tick.Step;
-            Salvage(s => s.Tick(step));
+            TickSalvage(step);
             SmashStep();
             CounterLine();
         }
@@ -586,7 +590,19 @@ internal sealed class LootServer(Data data)
     }
 
     // Keep the existing capture on the allowed path: C# otherwise allocates it even on a refused pickup's early return.
-    private void PickupLooted(ItemPickingUpEvent e) => Salvage(s => s.Looted(e.Receiver, e.GroundEntity));
+    private void PickupLooted(ItemPickingUpEvent e)
+    {
+        if (_salvage is not { } s) return;
+        try { s.Looted(e.Receiver, e.GroundEntity); }
+        catch (Exception ex) { Log?.Warn($"Kiln Auto Loot: salvage rules skipped one event: {ex.Message}"); }
+    }
+
+    private void TickSalvage(ulong step)
+    {
+        if (_salvage is not { } s) return;
+        try { s.Tick(step); }
+        catch (Exception ex) { Log?.Warn($"Kiln Auto Loot: salvage rules skipped one event: {ex.Message}"); }
+    }
 
     /// <summary>kiln.log, at most once a minute while walk-over pickups are refused: the last one and how many since.</summary>
     private void HeldLine()
@@ -735,7 +751,7 @@ internal sealed class LootServer(Data data)
                 if (BlastRules.Mines(state.Settings, limits) && _loop.Acts(entity)) _blastPlayers.Add(entity.Value);
         }
         _blast.SetPlayers(_blastPlayers);
-        _blast.Ran = _config is { } c && c.Value.CounterLog ? BlastLine : null;
+        _blast.Ran = _config is { } c && c.Value.CounterLog ? (_blastLine ??= BlastLine) : null;
         _blast.Step();   // always drain observations; the game does all digging regardless
     }
 
@@ -757,14 +773,18 @@ internal sealed class LootServer(Data data)
         if (_loop is null || _config is null) return;
         var now = _clock.NowMs;
         var limits = _config.Value.Limits;
+        var lootBusy = _loop.LastStepMicros >= LootLoop.StepBudgetMicros / 2;
         _smashOrder.Clear();
         foreach (var (entity, state) in _loop.Players) _smashOrder.Add((entity, state));
         var first = _smash.BeginStep(_smashOrder.Count);
         for (var i = 0; i < _smashOrder.Count; i++)
         {
             var (entity, state) = _smashOrder[(first + i) % _smashOrder.Count];
+            var pending = _smash.Pending(entity);
             var due = now >= state.NextSmashMs;
-            if (!due && !_smash.Pending(entity)) continue;
+            if (!due && !pending) continue;
+            // Do not pile Smash discovery onto a tick where LootLoop already used >= 2 ms; wait 1 tick for an idle step.
+            if (!pending && lootBusy && now - state.NextSmashMs < 100) continue;
             if (!_loop.Acts(entity)) continue;   // nothing before their own settings
             if (due) state.NextSmashMs = now + 1000;
             if (Kiln.Players.Find(entity) is not { State: PlayerState.InGame, IsDead: false, Position: { } at })
@@ -772,8 +792,17 @@ internal sealed class LootServer(Data data)
                 _smash.PlayerLeft(entity);   // dead or not in the game: no unfinished pass carries on
                 continue;
             }
-            _smash.Hit = _config.Value.CounterLog ? (t, kind, sw) => SmashLine(entity, t, kind, sw) : null;
-            _smash.Skipped = _config.Value.CounterLog ? SmashLeftLine : null;
+            if (_config.Value.CounterLog)
+            {
+                _smashPlayer = entity;
+                _smash.Hit = _smashHitLine ??= (t, kind, sw) => SmashLine(_smashPlayer, t, kind, sw);
+                _smash.Skipped = _smashLeftLine ??= SmashLeftLine;
+            }
+            else
+            {
+                _smash.Hit = null;
+                _smash.Skipped = null;
+            }
             var started = LootLoop.StopwatchMicros();
             var cutSkipped = _hold.Covers(entity);   // a tree with a skipped item comes down only while its drops are held
             if (due) _smash.Run(entity, at, state.Settings, limits, state.Filter, cutSkipped);
