@@ -462,6 +462,8 @@ public static class Texts
         // a Kiln server sets some settings while you are connected (its locked settings, or [Synced] ones)
         ["profileServerHeld"] = ("This profile was not switched to: this server sets {0} while you are connected. Switch after you leave; your settings stay as they were.",
             "Nicht gewechselt: dieser Server legt {0} fest, solange du verbunden bist. Wechsle, nachdem du ihn verlassen hast; deine Einstellungen bleiben, wie sie waren."),
+        ["toggleServerHeld"] = ("This server sets auto loot on or off while you are connected.",
+            "Dieser Server legt fest, ob automatisch geplündert wird, solange du verbunden bist."),
         ["setByServer"] = ("Set by the server", "Vom Server festgelegt"),
         ["setByServerHelp"] = ("This server sets this while you are connected. Your own choice is kept and is back when you leave.",
             "Dieser Server legt das fest, solange du verbunden bist. Deine eigene Auswahl bleibt gespeichert und gilt wieder, wenn du gehst."),

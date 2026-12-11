@@ -161,6 +161,13 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     private void OnToggleKey()
     {
         if (!Pressed(ToggleKeyId) || !KeyActions.ToggleActs(Ui.MenuOpen)) return;
+        if (_link.IsFromServer("looting"))
+        {
+            // a Kiln server sets it while connected (its locked settings): say so instead of a refused change
+            var german = Texts.German(_link.Personal.Language, GameLanguage.Current);
+            Toast(NoticeText.Compose(Texts.Get("toggleServerHeld", german)), ToastKind.Info, dedupe: false);
+            return;
+        }
         _link.Change(p =>
         {
             p.Looting = KeyActions.Toggle(p.Looting).On;

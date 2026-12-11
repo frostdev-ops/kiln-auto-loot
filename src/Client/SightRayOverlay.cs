@@ -57,6 +57,9 @@ internal sealed class SightRayOverlay
         SyncRendering();
     }
 
+    /// <summary>A Kiln server sets the switch while connected (its locked settings): the window shows it read-only.</summary>
+    internal bool FromServer => _settings?.IsFromServer("showCorpseSightRays") == true;
+
     internal void Save(bool enabled)
     {
         if (_settings is null) return;

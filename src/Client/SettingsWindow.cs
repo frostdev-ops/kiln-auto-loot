@@ -405,9 +405,19 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         {
             if (link.Info is { LineOfSight: false }) ui.TextWrapped(T("lineOfSightMissing"));
             var show = sightRays.Enabled;
-            if (ui.Checkbox(T("debugSightRays") + "###debugSightRays", ref show))
-                link.Post(() => sightRays.Save(show));
-            ui.Tooltip(T("debugSightRaysHelp"));
+            if (sightRays.FromServer)
+            {
+                using (ui.PushColor(UiColorSlot.Text, ui.Palette.TextMuted))
+                using (ui.PushColor(UiColorSlot.CheckMark, ui.Palette.TextMuted))
+                    ui.Checkbox(T("debugSightRays") + "  (" + T("setByServer") + ")###debugSightRays", ref show);   // shown, never saved
+                ui.Tooltip(T("setByServerHelp") + "\n\n" + T("debugSightRaysHelp"));
+            }
+            else
+            {
+                if (ui.Checkbox(T("debugSightRays") + "###debugSightRays", ref show))
+                    link.Post(() => sightRays.Save(show));
+                ui.Tooltip(T("debugSightRaysHelp"));
+            }
             if (sightRays.SaveError is { } error) ui.TextWrapped(error);
         }
         if (spec.Key == "skipNotice") DrawPopupPlace(ui, fs);
@@ -516,6 +526,13 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         if (!ui.CollapsingHeader(T("popupHeading") + "###popupPlace"))
         {
             CommitPopupEdit();
+            return;
+        }
+        if (popup.FromServer)
+        {
+            // a Kiln server sets the note's place or size while connected: nothing here can change it now
+            CommitPopupEdit();
+            Muted(ui, T("setByServer") + ": " + T("setByServerHelp"));
             return;
         }
         _popupDrawn = true;

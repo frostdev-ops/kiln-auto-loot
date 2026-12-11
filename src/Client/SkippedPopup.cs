@@ -66,6 +66,10 @@ internal sealed class SkippedPopup(Func<bool> windowOpen, Func<Action, bool> pos
     /// <summary>The resolved config file path on disk (Kiln's active config folder), or null before <see cref="Start"/>.</summary>
     internal string? FilePath => _config?.FilePath;
 
+    /// <summary>A Kiln server sets some of the note's place or size while connected (its locked settings): the window shows
+    /// them read-only. Any thread.</summary>
+    internal bool FromServer => _config is { } c && c.ServerValues.Count > 0;
+
     /// <summary>Tick thread (ClientPart.Start): kiln-auto-loot-popup-client.json in Kiln's active config folder
     /// (the launcher profile's config/ folder, or kiln/config/ without a profile).</summary>
     public void Start()

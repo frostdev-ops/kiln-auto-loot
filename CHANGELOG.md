@@ -5,7 +5,8 @@
   sets some of Auto Loot's settings for everyone, the F8 window shows them greyed out with "Set by the server" and the
   server's value; your own choices stay saved and are back when you leave. Your profiles only ever keep your own
   settings (the server's never reach `profiles.json`), and switching to a profile that would change a setting the server
-  sets waits until you leave, with a note saying which. Works with any Kiln (older ones only set `[Synced]` settings).
+  sets waits until you leave, with a note saying which. F9 on a server that sets auto loot on or off says so instead of
+  failing, and the Skipped note's place and the debug sight rays show "Set by the server" too when the server sets them. Works with any Kiln (older ones only set `[Synced]` settings).
 
 ## 0.2.35
 - **New opt-in setting: "Still loot skipped items inside a Flame Altar"** (F8 > Filters, off by default; suggested by
