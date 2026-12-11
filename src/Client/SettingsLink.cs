@@ -10,6 +10,10 @@
 // nothing: the destination is checked first, the copy into the profile is held off while its settings are written, and
 // the active profile changes only once every entry is saved; a failed write puts the previous settings back and leaves
 // both profiles as they were. Settings too large for one message to the server are refused (TooLarge).
+// A Kiln server may set some personal settings while the player is connected (IPersonalConfig.IsFromServer: [Synced]
+// entries, or the server's locked settings since Kiln 0.2.0-dev.32.37). Profiles only ever take the player's own values
+// (IPersonalConfig.Own), so the server's never reach profiles.json, and a switch to a profile that changes a setting the
+// server holds waits until the player leaves (profileServerHeld).
 // Threads: every config call runs on the tick thread (Post; on the title screen, where no world steps, the UI frame:
 // MenuWork); the window calls in from the render thread.
 using Kiln;
@@ -80,6 +84,10 @@ internal sealed class SettingsLink(Server.LootServer server)
 
     public PersonalSettings Personal => _cfg?.Value ?? new PersonalSettings();
 
+    /// <summary>Whether the server sets this personal setting while connected (the window shows it read-only, "Set by
+    /// the server"). Any thread.</summary>
+    public bool IsFromServer(string key) => _cfg?.IsFromServer(key) == true;
+
     /// <summary>The world's settings when this game hosts the world and the server part runs; outside any world (the
     /// main menu) the file the next hosted world starts with; else null (a server you joined decides).</summary>
     public ModConfig<ServerSettings>? World => KClient.IsHosting ? server.ServerConfig : server.MenuConfig;
@@ -106,10 +114,10 @@ internal sealed class SettingsLink(Server.LootServer server)
         _cfg = cfg;
         _store?.Flush(ProfileFlushMs);   // a write still on its way lands before the file is read again
         _store = new ProfileStore(dataDirectory);
-        _book = _store.Load(_cfg.Value, mineName, out var seeded, out var problem);
+        _book = _store.Load(_cfg.Own, mineName, out var seeded, out var problem);
         if (problem is not null) AutoLootMod.ModContext?.Log.Warn("profiles: " + problem);
         // the config is the active profile's settings: an edit made while the game was closed counts for it
-        if (_book.UpdateActive(_cfg.Value) || seeded) SaveProfiles();
+        if (_book.UpdateActive(_cfg.Own) || seeded) SaveProfiles();
     }
 
     public void Stop()
@@ -128,10 +136,11 @@ internal sealed class SettingsLink(Server.LootServer server)
         SendIfChanged();
     }
 
-    /// <summary>Tick thread: the settings in use go into the active profile (saved when that changed it).</summary>
+    /// <summary>Tick thread: the player's own settings go into the active profile (saved when that changed it). Entries a
+    /// server sets while connected keep the player's own value there: the server's never reach a profile.</summary>
     private void FollowActive()
     {
-        if (_following && _cfg is not null && _book is not null && _book.UpdateActive(_cfg.Value)) SaveProfiles();
+        if (_following && _cfg is not null && _book is not null && _book.UpdateActive(_cfg.Own)) SaveProfiles();
     }
 
     /// <summary>The profiles go to the file on a background writer (0.2.22: on the tick thread before, which on a slow
@@ -174,9 +183,9 @@ internal sealed class SettingsLink(Server.LootServer server)
     {
         if (_cfg is null || _book is null || _book.SettingsOf(id) is not { } target) return false;
         FollowActive();   // whatever is in use belongs to the profile we leave
-        target.Language = _cfg.Value.Language;
+        target.Language = _cfg.Own.Language;
         if (!TryPutInUse(target)) return false;
-        _book.Switch(id, _cfg.Value);
+        _book.Switch(id, _cfg.Own);
         FollowActive();
         SwitchError = null;
         SaveProfiles();
@@ -196,14 +205,22 @@ internal sealed class SettingsLink(Server.LootServer server)
             SwitchError = new(why);
             return false;
         }
-        var before = _cfg.Value.Clone();
+        // a server that sets some settings while connected: they cannot be written now, so a profile that changes one of
+        // them waits until the player leaves (switching the rest would leave the profile half in use)
+        var own = _cfg.Own;
+        if (SettingValues.Changed(own, target).FirstOrDefault(c => _cfg.IsFromServer(c.Path)) is { Path: not null } held)
+        {
+            SwitchError = new("profileServerHeld", held.Path);   // the setting's key: the bar names it in the window's language
+            return false;
+        }
+        var before = own.Clone();
         _following = false;
         try
         {
-            var error = Apply(_cfg, SettingValues.Changed(_cfg.Value, target));
-            if (error is null && SettingValues.Changed(_cfg.Value, target).Count == 0) return true;
+            var error = Apply(_cfg, SettingValues.Changed(own, target));
+            if (error is null && SettingValues.Changed(_cfg.Own, target).Count == 0) return true;
             SwitchError = new("profileWriteFailed", error ?? "");
-            var back = Apply(_cfg, SettingValues.Changed(_cfg.Value, before));
+            var back = Apply(_cfg, SettingValues.Changed(_cfg.Own, before));
             SaveError = back;   // null when the previous settings are back in the file
             return false;
         }
@@ -226,7 +243,7 @@ internal sealed class SettingsLink(Server.LootServer server)
     }
 
     /// <summary>A new profile from the settings in use, made active.</summary>
-    public void NewProfile(string name, string? key) => EditProfiles(book => book.Add(name, key, _cfg!.Value) is not null);
+    public void NewProfile(string name, string? key) => EditProfiles(book => book.Add(name, key, _cfg!.Own) is not null);
 
     public void RenameProfile(string id, string name, string? key) => EditProfiles(book => book.Rename(id, name, key));
 
@@ -240,7 +257,7 @@ internal sealed class SettingsLink(Server.LootServer server)
         var snap = _book.Snapshot;
         if (snap.Profiles.Count <= 1 || snap.Profiles.All(p => p.Id != id)) return false;
         if (snap.Active.Id == id && !SwitchNow(snap.Profiles.First(p => p.Id != id).Id)) return false;
-        if (!_book.Delete(id, _cfg.Value, out _)) return false;
+        if (!_book.Delete(id, _cfg.Own, out _)) return false;
         SaveProfiles();
         ProfilesChanged?.Invoke();
         return true;
@@ -256,11 +273,11 @@ internal sealed class SettingsLink(Server.LootServer server)
         if (_book.Active.Id == id)
         {
             var target = BuiltInProfiles.Settings(id);
-            target.Language = _cfg.Value.Language;
+            target.Language = _cfg.Own.Language;
             if (!TryPutInUse(target)) return false;
             SwitchError = null;
         }
-        if (!_book.Reset(id, _cfg.Value, out _)) return false;
+        if (!_book.Reset(id, _cfg.Own, out _)) return false;
         SaveProfiles();
         ProfilesChanged?.Invoke();
         return true;
@@ -305,7 +322,9 @@ internal sealed class SettingsLink(Server.LootServer server)
     internal bool CommitNow(PersonalSettings edited)
     {
         if (_cfg is null || Refused(edited)) return false;
-        SaveError = Apply(_cfg, SettingValues.Changed(_cfg.Value, edited));
+        // the window shows what a server sets read-only; a copy taken before the server's value changed is not a change
+        var cfg = _cfg;
+        SaveError = Apply(cfg, SettingValues.Changed(cfg.Value, edited).Where(c => !cfg.IsFromServer(c.Path)));
         FollowActive();
         SendIfChanged();
         return true;

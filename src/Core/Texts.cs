@@ -459,6 +459,12 @@ public static class Texts
             "Nicht gewechselt: die Einstellungen dieses Profils sind zu groß, um sie an den Server zu schicken."),
         ["profileWriteFailed"] = ("This profile was not switched to, your settings stay as they were: {0}",
             "Nicht gewechselt, deine Einstellungen bleiben, wie sie waren: {0}"),
+        // a Kiln server sets some settings while you are connected (its locked settings, or [Synced] ones)
+        ["profileServerHeld"] = ("This profile was not switched to: this server sets {0} while you are connected. Switch after you leave; your settings stay as they were.",
+            "Nicht gewechselt: dieser Server legt {0} fest, solange du verbunden bist. Wechsle, nachdem du ihn verlassen hast; deine Einstellungen bleiben, wie sie waren."),
+        ["setByServer"] = ("Set by the server", "Vom Server festgelegt"),
+        ["setByServerHelp"] = ("This server sets this while you are connected. Your own choice is kept and is back when you leave.",
+            "Dieser Server legt das fest, solange du verbunden bist. Deine eigene Auswahl bleibt gespeichert und gilt wieder, wenn du gehst."),
         ["settingsTooLarge"] = ("Not saved: all your lists together would be too large to send to the server. Shorten one of them.",
             "Nicht gespeichert: alle deine Listen zusammen wären zu groß für den Server. Kürze eine davon."),
         ["profileSaveError"] = ("The profiles could not be saved: {0}", "Die Profile konnten nicht gespeichert werden: {0}"),

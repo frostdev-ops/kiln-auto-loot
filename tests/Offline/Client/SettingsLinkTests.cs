@@ -7,25 +7,48 @@ using Xunit;
 
 namespace KilnAutoLoot.Offline.Client;
 
-/// <summary>A settings file in memory. Fail: every write fails; FailPath: writes to that entry fail.</summary>
+/// <summary>A settings file in memory. Fail: every write fails; FailPath: writes to that entry fail. Server: entries a
+/// Kiln server sets while connected (path -> its value): they run with the server's value, TrySet refuses them, and the
+/// player's own stays (Own), as Kiln's ModConfig does.</summary>
 internal sealed class FakePersonalConfig : IPersonalConfig
 {
-    public PersonalSettings Value { get; private set; } = new();
+    private PersonalSettings _own = new();
+    public readonly Dictionary<string, object?> Server = new(StringComparer.OrdinalIgnoreCase);
     public bool Fail;
     public string? FailPath;
     public int Writes;
     public string? LastWriteError { get; private set; }
 
+    public PersonalSettings Own => _own;
+
+    public PersonalSettings Value
+    {
+        get
+        {
+            if (Server.Count == 0) return _own;
+            var v = _own.Clone();
+            foreach (var (path, value) in Server) SettingValues.Set(v, path, value);
+            return v;
+        }
+    }
+
+    public bool IsFromServer(string path) => Server.ContainsKey(path);
+
     public bool TrySet(string path, object? value, out string error)
     {
+        if (Server.ContainsKey(path))
+        {
+            error = $"{path} is the server's value while you are connected";
+            return false;
+        }
         if (Fail || path == FailPath)
         {
             error = LastWriteError = "cannot write kiln-auto-loot-client.json: read-only";
             return false;
         }
-        var next = Value.Clone();
+        var next = _own.Clone();
         SettingValues.Set(next, path, value);
-        Value = next;
+        _own = next;
         Writes++;
         error = "";
         LastWriteError = null;
@@ -203,5 +226,47 @@ public class SettingsLinkTests : IDisposable
         Assert.True(_link.CommitNow(new PersonalSettings { Radius = 20 }));
         Assert.False(_link.TooLarge);
         Assert.Equal(20f, _file.Value.Radius);
+    }
+
+    // ------------------------------------------------------------------- a Kiln server that sets settings (Kiln 0.2.0-dev.32.37)
+
+    [Fact]
+    public void The_servers_values_never_reach_a_profile()
+    {
+        Assert.True(_link.CommitNow(new PersonalSettings { Radius = 22 }));
+        _file.Server["radius"] = 40f;          // the server locks the radius while connected
+        _file.Server["looting"] = false;
+        Assert.Equal(40f, _link.Personal.Radius);
+        // a change of another setting copies the settings into the active profile: the player's own radius, not 40
+        var edit = _link.Personal.Clone();
+        edit.OpenDelay = 1.5f;
+        Assert.True(_link.CommitNow(edit));
+        Assert.Null(_link.SaveError);           // the window's copy holds the server's values: they are not changes
+        var saved = Saved.SettingsOf(Book.Active.Id)!;
+        Assert.Equal((22f, true, 1.5f), (saved.Radius, saved.Looting, saved.OpenDelay));
+        // leaving: the player's own values are in use again and the profile already holds them
+        _file.Server.Clear();
+        Assert.Equal(22f, _link.Personal.Radius);
+    }
+
+    [Fact]
+    public void A_switch_that_would_change_a_setting_the_server_holds_waits_and_changes_nothing()
+    {
+        _file.Server["itemFilter"] = FilterMode.Skip;   // Wood changes the filter to Only
+        Assert.False(_link.SwitchNow(BuiltInProfiles.Wood));
+        Assert.Equal("profileServerHeld", _link.SwitchError?.TextKey);
+        Assert.Equal("itemFilter", _link.SwitchError?.Detail);
+        Assert.Equal(BuiltInProfiles.Everything, Book.Active.Id);
+        Assert.Equal(0, _file.Writes);
+        Assert.Empty(_switched);
+        Assert.Contains(Texts.Label("itemFilter", false), Texts.Format("profileServerHeld", false, Texts.Label("itemFilter", false)));
+
+        // a setting the profiles agree on may be held: the switch goes through and the profile keeps the player's own
+        _file.Server.Clear();
+        _file.Server["radius"] = 40f;
+        Assert.True(_link.SwitchNow(BuiltInProfiles.Wood));
+        Assert.Equal(BuiltInProfiles.Wood, Book.Active.Id);
+        Assert.Equal(40f, _file.Value.Radius);
+        Assert.Equal(BuiltInProfiles.Settings(BuiltInProfiles.Wood).Radius, Saved.SettingsOf(BuiltInProfiles.Wood)!.Radius);
     }
 }

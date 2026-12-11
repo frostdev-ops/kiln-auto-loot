@@ -249,6 +249,12 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     {
         var label = Texts.Label(spec.Key, _german);
         var help = Texts.Help(spec.Key, _german);
+        if (spec.Owner == SettingOwner.Personal && link.IsFromServer(spec.Key))
+        {
+            // a Kiln server sets it while connected (its locked settings, or [Synced]): its value, greyed out, read-only
+            DrawResting(ui, spec, fs, label, T("setByServerHelp") + "\n\n" + help, T("setByServer"));
+            return false;
+        }
         if (spec.Owner == SettingOwner.Personal && resting)
         {
             DrawResting(ui, spec, fs, label, T("corpsesOnlyRestsHelp") + "\n\n" + help);
@@ -270,12 +276,15 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
 
     // ---------------------------------------------------------------- personal
 
-    /// <summary>A setting "Loot corpses only" decides now: its check box or slider in the look's muted colour, showing the
-    /// player's own value, which nothing here changes (a click or a drag is dropped; the next frame shows the saved value
-    /// again). The tooltip says why.</summary>
-    private void DrawResting(UiDraw ui, SettingSpec spec, float fs, string label, string tip)
+    /// <summary>A setting "Loot corpses only" decides now, or one a server sets while connected (<paramref name="tag"/>
+    /// "Set by the server" after the label): its check box or slider in the look's muted colour, showing the value in use
+    /// (the player's own, or the server's), which nothing here changes (a click or a drag is dropped; the next frame shows
+    /// the saved value again). The tooltip says why.</summary>
+    private void DrawResting(UiDraw ui, SettingSpec spec, float fs, string label, string tip, string? tag = null)
     {
         var muted = ui.Palette.TextMuted;
+        // a setting the server sets (tag "Set by the server"): its value as text for the kinds without a muted widget
+        if (tag is not null) label = label + "  (" + tag + ")";
         using (ui.PushColor(UiColorSlot.Text, muted))
         using (ui.PushColor(UiColorSlot.CheckMark, muted))
         using (ui.PushColor(UiColorSlot.SliderGrab, muted))
@@ -293,6 +302,10 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
                     break;
                 case WidgetKind.Pick:
                     ui.TextDisabled(label + ": " + SettingValues.Describe(spec, _edit, _german));   // the player's own choice
+                    ui.Tooltip(tip);
+                    break;
+                case WidgetKind.Count or WidgetKind.Choice when tag is not null:
+                    ui.TextDisabled(label + ": " + SettingValues.Describe(spec, _edit, _german));   // the server's value
                     ui.Tooltip(tip);
                     break;
                 default:
