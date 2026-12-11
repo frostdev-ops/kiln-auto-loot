@@ -102,7 +102,8 @@ public sealed class NoRoomSkipTests
         var move = Assert.Single(rig.Game.Moves);
         Assert.Equal(11ul, move.Slot);
         Assert.True(rig.Loop.Counters.NoRoom > 0);
-        Assert.Contains("no room under your bag rules", Assert.Single(LootLines(rig)));
+        // only a carry limit is on, so it is the bag itself that has no room for the flint
+        Assert.Contains("no room in your bag", Assert.Single(LootLines(rig)));
     }
 
     [Fact]
@@ -129,6 +130,76 @@ public sealed class NoRoomSkipTests
         rig.ScanAfter(100);
         Assert.Empty(rig.Game.Loots);
         Assert.Equal(11ul, Assert.Single(rig.Game.Moves).Slot);
+    }
+
+    [Fact]
+    public void A_room_rule_names_the_rule_for_a_slot_without_room()
+    {
+        var (rig, _) = FullBag(0, s => s.FillCarriedStacks = true, new BagSlot(Fibre, 20, true));
+        rig.ScanAfter(100);
+        Assert.Equal(11ul, Assert.Single(rig.Game.Moves).Slot);
+        Assert.Contains("no room under your bag rules", Assert.Single(LootLines(rig)));
+    }
+
+    [Fact]
+    public void A_cut_stack_without_a_bag_rule_says_the_bag_has_no_room_for_the_rest()
+    {
+        var (rig, _) = FullBag(0, null, new BagSlot(Fibre, 47, true));
+        rig.ScanAfter(100);
+        var line = Assert.Single(LootLines(rig));
+        Assert.Contains("the rest of the stack, no room in your bag", line);
+        Assert.DoesNotContain("bag rule", line);
+    }
+
+    [Fact]
+    public void A_cut_stack_at_a_carry_limit_says_the_bag_rule()
+    {
+        var (rig, _) = FullBag(0, s => s.CarryLimits = "=Plant Fiber:22", new BagSlot(Fibre, 20, true));
+        rig.ScanAfter(100);
+        Assert.Equal(2, Assert.Single(rig.Game.MoveCounts));
+        Assert.Contains("the rest of the stack, past a bag rule", Assert.Single(LootLines(rig)));
+    }
+
+    [Fact]
+    public void A_full_bag_whose_only_room_is_on_the_action_bar_still_gets_the_loot_all()
+    {
+        // Items.Move does not top up the action bar; the game's loot-all does: with nothing for the moves, the loot-all
+        // goes as before (the game takes the fibre that leads, then stops at the flint)
+        var rig = new LoopRig(s => s.OpenDelay = 0, items: Stacked());
+        rig.Game.BagSlots = [new BagSlot(Fibre, 20, false, ActionBar: true)];
+        rig.Game.FreeSlotCount = 0;
+        var corpse = rig.Game.Add(LoopRig.Corpse, 3, [LootLoop.InventoryComponent]);
+        corpse.Slots = [new ContainerSlot(11, Fibre, 5), new ContainerSlot(10, Flint, 4)];
+        rig.ScanAfter(100);
+        Assert.Single(rig.Game.Loots);
+        Assert.Empty(rig.Game.Moves);
+        Assert.Empty(LootLines(rig));
+    }
+
+    [Fact]
+    public void A_full_bag_with_a_filtered_slot_never_falls_back_to_the_loot_all()
+    {
+        // the loot-all would take the skipped item too: with the filter keeping something only moves go
+        var rig = new LoopRig(s => { s.OpenDelay = 0; s.SkipList = "=Apple"; }, items: Stacked());
+        rig.Game.BagSlots = [new BagSlot(Fibre, 20, false, ActionBar: true)];
+        rig.Game.FreeSlotCount = 0;
+        var corpse = rig.Game.Add(LoopRig.Corpse, 3, [LootLoop.InventoryComponent]);
+        corpse.Slots = [new ContainerSlot(12, Apple, 1), new ContainerSlot(11, Fibre, 5), new ContainerSlot(10, Flint, 4)];
+        rig.ScanAfter(100);
+        Assert.Empty(rig.Game.Loots);
+        Assert.Empty(rig.Game.Moves);
+    }
+
+    [Fact]
+    public void A_full_bag_reads_the_bag_once_per_scan_for_several_corpses()
+    {
+        var (rig, _) = FullBag(0, null, new BagSlot(Fibre, 20, true));
+        var second = rig.Game.Add(LoopRig.Corpse, 4, [LootLoop.InventoryComponent]);
+        second.Slots = [new ContainerSlot(20, Flint, 4), new ContainerSlot(21, Fibre, 5)];
+        rig.ScanAfter(100);
+        // both corpses planned against the one bag: the first takes the fibre's room down to 25, the second still fits
+        Assert.Equal([11ul, 21ul], rig.Game.Moves.Select(m => m.Slot).Order());
+        Assert.Equal(1, rig.Game.BagReads);
     }
 
     [Fact]

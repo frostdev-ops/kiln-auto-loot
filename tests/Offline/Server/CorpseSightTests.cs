@@ -286,6 +286,9 @@ public sealed class CorpseSightTests
             corpses.Add(e);
         }
         rig.Game.SightCostMicros = 400;
+        // room for all 300 loot-alls: a full bag now leaves what has no room (NoRoomSkipTests), and this test is about
+        // the sight budget, not the bag
+        rig.Game.FreeSlotCount = 2000;
         long worst = 0;
         for (var i = 0; i < 1000 && corpses.Any(e => !rig.Game.Loots.Any(l => l.Host == e.Id)); i++)
         {

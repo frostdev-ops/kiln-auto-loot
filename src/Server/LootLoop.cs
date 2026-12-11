@@ -1341,9 +1341,17 @@ internal sealed class LootLoop
         // slot that would top up a carried stack never came. While the free backpack slots are fewer than the slots here
         // each slot is also planned by the room the bag has at all (physical), with or without a bag rule: one without
         // room stays (counted, in the kiln.log line) and the next one is still tried.
-        var free = _game.FreeSlots(gp.Entity);
-        var physical = free >= 0 && free < slots.Count;
-        var plan = BagRules.NeedsBag(s, p.Limits) || physical ? BagOf(p, gp)?.Clone() : null;
+        // The free slots come from the scan's bag (one Items.Read per scan, kept up to date with this scan's own takes and
+        // the moves still in flight), not another read per container.
+        var rules = BagRules.NeedsBag(s, p.Limits);
+        var bag = BagOf(p, gp);
+        var physical = bag is { FreeSlots: >= 0 } && bag.FreeSlots < slots.Count;
+        var plan = rules || physical ? bag?.Clone() : null;
+        // the words for a slot left for room: a room rule (fillCarriedStacks, keepFreeSlots) is always at least as tight
+        // as the room the bag has at all, so with one on it is the rule; else it is the bag itself
+        var roomRule = s.FillCarriedStacks || s.KeepFreeSlots > 0;
+        var filterKept = false;   // a slot stays for the item filter (quest, skip list, only list, focus, rarity)
+        var barRoom = false;      // a slot left (or cut) for room would fit more with the action bar's stacks
         // what stays and why, for the target's kiln.log line (collected only until that line is written)
         var left = _left.Told(key) ? null : new List<(uint Item, int Count, string Why)>();
         // the game's own loot-all also tops up stacks on the action bar, Items.Move does not (lab, review of 0.2.13): when
@@ -1367,44 +1375,55 @@ internal sealed class LootLoop
                 case SlotRule.KeepQuest:
                     Counters.QuestKept++;
                     kept = true;
+                    filterKept = true;
                     left?.Add((slot.Item, slot.Count, "a quest item"));
                     break;
                 case SlotRule.KeepIgnored:
                     Counters.SkippedInContainers++;
                     kept = true;
+                    filterKept = true;
                     left?.Add((slot.Item, slot.Count, "on the skip list"));
                     LeftBehind(p, slot.Item);
                     break;
                 case SlotRule.KeepNotListed:
                     Counters.NotListed++;
                     kept = true;
+                    filterKept = true;
                     left?.Add((slot.Item, slot.Count, "not on the only list"));
                     break;
                 case SlotRule.KeepNotFocus:
                     Counters.NotFocus++;
                     kept = true;
+                    filterKept = true;
                     left?.Add((slot.Item, slot.Count, "not the gather focus"));
                     break;
                 case SlotRule.KeepRarity:
                     Counters.RarityLow++;
                     kept = true;
+                    filterKept = true;
                     left?.Add((slot.Item, slot.Count, "gear below \"Gear from this rarity on\""));
                     break;
                 default:
                     var allowed = BagRules.Allowance(slot.Item, s, plan, p.Limits, out var why, physical: physical);
+                    if (!rules && physical && allowed < slot.Count &&
+                        BagRules.Allowance(slot.Item, s, plan, p.Limits, out _, game: true, physical: true) > allowed)
+                        barRoom = true;
                     if (allowed <= 0)
                     {
                         var refusal = why == BagRefusal.None ? BagRefusal.NoRoom : why;
                         CountBag(refusal);
                         kept = true;
-                        left?.Add((slot.Item, slot.Count, BagText(refusal, BagRules.NeedsBag(s, p.Limits))));
+                        left?.Add((slot.Item, slot.Count, plan is null && rules ? "your bag could not be read" : BagText(refusal, roomRule)));
                         break;   // this slot only: the next one is still tried
                     }
                     var count = allowed >= slot.Count ? 0 : allowed;   // 0 = the whole slot
                     if (count > 0)
                     {
                         kept = true;                                    // part of the slot stays
-                        left?.Add((slot.Item, slot.Count - count, "the rest of the stack, past a bag rule"));
+                        left?.Add((slot.Item, slot.Count - count,
+                            roomRule || (plan is not null && p.Limits.Left(slot.Item, plan) <= allowed)
+                                ? "the rest of the stack, past a bag rule"
+                                : "the rest of the stack, no room in your bag"));
                     }
                     var moving = count == 0 ? slot.Count : count;
                     plan?.Took(slot.Item, moving);
@@ -1413,6 +1432,22 @@ internal sealed class LootLoop
                     break;
             }
 
+        // Items.Move fills backpack stacks only, the game's loot-all also the action bar's (Bag.BarRoom). With no bag rule
+        // on, when the moves would take nothing, nothing stays for the filter and a slot would fit with the action bar's
+        // stacks (arrows, food carried there only), the loot-all goes as before this fix: the game takes up to its first
+        // slot without room, so such a slot that leads still comes (else nothing does, as before; a full bag retries
+        // that once per second, below).
+        if (take.Count == 0 && barRoom && !filterKept)
+        {
+            ProbeTrace.Note(e, "loot: only the action bar's stacks have room: the loot-all, as the game hands it over");
+            foreach (var slot in slots)
+            {
+                take.Add((slot, 0));
+                takeable += slot.Count;
+            }
+            kept = false;
+            left = null;
+        }
         ProbeTrace.Note(e, $"loot: {take.Count} slots to take, something kept: {kept}");
         if (left is { Count: > 0 }) LeftLine(p, key, rule, left, take);
         if (take.Count == 0)
@@ -1431,6 +1466,7 @@ internal sealed class LootLoop
         // Also: a container whose takeable contents did not change since the last try while the player has no free slot
         // is "full" now (a 10 Hz scan never reaches 100 repeats), and is retried once per second until there is room.
         var now = _clock.NowMs;
+        var free = _game.FreeSlots(gp.Entity);
         if (free == 0 && p.Stalls.TryGetValue(key, out var stall) && stall.Takeable == takeable)
         {
             if (p.Full.MayNotify()) InventoryFull(p);
@@ -1697,8 +1733,9 @@ internal sealed class LootLoop
         _ => v.ToString(),
     };
 
-    private static string BagText(BagRefusal why, bool rules = true) =>
-        why == BagRefusal.CarryLimit ? "your carry limit" : rules ? "no room under your bag rules" : "no room in your bag";
+    /// <param name="roomRule">fillCarriedStacks or keepFreeSlots is on (else no room is the bag's own).</param>
+    private static string BagText(BagRefusal why, bool roomRule = true) =>
+        why == BagRefusal.CarryLimit ? "your carry limit" : roomRule ? "no room under your bag rules" : "no room in your bag";
 
     /// <summary>An item's name for kiln.log: English, else the internal name, else the id.</summary>
     private string ItemName(uint item) =>

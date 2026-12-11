@@ -36,11 +36,12 @@ internal sealed class FakeSalvageWorld : ISalvageWorld
     }
     public Action? DuringFits, OnGive;   // run while the fit check is out, and when runes are given
     public int FitsAsked;
+    public int? RoomFor;   // set: only this many runes fit (each check on its own)
     public void FitsGive(EntityId holder, uint item, int count, Action<bool> fits)
     {
         FitsAsked++;
         DuringFits?.Invoke();
-        fits(Room);
+        fits(Room && (RoomFor is not { } most || count <= most));
     }
     public bool HoldTakes;          // Kiln runs a take in the next step: the answer waits for TakeAnswers
     private Action? _heldTake;
@@ -148,6 +149,22 @@ public sealed class SalvageJobsTests
         j.Enqueue(Player, w.Keys(a, b), outs.Add);
         Assert.Equal(new SalvageOutcome(0, 0, 2, SalvageBlock.NoRoom), outs[0]);
         Assert.Equal(2, w.Bag.Count);
+        Assert.Empty(j.Ledger.Entries);
+    }
+
+    [Fact]
+    public void An_item_whose_runes_have_no_room_is_skipped_and_the_next_one_still_salvaged()
+    {
+        var (w, j, outs) = Rig();
+        w.RoomFor = 10;                 // room for 10 runes: the 20-rune item does not fit, the 9-rune ones do
+        var a = w.Add(10, 9);
+        var big = w.Add(11, 20);
+        var c = w.Add(12, 9);
+        j.Enqueue(Player, w.Keys(a, big, c), outs.Add);
+        Assert.Equal(new SalvageOutcome(2, 18, 1, SalvageBlock.NoRoom), Assert.Single(outs));
+        Assert.Equal([big], w.Bag.Keys);  // only the one without room stays
+        Assert.Equal(18, w.Runes);
+        Assert.Equal(3, w.FitsAsked);
         Assert.Empty(j.Ledger.Entries);
     }
 

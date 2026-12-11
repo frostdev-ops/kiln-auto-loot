@@ -183,9 +183,9 @@ internal sealed class SalvageJobs(ISalvageWorld world, SalvageLedger ledger, Fun
         {
             if (!fits)
             {
-                // no room for this one's runes: the rest of the request would not fit either
+                // no room for this one's runes: this item stays and the next one is still tried (its runes may be fewer
+                // and still top up the carried rune stack; each item asks the game again)
                 b.Skip(SalvageBlock.NoRoom);
-                while (b.Items.TryDequeue(out _)) b.Skip(SalvageBlock.NoRoom);
                 Next();
                 return;
             }
