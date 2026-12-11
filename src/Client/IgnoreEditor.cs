@@ -224,12 +224,12 @@ internal sealed class IgnoreEditor(ItemTable items, ListTexts? texts = null)
         {
             if (ui.SmallButton(T("clearKeep") + "###clear")) _clearAsked = false;
             ui.SameLine();
-            using (ui.PushColor(UiColorSlot.Text, UnknownRed))
-                if (ui.SmallButton(string.Format(T("clearSure"), entries.Count) + "###clearSure"))
-                {
-                    _clearAsked = false;
-                    result = "";
-                }
+            // the look's own button text: a red tint read at 1.1:1 to 4.3:1 on the look's button fills
+            if (ui.SmallButton(string.Format(T("clearSure"), entries.Count) + "###clearSure"))
+            {
+                _clearAsked = false;
+                result = "";
+            }
         }
         else if (ui.SmallButton(T("removeAll") + "###clear")) _clearAsked = true;
         var undo = DrawUndo(ui, raw, german, sameLine: true);

@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **The "Delete?" and "Clear all?" confirm buttons are easier to read.** Their orange and red text could hardly be read on a hovered or pressed button, and on the resting button in Kiln's ember look. They use the look's own button text now.
 - **A full bag no longer stops a corpse or chest at its first item** (reported by HTR). With the backpack full, a
   corpse holding Bones (which had no room) and then Raw Fatty Meat (which would top up the meat you carry) gave
   nothing: the game's loot-all stops at the first item without room. Now, while your bag has fewer free slots than the

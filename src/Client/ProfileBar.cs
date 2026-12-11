@@ -63,13 +63,13 @@ internal sealed class ProfileBar(SettingsLink link, WindowKeys keys)
             var sure = _confirmDelete == active.Id;
             if (sure)
             {
-                using (ui.PushColor(UiColorSlot.Text, Orange))
-                    if (ui.SmallButton(T("profileDeleteSure") + "###delete"))
-                    {
-                        _confirmDelete = null;
-                        _mode = EditMode.None;
-                        link.DeleteProfile(active.Id);
-                    }
+                // the look's own button text: an orange tint read at 1.1:1 to 3.6:1 on the look's hovered, held and (ember) resting fills
+                if (ui.SmallButton(T("profileDeleteSure") + "###delete"))
+                {
+                    _confirmDelete = null;
+                    _mode = EditMode.None;
+                    link.DeleteProfile(active.Id);
+                }
             }
             else if (ui.SmallButton(T("profileDelete") + "###delete")) _confirmDelete = active.Id;
             ui.Tooltip(T("profileDeleteHelp"));
