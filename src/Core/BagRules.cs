@@ -46,10 +46,16 @@ public static class BagRules
     /// <param name="bag">null = the bag could not be read.</param>
     /// <param name="game">a take the game itself hands over (a pickup, a loot-all), which also tops up stacks on the action
     /// bar; else a slot move (Items.Move), which does not.</param>
-    public static int Allowance(uint item, PersonalSettings s, Bag? bag, CarryLimits limits, out BagRefusal why, bool game = false)
+    /// <param name="physical">also no more than the bag has room for at all (carried stacks plus every free backpack
+    /// slot; no cap while the free slots are not known), with or without a bag rule: a container planned slot by slot
+    /// while its contents may not all fit (a full bag), so a slot without room is left and the next one still tried.
+    /// Without a bag rule a bag that could not be read limits nothing.</param>
+    public static int Allowance(uint item, PersonalSettings s, Bag? bag, CarryLimits limits, out BagRefusal why, bool game = false,
+        bool physical = false)
     {
         why = BagRefusal.None;
-        if (!NeedsBag(s, limits)) return int.MaxValue;
+        var rules = NeedsBag(s, limits);
+        if (!rules && (!physical || bag is null)) return int.MaxValue;
         if (bag is null)
         {
             why = BagRefusal.NoRoom;
@@ -59,7 +65,8 @@ public static class BagRules
         long carried = bag.Room(item) + (game ? bag.BarRoom(item) : 0);
         if (s.FillCarriedStacks) room = carried;
         else if (s.KeepFreeSlots > 0) room = carried + bag.SlotCapacity(item, UsableSlots(s, bag));
-        var left = limits.Left(item, bag);
+        if (physical && bag.FreeSlots >= 0) room = Math.Min(room, carried + bag.SlotCapacity(item, bag.FreeSlots));
+        var left = rules ? limits.Left(item, bag) : int.MaxValue;
         var allowed = (int)Math.Min(Math.Min(room, int.MaxValue), left);
         if (allowed <= 0) why = left <= room ? BagRefusal.CarryLimit : BagRefusal.NoRoom;
         return allowed;
@@ -68,19 +75,22 @@ public static class BagRules
     /// <summary>A take that goes whole or not at all (a ground pickup, a harvest), handed over by the game itself (so stacks
     /// on the action bar take their share): the whole amount of every item has to fit, the parts planned one after the
     /// other on a copy of the bag.</summary>
-    public static BagRefusal Fits(IReadOnlyList<(uint Item, int Count)> take, PersonalSettings s, Bag? bag, CarryLimits limits)
+    /// <param name="physical">see <see cref="Allowance"/>.</param>
+    public static BagRefusal Fits(IReadOnlyList<(uint Item, int Count)> take, PersonalSettings s, Bag? bag, CarryLimits limits,
+        bool physical = false)
     {
-        if (!NeedsBag(s, limits)) return BagRefusal.None;
+        var rules = NeedsBag(s, limits);
+        if (!rules && (!physical || bag is null)) return BagRefusal.None;
         if (bag is null) return BagRefusal.NoRoom;
         var plan = bag.Clone();
         foreach (var (item, count) in take)
         {
             var need = Math.Max(1, count);
-            var allowed = Allowance(item, s, plan, limits, out var why, game: true);
+            var allowed = Allowance(item, s, plan, limits, out var why, game: true, physical);
             if (allowed < need)
             {
                 if (why != BagRefusal.None) return why;
-                return limits.Left(item, plan) < need ? BagRefusal.CarryLimit : BagRefusal.NoRoom;
+                return rules && limits.Left(item, plan) < need ? BagRefusal.CarryLimit : BagRefusal.NoRoom;
             }
             plan.Took(item, need, game: true);
         }

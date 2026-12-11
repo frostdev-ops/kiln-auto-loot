@@ -1337,7 +1337,13 @@ internal sealed class LootLoop
         var takeable = 0;
         // planned on a copy of the bag: each slot's amount is reserved at once, so later slots see shared group limits
         // and the free slots earlier ones use; the real bag counts only what is actually sent
-        var plan = BagRules.NeedsBag(s, p.Limits) ? BagOf(p, gp)?.Clone() : null;
+        // HTR (0.2.35): with the backpack full the game's loot-all stops at the first slot that has no room, so a later
+        // slot that would top up a carried stack never came. While the free backpack slots are fewer than the slots here
+        // each slot is also planned by the room the bag has at all (physical), with or without a bag rule: one without
+        // room stays (counted, in the kiln.log line) and the next one is still tried.
+        var free = _game.FreeSlots(gp.Entity);
+        var physical = free >= 0 && free < slots.Count;
+        var plan = BagRules.NeedsBag(s, p.Limits) || physical ? BagOf(p, gp)?.Clone() : null;
         // what stays and why, for the target's kiln.log line (collected only until that line is written)
         var left = _left.Told(key) ? null : new List<(uint Item, int Count, string Why)>();
         // the game's own loot-all also tops up stacks on the action bar, Items.Move does not (lab, review of 0.2.13): when
@@ -1347,7 +1353,7 @@ internal sealed class LootLoop
                           ContainsSkipped(slots, p.Filter.Skip) && _game.InAltarBase(at);
         if (plan is not null &&
             slots.All(x => LootRules.Slot(x.Item, x.Rarity, s, _data.Quest, p.Filter, _data.Items, inAltarBase) == SlotRule.Take) &&
-            BagRules.Fits(slots.Select(x => (x.Item, x.Count)).ToList(), s, plan, p.Limits) == BagRefusal.None)
+            BagRules.Fits(slots.Select(x => (x.Item, x.Count)).ToList(), s, plan, p.Limits, physical) == BagRefusal.None)
         {
             foreach (var slot in slots)
             {
@@ -1385,14 +1391,14 @@ internal sealed class LootLoop
                     left?.Add((slot.Item, slot.Count, "gear below \"Gear from this rarity on\""));
                     break;
                 default:
-                    var allowed = BagRules.Allowance(slot.Item, s, plan, p.Limits, out var why);
+                    var allowed = BagRules.Allowance(slot.Item, s, plan, p.Limits, out var why, physical: physical);
                     if (allowed <= 0)
                     {
                         var refusal = why == BagRefusal.None ? BagRefusal.NoRoom : why;
                         CountBag(refusal);
                         kept = true;
-                        left?.Add((slot.Item, slot.Count, BagText(refusal)));
-                        break;
+                        left?.Add((slot.Item, slot.Count, BagText(refusal, BagRules.NeedsBag(s, p.Limits))));
+                        break;   // this slot only: the next one is still tried
                     }
                     var count = allowed >= slot.Count ? 0 : allowed;   // 0 = the whole slot
                     if (count > 0)
@@ -1425,7 +1431,6 @@ internal sealed class LootLoop
         // Also: a container whose takeable contents did not change since the last try while the player has no free slot
         // is "full" now (a 10 Hz scan never reaches 100 repeats), and is retried once per second until there is room.
         var now = _clock.NowMs;
-        var free = _game.FreeSlots(gp.Entity);
         if (free == 0 && p.Stalls.TryGetValue(key, out var stall) && stall.Takeable == takeable)
         {
             if (p.Full.MayNotify()) InventoryFull(p);
@@ -1692,7 +1697,8 @@ internal sealed class LootLoop
         _ => v.ToString(),
     };
 
-    private static string BagText(BagRefusal why) => why == BagRefusal.CarryLimit ? "your carry limit" : "no room under your bag rules";
+    private static string BagText(BagRefusal why, bool rules = true) =>
+        why == BagRefusal.CarryLimit ? "your carry limit" : rules ? "no room under your bag rules" : "no room in your bag";
 
     /// <summary>An item's name for kiln.log: English, else the internal name, else the id.</summary>
     private string ItemName(uint item) =>

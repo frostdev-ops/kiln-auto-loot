@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- **A full bag no longer stops a corpse or chest at its first item** (reported by HTR). With the backpack full, a
+  corpse holding Bones (which had no room) and then Raw Fatty Meat (which would top up the meat you carry) gave
+  nothing: the game's loot-all stops at the first item without room. Now, while your bag has fewer free slots than the
+  corpse or chest has items, Auto Loot goes item by item: what has no room (or is past a carry limit) stays, and the
+  rest still tops up the stacks you carry. `kiln/logs/kiln.log` names what stayed and why, as before.
 - **Servers that set your settings (Kiln 0.2.0-dev.32.37's "Locked for players").** While you are on a server that
   sets some of Auto Loot's settings for everyone, the F8 window shows them greyed out with "Set by the server" and the
   server's value; your own choices stay saved and are back when you leave. Your profiles only ever keep your own
