@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.36
 - **The "Delete?" and "Clear all?" confirm buttons are easier to read.** Their orange and red text could hardly be read on a hovered or pressed button, and on the resting button in Kiln's ember look. They use the look's own button text now.
 - **A full bag no longer stops a corpse or chest at its first item** (reported by HTR). With the backpack full, a
   corpse holding Bones (which had no room) and then Raw Fatty Meat (which would top up the meat you carry) gave
@@ -16,6 +16,7 @@
   settings (the server's never reach `profiles.json`), and switching to a profile that would change a setting the server
   sets waits until you leave, with a note saying which. F9 on a server that sets auto loot on or off says so instead of
   failing, and the Skipped note's place and the debug sight rays show "Set by the server" too when the server sets them. Works with any Kiln (older ones only set `[Synced]` settings).
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
 
 ## 0.2.35
 - **New opt-in setting: "Still loot skipped items inside a Flame Altar"** (F8 > Filters, off by default; suggested by
