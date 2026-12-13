@@ -30,6 +30,8 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     private static readonly Color OnGreen = new(140, 220, 150);
     private static readonly Color ValueText = new(242, 235, 224);
     private static readonly Color Clear = new(0, 0, 0, 0);
+    internal static readonly Color UnknownRed = new(242, 132, 105);
+    internal static readonly Color HintGrey = new(160, 160, 160);
 
     private readonly object _lock = new();
     private readonly IgnoreEditor _ignore = new(data.Items);
@@ -54,13 +56,9 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
     /// <summary>The personal settings changed elsewhere (F9, a file edit): take them at the next frame.</summary>
     public void Reload() => _reload = true;
 
-    /// <summary>The window's options. ClassicLook: the window is laid out from the font's size (Space(fs * 30f, ...)), so it keeps the
-    /// look and the size it had up to 0.2.30. Kiln draws a window of a mod made for mod API 0.2.35 or later in the game look, with
-    /// larger text at the game's UI scale: 0.2.31, built on Kiln 0.2.0-dev.32.24 (API 0.2.48), came out about twice its old size.</summary>
+    /// <summary>Let Kiln choose the player's look and follow their “Match the game's UI scale” setting.</summary>
     internal static UiWindowOptions WindowOptions() =>
-#pragma warning disable KILNX033 // the redesign's option: this window stays as it was
-        new() { StartOpen = false, AutoResize = true, Position = (0.5f, 0.5f), ClassicLook = true };
-#pragma warning restore KILNX033
+        new() { StartOpen = false, AutoResize = true, Position = (0.5f, 0.5f) };
 
     public void Open()
     {
@@ -143,6 +141,14 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
 
     private void DrawWindow(UiDraw ui)
     {
+        // Keep the compact controls from 0.2.32. The game look's default 21-unit font made every
+        // font-relative width grow in 0.2.31. FontSize takes UI units, padding takes pixels.
+        const float textSize = 16f;
+        var gameLook = Ui.Themes.Player.Look is UiLook.Game or UiLook.Translucent;
+        var scale = ui.Scale;
+        using var font = gameLook ? ui.FontSize(textSize) : default;
+        using var padding = gameLook ? ui.PushVar(UiStyleVar.FramePadding, 10f * scale, 6f * scale) : default;
+
         // The sample is foreground drawing, not an ImGui widget. Do not leave editable controls underneath it.
         if (popup.Moving)
         {
@@ -153,7 +159,7 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         }
         _popupDrawn = false;
         var cursor = ui.HasLayout ? ui.Cursor : default;
-        var fs = cursor.FontSize > 0 ? cursor.FontSize : 16f * ui.Scale;
+        var fs = cursor.FontSize > 0 ? cursor.FontSize : textSize * scale;
         var line = cursor.LineHeight > 0 ? cursor.LineHeight + fs * 0.45f : fs * 1.45f;
         var restartPending = false;
         var effective = link.Effective(_edit);
@@ -627,10 +633,14 @@ internal sealed class SettingsWindow(Data data, SettingsLink link, WindowKeys ke
         ui.DrawRect(UiLayer.Window, area.MinX, area.MinY, area.MaxX, area.MaxY, p.Border, 4 * s, Math.Max(1, s));
         if (place.Own)
         {
-            // the note's spot, as Layout puts a sample note on this screen
+            // The note is drawn outside F8. Kiln's ember look uses that same display scale.
+            // Return to the player's font before measuring the sample, just as SkippedPopup does.
+            float noteScale;
+            using (ui.Look(UiStyle.Kiln)) noteScale = PopupLayout.SafeScale(ui.Scale);
             var text = NoticeText.For(NoticeKind.LeftBehind, T("popupSampleItem"), keys.Menu(), _german, Texts.Get) ?? "";
             Span<PopupBox> box = stackalloc PopupBox[1];
-            if (PopupLayout.Layout(place, screenW, screenH, s, [ui.MeasureText(text)], box) == 1)
+            var size = ui.MeasureText(text, PopupLayout.TextPixels(noteScale));
+            if (PopupLayout.Layout(place, screenW, screenH, noteScale, [size], box) == 1)
             {
                 var b = box[0];
                 ui.DrawRect(UiLayer.Window, area.MinX + b.X0 / screenW * mw, area.MinY + b.Y0 / screenH * mh,

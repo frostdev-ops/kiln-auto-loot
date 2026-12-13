@@ -25,9 +25,6 @@ internal sealed class IgnoreEditor(ItemTable items, ListTexts? texts = null)
     /// <summary>The item whose "Only this" was pressed in the last draw, or null; the window takes it (and clears it).</summary>
     public ItemRow? GatherOnly { get; set; }
 
-    private static readonly Color UnknownRed = new(230, 115, 89);
-    private static readonly Color HintGrey = new(150, 150, 150);
-
     private string _search = "";
     private int _group;
     private bool _showList;
@@ -136,7 +133,7 @@ internal sealed class IgnoreEditor(ItemTable items, ListTexts? texts = null)
         {
             var hint = T("searchHint");   // Kiln's field has no hint, so it is drawn over it
             var (_, th) = ui.MeasureText(hint);
-            ui.DrawText(UiLayer.Window, box.MinX + fs * 0.5f, box.MinY + (box.Height - th) / 2f, hint, HintGrey);
+            ui.DrawText(UiLayer.Window, box.MinX + fs * 0.5f, box.MinY + (box.Height - th) / 2f, hint, SettingsWindow.HintGrey);
         }
         ui.Tooltip(help);
         ui.SameLine();
@@ -265,7 +262,7 @@ internal sealed class IgnoreEditor(ItemTable items, ListTexts? texts = null)
                 ui.TextDisabled(e.Entry);
                 break;
             case IgnoreEntryKind.Unknown:
-                ui.Text(UnknownRed, e.Entry);
+                ui.Text(SettingsWindow.UnknownRed, e.Entry);
                 ui.SameLine();
                 ui.TextDisabled(Texts.Get("unknownEntry", german));
                 break;

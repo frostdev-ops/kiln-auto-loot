@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Drives the 31.35 SDK's real UiDraw wrapper against a small, offline native table.
+// Drives the SDK's real UiDraw wrapper against a small, offline native table.
 using System.Reflection;
 using System.Runtime.InteropServices;
 using Kiln;
@@ -27,6 +27,63 @@ public sealed class PopupUiTests
 
     private static Action<UiDraw, float> PopupDraw(SettingsWindow window) => typeof(SettingsWindow)
         .GetMethod("DrawPopupPlace", Private)!.CreateDelegate<Action<UiDraw, float>>(window);
+
+    [Fact]
+    public void F8_preview_uses_the_notes_display_scale_inside_a_larger_window()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, _ => true, () => "sample");
+            var window = Window(popup);
+            popup.Start();
+            popup.SaveNow(new PopupSettings { Corner = PopupCorner.TopLeft, Size = 100 });
+            try
+            {
+                using var ui = new FakeUi(new LookModel(1f, 2f), withLayout: true);
+                using (ui.Draw.Look(UiStyle.Player))
+                {
+                    PopupDraw(window)(ui.Draw, 32f);
+                    // The 384 x 216 preview is 1/5 of the 1920 x 1080 frame. The actual note has
+                    // a 20 px edge and is 16 px of text + 12 px of padding, independent of F8.
+                    var box = Assert.Single(ui.PreviewRects);
+                    Assert.Equal(4f, box.Top, 3);
+                    Assert.Equal(5.6f, box.Height, 3);
+                    Assert.Equal(2f, ui.Draw.Scale);
+                }
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
+
+    [Theory]
+    [InlineData(1f, 1f, 480f)]
+    [InlineData(1.25f, 1.5f, 720f)]
+    [InlineData(1f, 2f, 960f)]
+    public void F8_keeps_its_compact_layout_at_the_active_window_scale(float dpi, float scale, float width)
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var popup = new SkippedPopup(() => true, _ => true, () => "sample");
+            var window = Window(popup);
+            try
+            {
+                using var ui = new FakeUi(new LookModel(dpi, scale), withLayout: true) { TabsOpen = false };
+                var draw = typeof(SettingsWindow).GetMethod("DrawWindow", Private)!.CreateDelegate<Action<UiDraw>>(window);
+                using (ui.Draw.Look(UiStyle.Player))
+                {
+                    draw(ui.Draw);
+                    Assert.Equal(width, ui.ContentWidth);
+                    Assert.Equal(16f * scale, ui.ContentFont);
+                    Assert.Equal((10f * scale, 6f * scale), ui.ContentPadding);
+                    Assert.Equal(0, ui.VarDepth);
+                    Assert.Equal(21f * scale, ui.Draw.Cursor.FontSize);  // font restored for the next draw
+                }
+            }
+            finally { window.Dispose(); popup.Stop(); }
+        });
+    }
 
     [Theory]
     [InlineData("close")]
@@ -571,7 +628,8 @@ public sealed class PopupUiTests
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void SingleFloat(float x);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void VoidPtr(nint ptr);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PushColorFn(uint slot, uint color);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PopColorFn(uint count);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PushVarFn(uint slot, float x, float y);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void PopCount(uint count);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawRectInFn(uint layer, float x0, float y0, float x1, float y1, uint color, float rounding, float thickness);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] private delegate void DrawTextInFn(uint layer, float x, float y, uint color, float size, float wrap, Text text);
         private readonly List<Delegate> _callbacks = [];
@@ -589,18 +647,27 @@ public sealed class PopupUiTests
         public Func<string, bool>? SliderDeactivated;
         public bool UnclampedInput;
         public int SliderCalls, Rectangles;
+        public float ContentWidth, ContentFont;
+        public (float X, float Y) ContentPadding;
+        public int VarDepth;
+        private float _fontUnits;
         public bool HeaderOpen = true, TabsOpen = true;
         public readonly List<(string Id, int Value, int Min, int Max)> IntSliders = [];
         public readonly List<string> MutedGrabSliders = [];
         public readonly List<string> WindowTexts = [];
+        public readonly List<(float Top, float Height)> PreviewRects = [];
         public int ColorStackDepth => _colorSlots.Count;
         private readonly Stack<uint> _colorSlots = new();
         private string? _lastItemId;
         // With a LookModel (below) the fake also keeps what was drawn, in order, and answers sizes and scales like Kiln does.
         public readonly List<(float X, float Y, string Text, float Size)> Texts = [];
         public readonly List<(float X0, float Y0, float X1, float Y1, float Rounding)> Rects = [];
-        public int LooksOn;   // looks pushed now (ui.Look scopes not yet disposed)
+        private readonly Stack<UiStyle> _looks = new();
+        public int LooksOn => _looks.Count;
+        private bool InGameLook => _looks.TryPeek(out var look) && look != UiStyle.Kiln;
         private readonly LookModel? _model;
+        private float Scale => (InGameLook ? _model?.GameScale : _model?.ClassicScale) ?? 1f;
+        private float FontPixels => (_fontUnits > 0 ? _fontUnits : InGameLook ? 21f : 16f) * Scale;
         private readonly nint _chromeTable;
         private readonly Type? _chrome;
 
@@ -660,7 +727,12 @@ public sealed class PopupUiTests
                 return changed ? (byte)1 : (byte)0;
             }));
             Put("SameLine", new Pair((_, _) => { }));
-            Put("Dummy", new Pair((_, _) => { }));
+            Put("Dummy", new Pair((w, h) =>
+            {
+                if (h != 0 || model is null) return;
+                ContentWidth = w;
+                ContentFont = FontPixels;
+            }));
             Put("IsItemHovered", new BoolQuery(() => 0));
             Put("Spacing", new Nothing(() => { }));
             Put("Separator", new Nothing(() => { }));
@@ -690,7 +762,19 @@ public sealed class PopupUiTests
                 foreach (var field in type3.GetFields().Where(f => f.FieldType.IsFunctionPointer))
                     Put3(type3, field.Name, new BoolQuery(() => 0));
                 Put3(type3, "SetNextItemWidth", new SingleFloat(_ => { }));
-                Put3(type3, "GetCursor", new VoidPtr(_ => { }));
+                Put3(type3, "PushFontSize", new SingleFloat(size => _fontUnits = size));
+                Put3(type3, "PopFontSize", new Nothing(() => _fontUnits = 0));
+                Put3(type3, "PushVar", new PushVarFn((slot, x, y) =>
+                {
+                    VarDepth++;
+                    if (slot == (uint)UiStyleVar.FramePadding) ContentPadding = (x, y);
+                }));
+                Put3(type3, "PopVar", new PopCount(count => VarDepth -= (int)count));
+                var fontOffset = (int)Marshal.OffsetOf(native.GetNestedType("Cursor")!, "FontSize");
+                Put3(type3, "GetCursor", new VoidPtr(ptr =>
+                {
+                    if (model is not null) Marshal.WriteInt32(ptr + fontOffset, BitConverter.SingleToInt32Bits(FontPixels));
+                }));
                 Put3(type3, "SetCursorPos", new Pair((_, _) => { }));
                 var itemType = native.GetNestedType("Item", BindingFlags.Public)!;
                 var deactivatedOffset = (int)Marshal.OffsetOf(itemType, "Deactivated");
@@ -699,7 +783,10 @@ public sealed class PopupUiTests
                     if (_lastItemId is { } id && (SliderDeactivated?.Invoke(id) ?? false))
                         Marshal.WriteByte(ptr + deactivatedOffset, 1);
                 }));
-                Put3(type3, "DrawRectIn", new DrawRectInFn((_, _, _, _, _, _, _, _) => { }));
+                Put3(type3, "DrawRectIn", new DrawRectInFn((_, _, top, _, bottom, _, _, _) =>
+                {
+                    if (top > 0) PreviewRects.Add((top, bottom - top));
+                }));
                 Put3(type3, "DrawTextIn", new DrawTextInFn((_, _, _, _, _, _, text) =>
                 {
                     if (_colorSlots.Contains((uint)UiColorSlot.Text))
@@ -707,23 +794,21 @@ public sealed class PopupUiTests
                     WindowTexts.Add(text.ToString());
                 }));
                 Put3(type3, "PushColor", new PushColorFn((slot, _) => _colorSlots.Push(slot)));
-                Put3(type3, "PopColor", new PopColorFn(count =>
+                Put3(type3, "PopColor", new PopCount(count =>
                 {
                     for (var i = 0; i < count && _colorSlots.Count > 0; i++) _colorSlots.Pop();
                 }));
                 _field3.SetValue(null, Pointer.Box((void*)_table3, _field3.FieldType));
             }
-            if (model is { } m)
+            if (model is not null)
             {
-                // The table answers like the game's kiln.ui does inside and outside a look: a pushed look (ui.Look) is the
-                // game look, with its larger font at its own scale; outside any look it is the classic look at the display's
-                // scale (kiln.ui.chrome's scale_here), which is where a Ui.Frame handler runs.
+                // The player uses the game look. The ember look and Ui.Frame use the display scale.
                 Marshal.WriteInt32(_table, length);   // the whole table is there (UiNative.HasGameUi), so Look pushes
-                Put("PushStyle", new PushStyle(_ => LooksOn++));
-                Put("PopStyle", new Nothing(() => LooksOn--));
+                Put("PushStyle", new PushStyle(style => _looks.Push((UiStyle)style)));
+                Put("PopStyle", new Nothing(() => _looks.Pop()));
                 Put("TextSize", new TextSize((Text text, float size, ref float width, ref float height) =>
                 {
-                    var px = size > 0 ? size : LooksOn > 0 ? m.GameFontPixels : m.ClassicFontPixels;
+                    var px = size > 0 ? size : FontPixels;
                     width = 0.5f * px * text.Length;   // every glyph half an em wide
                     height = px;
                 }));
@@ -733,14 +818,14 @@ public sealed class PopupUiTests
                     Rects.Add((x0, y0, x1, y1, rounding));
                 }));
                 Put("DrawText", new DrawText((x, y, _, size, text) =>
-                    Texts.Add((x, y, text.ToString(), size > 0 ? size : LooksOn > 0 ? m.GameFontPixels : m.ClassicFontPixels))));
+                    Texts.Add((x, y, text.ToString(), size > 0 ? size : FontPixels))));
                 _chrome = typeof(UiDraw).Assembly.GetType("Kiln.ChromeNative")!;
                 var chromeType = _chrome.GetNestedType("Table", BindingFlags.Public)!;
                 var chromeLength = Marshal.SizeOf(chromeType);
                 _chromeTable = Marshal.AllocHGlobal(chromeLength);
                 Marshal.Copy(new byte[chromeLength], 0, _chromeTable, chromeLength);
                 Marshal.WriteInt32(_chromeTable, chromeLength);
-                var scaleHere = new ScaleHere(() => LooksOn > 0 ? m.GameScale : m.ClassicScale);
+                var scaleHere = new ScaleHere(() => Scale);
                 _callbacks.Add(scaleHere);
                 Marshal.WriteIntPtr(_chromeTable + (int)Marshal.OffsetOf(chromeType, "ScaleHere"), Marshal.GetFunctionPointerForDelegate(scaleHere));
                 var chromeTable = _chromeTable;
@@ -781,9 +866,5 @@ public sealed class PopupUiTests
 
     /// <summary>The numbers of a screen where Kiln's game look is larger than the classic look: the classic look is a 16 px font
     /// at the display's scale (what 0.2.30 drew the note in), the game look 21 units per em at the game's own UI scale.</summary>
-    private sealed record LookModel(float ClassicScale, float GameScale)
-    {
-        public float ClassicFontPixels => 16f * ClassicScale;
-        public float GameFontPixels => 21f * GameScale;
-    }
+    private sealed record LookModel(float ClassicScale, float GameScale);
 }

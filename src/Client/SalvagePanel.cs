@@ -12,7 +12,7 @@ namespace KilnAutoLoot.Client;
 
 internal sealed class SalvagePanel(Data data, Action<SalvageCmd, ulong[]> send, Func<bool> serverHasSalvage)
 {
-    private static readonly Color MarkedRed = new(235, 95, 85);
+    private static readonly Color MarkedRed = new(255, 120, 110);
     private static readonly Color Muted = new(160, 160, 160);
     private static readonly Color Orange = new(255, 166, 77);
     private static readonly Color Green = new(140, 220, 150);

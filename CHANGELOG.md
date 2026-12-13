@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+- **F8 follows Kiln's UI scale.** In the game and translucent looks, the settings window now follows
+  “Match the game's UI scale”. The controls keep their compact size at 100%. The Skipped note still uses
+  its own size setting. Thanks to PhxAs5as5in for reporting the small text on 4K displays.
+
 ## 0.2.36
 - **The "Delete?" and "Clear all?" confirm buttons are easier to read.** Their orange and red text could hardly be read
   on a hovered or pressed button, and on the resting button in Kiln's ember look. They use the look's own button text

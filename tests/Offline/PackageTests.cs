@@ -63,20 +63,16 @@ public sealed class PackageTests
     // Kiln draws the windows of a mod made for mod API 0.2.35 or later (ModApiBuiltFor: kilnBuild.api, else the floor of
     // apiVersion) in the game look: 21 units per em at the game's UI scale, a frame instead of ImGui's title bar. Rebuilding
     // 0.2.30 on 32.24 (API 0.2.48) made the F8 window about twice its size without a line of the mod changing (0.2.31).
-    // UiWindowOptions.ClassicLook keeps a window as it was. Every window, screen and panel the mod creates has to take its
-    // options from SettingsWindow.WindowOptions(), which SettingsWindowOptionsTests checks, or be listed here as reviewed
-    // (its file, and the start of its statement) once someone has looked at it in the new look.
+    // F8 now handles the game scale with compact controls. Other windows still need a review or ClassicLook.
     private static readonly Version NewLookFrom = new(0, 2, 35);
-    private static readonly (string File, string StatementStart)[] ReviewedForTheNewLook = [];
 
     // Ui.AddMenuSection: a page in Kiln's menu, drawn in the look around it for a mod made for 0.2.35 or later (it has no ClassicLook)
     private static readonly Regex Creator = new(@"\bUi\.(Window|Screen)\(|\.AddPanel\(|\.AddConfigPage\(|\.AddMenuSection\(");
 
-    // the window's own options (SettingsWindow.WindowOptions(), or WindowOptions() inside the class), not new UiWindowOptions()
-    private static readonly Regex OwnOptions = new(@"(?<![\w.])WindowOptions\(\)|\bSettingsWindow\.WindowOptions\(\)");
-
-    private static bool AsksForTheClassicLook(string statement) =>
-        OwnOptions.IsMatch(statement) || statement.Contains("ClassicLook = true", StringComparison.Ordinal);
+    private static bool ReviewedWindow(string file, string statement) =>
+        statement.Contains("ClassicLook = true", StringComparison.Ordinal) ||
+        (file == "src/Client/SettingsWindow.cs" && statement.StartsWith("Ui.Window(", StringComparison.Ordinal)
+            && statement.EndsWith(", Draw, WindowOptions())", StringComparison.Ordinal));
 
     private static Version BuiltForApi(string manifest)
     {
@@ -109,22 +105,25 @@ public sealed class PackageTests
             var api = BuiltForApi(File.ReadAllText(path));
             if (api < NewLookFrom) continue;   // below the line Kiln draws a mod's windows in the classic look anyway
             foreach (var (file, statement) in creations)
-                Assert.True(AsksForTheClassicLook(statement) ||
-                            ReviewedForTheNewLook.Any(r => r.File == file && statement.StartsWith(r.StatementStart, StringComparison.Ordinal)),
-                    $"{file}: built for mod API {api}, this needs UiWindowOptions.ClassicLook (SettingsWindow.WindowOptions()) or a review here: {statement}");
+                Assert.True(ReviewedWindow(file, statement),
+                    $"{file}: built for mod API {api}, this needs UiWindowOptions.ClassicLook or a review here: {statement}");
         }
     }
 
     [Theory]
     [InlineData("Ui.Window(title, Draw, WindowOptions())", true)]
-    [InlineData("Ui.Window(title, Draw, SettingsWindow.WindowOptions())", true)]
+    [InlineData("Ui.Window(title, Draw, SettingsWindow.WindowOptions())", false)]
+    [InlineData("Ui.Window(title, OtherDraw, WindowOptions())", false)]
     [InlineData("Ui.Window(title, Draw, new UiWindowOptions { StartOpen = false, ClassicLook = true })", true)]
     [InlineData("Ui.Window(title, Draw, new UiWindowOptions())", false)]
     [InlineData("Ui.Screen(title, Draw, new UiScreenOptions())", false)]
     [InlineData("Ui.Window(title, Draw, new UiWindowOptions { ClassicLook = false })", false)]
     [InlineData("Ui.Window(title, Draw)", false)]
-    public void The_guard_takes_only_the_window_s_own_options_or_ClassicLook_as_asking_for_the_classic_look(string statement, bool asks) =>
-        Assert.Equal(asks, AsksForTheClassicLook(statement));
+    public void Only_the_reviewed_F8_window_can_use_its_options_without_ClassicLook(string statement, bool reviewed)
+    {
+        Assert.Equal(reviewed, ReviewedWindow("src/Client/SettingsWindow.cs", statement));
+        Assert.False(ReviewedWindow("src/Client/Other.cs", "Ui.Window(title, Draw, WindowOptions())"));
+    }
 
     [Fact]
     public void The_guard_reads_the_manifest_s_API_from_kilnBuild_first_and_apiVersion_otherwise()

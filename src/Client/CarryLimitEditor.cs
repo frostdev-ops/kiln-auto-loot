@@ -12,9 +12,6 @@ namespace KilnAutoLoot.Client;
 
 internal sealed class CarryLimitEditor(ItemTable items)
 {
-    private static readonly Color UnknownRed = new(230, 115, 89);
-    private static readonly Color HintGrey = new(150, 150, 150);
-
     private string _search = "";
     private int _group;
     private int _editing = -1;      // the row whose number field has the focus
@@ -58,7 +55,7 @@ internal sealed class CarryLimitEditor(ItemTable items)
         {
             var hint = T("carrySearchHint");
             var (_, th) = ui.MeasureText(hint);
-            ui.DrawText(UiLayer.Window, box.MinX + fs * 0.5f, box.MinY + (box.Height - th) / 2f, hint, HintGrey);
+            ui.DrawText(UiLayer.Window, box.MinX + fs * 0.5f, box.MinY + (box.Height - th) / 2f, hint, SettingsWindow.HintGrey);
         }
         ui.Tooltip(help);
         // add a group: combo + button
@@ -113,7 +110,7 @@ internal sealed class CarryLimitEditor(ItemTable items)
                 var r = rows[i];
                 if (!r.Understood)
                 {
-                    ui.Text(UnknownRed, r.Entry);
+                    ui.Text(SettingsWindow.UnknownRed, r.Entry);
                     ui.SameLine();
                     ui.TextDisabled(T("carryBad"));
                     continue;

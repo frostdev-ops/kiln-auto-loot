@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: MIT
-// A guard for the F8 window's buttons (HTR's report: a picker button's text was hard to read): the text of a button reads
-// at WCAG's 4.5:1 or better on its fill, in every look the window can be drawn in. The window draws in Kiln's classic game
-// look (WindowOptions.ClassicLook), so a plain button is what kiln.ui makes of the palette (native/services/ui/style.cpp
-// apply_roles: Button role at 85 %, hovered = Header role at 90 %, held = Accent role at 85 %, text = Text role) and, in
-// Kiln's own ember look, make_kiln's fixed colours. A chosen picker button is drawn by SettingsWindow.Choice: the accent in
-// all three states, with SettingsWindow.ChosenText. A plain button's hovered and held fills are kiln.ui's own (the game look's
-// held accent fill carries the look's text at 1.8:1, ember's hovered and held fills at 3.2:1 and 2.5:1), so those are not
-// asserted here.
+// F8 checks for 4.5:1 contrast on notes, ordinary buttons at rest and selected picker buttons in every state.
+// Kiln supplies the hover and pressed colours for ordinary buttons. The framed game look uses theme.cpp and
+// theme_tokens.h. Keep the classic palettes (style.cpp, apply_roles) and the ember look (make_kiln) covered too.
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Kiln;
@@ -38,7 +33,12 @@ public sealed class ButtonContrastTests
             (byte)Math.Round(f.Fill.B * f.Alpha + Window.B * (1 - f.Alpha)));
     }
 
-    // The game look with the game's own colours (docs/re/game-ui.md: tile #363246, outline #f5c558, row highlight #896828;
+    // Kiln's game look: Ink on Panel, Selected, Selected mixed with 10% Ink, and Hover.
+    private static readonly Look Framed = new("game look (framed)",
+        Text: new(0xff, 0xfb, 0xec), Accent: new(0xf5, 0xc5, 0x58), Window: new(0x31, 0x31, 0x46),
+        Rest: (new(0x42, 0x44, 0x54), 1f), Hover: (new(0x55, 0x56, 0x63), 1f), Held: (new(0x39, 0x3e, 0x50), 1f));
+
+    // The classic game look with the game's own colours (docs/re/game-ui.md: tile #363246, outline #f5c558, row highlight #896828;
     // the label is white, made a touch warm to #eeeae2), the neutral stand-in used until they are read, Kiln's own look.
     private static readonly Look Game = FromRoles("game look (game colours)",
         text: new(0xee, 0xea, 0xe2), button: new(0x36, 0x32, 0x46), header: new(0x89, 0x68, 0x28), accent: new(0xf5, 0xc5, 0x58),
@@ -53,7 +53,7 @@ public sealed class ButtonContrastTests
     private static Look FromRoles(string name, Color text, Color button, Color header, Color accent, Color window) =>
         new(name, text, accent, window, (button, 0.85f), (header, 0.90f), (accent, 0.85f));
 
-    public static TheoryData<Look> Looks => new() { Game, Neutral, Ember };
+    public static TheoryData<Look> Looks => new() { Framed, Game, Neutral, Ember };
 
     [Theory]
     [MemberData(nameof(Looks))]
@@ -83,10 +83,9 @@ public sealed class ButtonContrastTests
     [
         ("Orange", new Color(255, 166, 77)),
         ("OnGreen / Green", new Color(140, 220, 150)),
-        ("MarkedRed", new Color(235, 95, 85)),
-        ("UnknownRed", new Color(230, 115, 89)),
-        ("Muted", new Color(160, 160, 160)),
-        ("HintGrey", new Color(150, 150, 150)),
+        ("MarkedRed", new Color(255, 120, 110)),
+        ("UnknownRed", SettingsWindow.UnknownRed),
+        ("Muted / HintGrey", SettingsWindow.HintGrey),
         ("ValueText", new Color(242, 235, 224)),
     ];
 
@@ -225,7 +224,7 @@ public sealed class ButtonContrastTests
     public void A_note_colour_reads_on_the_window_of_every_look(string name, Color note)
     {
         var failures = new List<string>();
-        foreach (var look in new[] { Game, Neutral, Ember })
+        foreach (var look in new[] { Framed, Game, Neutral, Ember })
         {
             var ratio = SettingsWindow.Contrast(look.Window, note);
             if (ratio < Min) failures.Add($"{look}: {ratio:0.00}:1");
