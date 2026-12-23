@@ -27,9 +27,12 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 {
     internal const long ReplyRetryIntervalMs = 3_000;
     internal const int ReplyMaxAttempts = 10;
+    internal const long ToggleSaveDelayMs = 2_000;
 
     private readonly IClock _clock = clock ?? new WallClock();
     private ModConfig<PersonalSettings>? _kilnCfg;
+    private volatile int _pendingToggle = -1;  // -1 none, 0 off, 1 on (deferred F9 write)
+    private long _toggleFlushAtMs;
 
     internal Func<bool> RemoteReady { get; set; } = () => KClient.IsRemote && Network.Server is { } p && p.HasChannel(Channels.Name);
     internal Func<PersonalMsg, bool> SendRemote { get; set; } = m => AutoLootMod.Hub.SendToServer(m);
@@ -105,7 +108,25 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
         }
     }
 
-    public PersonalSettings Personal => _cfg?.Value ?? new PersonalSettings();
+    public PersonalSettings Personal
+    {
+        get
+        {
+            var p = _cfg?.Value ?? new PersonalSettings();
+            var pending = _pendingToggle;
+            if (pending >= 0 && _cfg?.IsFromServer("looting") != true)
+            {
+                var want = pending == 1;
+                if (p.Looting != want)
+                {
+                    var copy = p.Clone();
+                    copy.Looting = want;
+                    return copy;
+                }
+            }
+            return p;
+        }
+    }
 
     /// <summary>Whether the server sets this personal setting while connected (the window shows it read-only, "Set by
     /// the server"). Any thread.</summary>
@@ -134,6 +155,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     /// <summary>The settings file and the profiles (Start; the offline tests with a fake file). Tick thread.</summary>
     internal void Attach(IPersonalConfig cfg, string dataDirectory, string mineName)
     {
+        ClearPendingToggle();
         _cfg = cfg;
         _store?.Flush(ProfileFlushMs);   // a write still on its way lands before the file is read again
         _store = new ProfileStore(dataDirectory);
@@ -146,6 +168,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     public void Stop()
     {
         ResetReplyWait();
+        FlushPendingToggle(force: true);
         _store?.Flush(ProfileFlushMs);   // the last change is in the file before the game goes on (or closes)
         if (_kilnCfg is not null) _kilnCfg.Changed -= OnFileChanged;
         _kilnCfg = null;
@@ -155,6 +178,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     private void OnFileChanged(ConfigChangedEvent _)
     {
         if (!_following) return;   // a switch is writing its settings: it reloads and sends once it is done
+        ClearPendingToggle();
         FollowActive();
         PersonalChanged?.Invoke();
         SendIfChanged();
@@ -205,6 +229,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     /// (SwitchError says why, nothing changed) otherwise.</summary>
     internal bool SwitchNow(string id)
     {
+        FlushPendingToggle(force: true);
         if (_cfg is null || _book is null || _book.SettingsOf(id) is not { } target) return false;
         FollowActive();   // whatever is in use belongs to the profile we leave
         target.Language = _cfg.Own.Language;
@@ -277,6 +302,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 
     internal bool DeleteNow(string id)
     {
+        FlushPendingToggle(force: true);
         if (_cfg is null || _book is null) return false;
         var snap = _book.Snapshot;
         if (snap.Profiles.Count <= 1 || snap.Profiles.All(p => p.Id != id)) return false;
@@ -292,6 +318,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 
     internal bool ResetNow(string id)
     {
+        FlushPendingToggle(force: true);
         if (_cfg is null || _book is null || !BuiltInProfiles.IsBuiltIn(id) || _book.SettingsOf(id) is null) return false;
         FollowActive();
         if (_book.Active.Id == id)
@@ -309,6 +336,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 
     private void EditProfiles(Func<ProfileBook, bool> edit) => Post(() =>
     {
+        FlushPendingToggle(force: true);
         if (_cfg is null || _book is null) return;
         FollowActive();
         if (!edit(_book)) return;
@@ -346,6 +374,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     internal bool CommitNow(PersonalSettings edited)
     {
         if (_cfg is null || Refused(edited)) return false;
+        ClearPendingToggle();
         // the window shows what a server sets read-only; a copy taken before the server's value changed is not a change
         var cfg = _cfg;
         SaveError = Apply(cfg, SettingValues.Changed(cfg.Value, edited).Where(c => !cfg.IsFromServer(c.Path)));
@@ -460,10 +489,68 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
         }
     }
 
-    /// <summary>Changes one personal entry on the tick thread, then sends (F9). <paramref name="done"/> gets the saved
+    /// <summary>Whether a deferred F9 toggle write is due now (cheap check for the client tick / UI frame). Any thread.</summary>
+    public bool ToggleFlushDue() => _pendingToggle >= 0 && _clock.NowMs >= Volatile.Read(ref _toggleFlushAtMs);
+
+    private void ClearPendingToggle()
+    {
+        _pendingToggle = -1;
+        Volatile.Write(ref _toggleFlushAtMs, 0);
+    }
+
+    /// <summary>Flips auto loot on the tick thread right away (toasts, window, server), and writes the settings file
+    /// once after <see cref="ToggleSaveDelayMs"/> with no further press (or at <see cref="Stop"/>). Any thread.</summary>
+    public void ToggleLooting(Action<PersonalSettings>? done = null) => Post(() =>
+    {
+        if (ToggleLootingNow() is { } saved) done?.Invoke(saved);
+    });
+
+    /// <summary>Tick thread: ToggleLooting's work without writing the settings file immediately.</summary>
+    internal PersonalSettings? ToggleLootingNow()
+    {
+        if (_cfg is null) return null;
+        if (_cfg.IsFromServer("looting"))
+        {
+            ClearPendingToggle();
+            return null;
+        }
+        var next = Personal.Clone();
+        next.Looting = KeyActions.Toggle(next.Looting).On;
+        if (Refused(next)) return null;
+        _pendingToggle = next.Looting ? 1 : 0;
+        Volatile.Write(ref _toggleFlushAtMs, _clock.NowMs + ToggleSaveDelayMs);
+        PersonalChanged?.Invoke();
+        SendIfChanged();
+        return next;
+    }
+
+    /// <summary>Tick thread: writes a pending F9 toggle once the quiet delay after the last press has elapsed (or at
+    /// once when <paramref name="force"/> is true). Returns true if the settings file was written.</summary>
+    internal bool FlushPendingToggle(bool force = false)
+    {
+        var pending = _pendingToggle;
+        if (pending < 0 || _cfg is null) return false;
+        if (!force && _clock.NowMs < Volatile.Read(ref _toggleFlushAtMs)) return false;
+        ClearPendingToggle();
+        if (_cfg.IsFromServer("looting")) return false;
+        var want = pending == 1;
+        if (_cfg.Own.Looting == want)
+        {
+            FollowActive();
+            return false;
+        }
+        SaveError = Apply(_cfg, [("looting", want)]);
+        FollowActive();
+        SendIfChanged();
+        if (SaveError is not null) PersonalChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Changes one personal entry on the tick thread, then sends. <paramref name="done"/> gets the saved
     /// value of the whole settings (tick thread).</summary>
     public void Change(Func<PersonalSettings, PersonalSettings> edit, Action<PersonalSettings>? done = null) => Post(() =>
     {
+        FlushPendingToggle(force: true);
         if (_cfg is null) return;
         var next = edit(_cfg.Value.Clone());
         if (Refused(next)) return;
@@ -535,7 +622,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     public void SendIfChanged()
     {
         if (_cfg is null) return;
-        var mine = _cfg.Value.Clone();
+        var mine = Personal.Clone();
         // a hand-edited file too large for one message is not sent (the server would drop it); the window says so
         if (!SettingsRules.FitsMessage(mine))
         {

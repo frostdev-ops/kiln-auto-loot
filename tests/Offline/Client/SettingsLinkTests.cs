@@ -364,4 +364,95 @@ public class SettingsLinkTests : IDisposable
         Assert.Equal(1, sent);
         Assert.Empty(warns);
     }
+
+    // ------------------------------------------------------------------- point 14c: debounce F9 toggle settings writes
+
+    [Fact]
+    public void Toggle_key_does_not_write_each_press_and_writes_once_after_the_last_press()
+    {
+        var sent = new List<PersonalMsg>();
+        _link.RemoteReady = () => true;
+        _link.SendRemote = m => { sent.Add(m); return true; };
+
+        var s1 = _link.ToggleLootingNow();
+        Assert.NotNull(s1);
+        Assert.False(s1!.Looting);
+        Assert.False(_link.Personal.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.Single(sent);
+        Assert.False(SettingsJson.Read(sent[^1].Json)!.Looting);
+
+        _clock.NowMs += 500;
+        var s2 = _link.ToggleLootingNow();
+        Assert.True(s2!.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.Equal(2, sent.Count);
+        Assert.True(SettingsJson.Read(sent[^1].Json)!.Looting);
+
+        _clock.NowMs += 500;
+        var s3 = _link.ToggleLootingNow();
+        Assert.False(s3!.Looting);
+        Assert.False(_link.Personal.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.Equal(3, sent.Count);
+
+        _clock.NowMs += SettingsLink.ToggleSaveDelayMs - 1;
+        Assert.False(_link.FlushPendingToggle(force: false));
+        Assert.Equal(0, _file.Writes);
+
+        _clock.NowMs += 1;
+        Assert.True(_link.FlushPendingToggle(force: false));
+        Assert.Equal(1, _file.Writes);
+        Assert.False(_file.Own.Looting);
+        Assert.False(Saved.SettingsOf(Book.Active.Id)!.Looting);
+    }
+
+    [Fact]
+    public void Toggle_key_pressed_back_to_saved_value_writes_nothing()
+    {
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        _clock.NowMs += 400;
+        Assert.True(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(0, _file.Writes);
+
+        _clock.NowMs += SettingsLink.ToggleSaveDelayMs;
+        Assert.False(_link.FlushPendingToggle(force: false));
+        Assert.Equal(0, _file.Writes);
+        Assert.True(_file.Own.Looting);
+    }
+
+    [Fact]
+    public void Toggle_key_pending_write_flushes_when_stopping()
+    {
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.False(_link.Personal.Looting);
+
+        _link.Stop();
+        Assert.Equal(1, _file.Writes);
+        Assert.False(_file.Own.Looting);
+        Assert.False(Saved.SettingsOf(Book.Active.Id)!.Looting);
+    }
+
+    [Fact]
+    public void Toggle_key_pending_write_flushes_before_profile_switch_and_yields_to_window_commit()
+    {
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.True(_link.SwitchNow(BuiltInProfiles.Wood));
+        Assert.False(Book.SettingsOf(BuiltInProfiles.Everything)!.Looting);
+        Assert.True(_file.Own.Looting);   // Wood profile has Looting = true
+
+        var writesBefore = _file.Writes;
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(writesBefore, _file.Writes);
+        var edited = _link.Personal.Clone();
+        edited.Radius = 25;
+        Assert.True(_link.CommitNow(edited));
+        var writesAfterCommit = _file.Writes;
+        Assert.True(writesAfterCommit > writesBefore);
+        _clock.NowMs += SettingsLink.ToggleSaveDelayMs + 1000;
+        Assert.False(_link.FlushPendingToggle(force: false));
+        Assert.Equal(writesAfterCommit, _file.Writes);
+    }
 }

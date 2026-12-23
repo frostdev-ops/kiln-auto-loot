@@ -129,7 +129,9 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
     /// runs no mod tick there and drives its tick thread from this frame instead: the window's work runs here.</summary>
     private void OnUiFrame(GameScreen _)
     {
-        if (_link.MenuWorkPending && !KClient.InGame && Kiln.Game.IsTickThread) _link.RunMenuWork();
+        if (KClient.InGame || !Kiln.Game.IsTickThread) return;
+        if (_link.MenuWorkPending) _link.RunMenuWork();
+        if (_link.ToggleFlushDue()) _link.FlushPendingToggle(force: false);
     }
 
     // ---------------------------------------------------------------- keys (main thread)
@@ -168,11 +170,7 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
             Toast(NoticeText.Compose(Texts.Get("toggleServerHeld", german)), ToastKind.Info, dedupe: false);
             return;
         }
-        _link.Change(p =>
-        {
-            p.Looting = KeyActions.Toggle(p.Looting).On;
-            return p;
-        }, saved =>
+        _link.ToggleLooting(saved =>
         {
             var german = Texts.German(saved.Language, GameLanguage.Current);
             Toast(NoticeText.Compose(Texts.Get(saved.Looting ? "toggleOn" : "toggleOff", german)), ToastKind.Info, dedupe: false);
@@ -403,6 +401,8 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
         }
         // remote server: if our settings message got no reply (a slow join), ask again every few seconds up to a limit
         if (KClient.IsRemote && _link.RetryDue()) _link.Post(_link.TickRemoteReply);
+        // F9 toggle: write the settings file once after the quiet delay following the last press
+        if (_link.ToggleFlushDue()) _link.Post(() => _link.FlushPendingToggle(force: false));
         // the item table filled (or filled again): the skip list's ids for the server follow it
         if (data.Items.Version != _itemsVersion)
         {
