@@ -3,6 +3,7 @@
 // too large for one message. The file is a fake (IPersonalConfig); profiles.json goes to a temporary folder.
 using KilnAutoLoot.Client;
 using KilnAutoLoot.Core;
+using KilnAutoLoot.Net;
 using Xunit;
 
 namespace KilnAutoLoot.Offline.Client;
@@ -59,12 +60,14 @@ internal sealed class FakePersonalConfig : IPersonalConfig
 public class SettingsLinkTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "kal-link-" + Guid.NewGuid().ToString("N"));
+    private readonly FakeClock _clock = new() { NowMs = 10_000 };
     private readonly FakePersonalConfig _file = new();
-    private readonly SettingsLink _link = new(new KilnAutoLoot.Server.LootServer(new Data()));
+    private readonly SettingsLink _link;
     private readonly List<string> _switched = [];
 
     public SettingsLinkTests()
     {
+        _link = new SettingsLink(new KilnAutoLoot.Server.LootServer(new Data()), _clock);
         _link.Attach(_file, _dir, "Mine");
         _link.ProfileSwitched += p => _switched.Add(p.Id);
     }
@@ -268,5 +271,97 @@ public class SettingsLinkTests : IDisposable
         Assert.Equal(BuiltInProfiles.Wood, Book.Active.Id);
         Assert.Equal(40f, _file.Value.Radius);
         Assert.Equal(BuiltInProfiles.Settings(BuiltInProfiles.Wood).Radius, Saved.SettingsOf(BuiltInProfiles.Wood)!.Radius);
+    }
+
+    // ------------------------------------------------------------------- point 2: retry unanswered remote settings reply
+
+    private static ServerInfoMsg Reply() =>
+        new(SettingsJson.Write(new PersonalSettings()), SettingsJson.WriteLimits(new ServerLimits()), 9999, false, false, true, true, 0);
+
+    [Fact]
+    public void Remote_settings_ask_again_every_few_seconds_until_the_server_replies()
+    {
+        var sent = new List<PersonalMsg>();
+        var warns = new List<string>();
+        _link.RemoteReady = () => true;
+        _link.SendRemote = m => { sent.Add(m); return true; };
+        _link.LogWarn = warns.Add;
+
+        _link.SendIfChanged();
+        Assert.Single(sent);
+
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs - 1;
+        _link.TickRemoteReply();
+        Assert.Single(sent);
+
+        _clock.NowMs += 1;
+        _link.TickRemoteReply();
+        Assert.Equal(2, sent.Count);
+
+        _link.SetInfo(Reply());
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs * 5;
+        _link.TickRemoteReply();
+        Assert.Equal(2, sent.Count);
+        Assert.Empty(warns);
+    }
+
+    [Fact]
+    public void Remote_settings_stop_retrying_and_log_once_when_the_server_never_replies()
+    {
+        var sent = new List<PersonalMsg>();
+        var warns = new List<string>();
+        _link.RemoteReady = () => true;
+        _link.SendRemote = m => { sent.Add(m); return true; };
+        _link.LogWarn = warns.Add;
+
+        _link.SendIfChanged();
+        Assert.Single(sent);
+
+        for (var i = 0; i < SettingsLink.ReplyMaxAttempts + 5; i++)
+        {
+            _clock.NowMs += SettingsLink.ReplyRetryIntervalMs;
+            _link.TickRemoteReply();
+        }
+        Assert.Equal(SettingsLink.ReplyMaxAttempts, sent.Count);
+        Assert.Single(warns);
+
+        // Changing a setting later starts a fresh retry cycle and stops once answered.
+        Assert.True(_link.CommitNow(new PersonalSettings { Radius = 25 }));
+        Assert.Equal(SettingsLink.ReplyMaxAttempts + 1, sent.Count);
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs;
+        _link.TickRemoteReply();
+        Assert.Equal(SettingsLink.ReplyMaxAttempts + 2, sent.Count);
+        _link.SetInfo(Reply());
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs;
+        _link.TickRemoteReply();
+        Assert.Equal(SettingsLink.ReplyMaxAttempts + 2, sent.Count);
+        Assert.Single(warns);
+    }
+
+    [Fact]
+    public void Remote_settings_do_not_retry_without_the_channel_or_after_disconnect()
+    {
+        var sent = 0;
+        var warns = new List<string>();
+        var ready = false;
+        _link.RemoteReady = () => ready;
+        _link.SendRemote = _ => { sent++; return true; };
+        _link.LogWarn = warns.Add;
+
+        _link.SendIfChanged();
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs * 2;
+        _link.TickRemoteReply();
+        Assert.Equal(0, sent);
+        Assert.Empty(warns);
+
+        ready = true;
+        _link.SendIfChanged();
+        Assert.Equal(1, sent);
+        ready = false;
+        _link.Forget();
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs * 20;
+        _link.TickRemoteReply();
+        Assert.Equal(1, sent);
+        Assert.Empty(warns);
     }
 }

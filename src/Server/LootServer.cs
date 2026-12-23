@@ -69,6 +69,7 @@ internal sealed class LootServer
     private EntityId _smashPlayer;
     private readonly List<EventSubscription> _subscriptions = [];
     private readonly HashSet<EntityId> _badJsonLogged = [];
+    private readonly HashSet<EntityId> _sendInfoWarned = [];
     private ModConfig<ServerSettings>? _config;
     private ModContext? _context;
     private LootLoop? _loop;
@@ -375,6 +376,7 @@ internal sealed class LootServer
         _loop = null;
         _limitsFor = null;
         _badJsonLogged.Clear();
+        _sendInfoWarned.Clear();
     }
 
     private void OnConfigChanged(ConfigChangedEvent e)
@@ -405,6 +407,7 @@ internal sealed class LootServer
     private void OnLeft(Player p)
     {
         _badJsonLogged.Remove(p.Entity);
+        _sendInfoWarned.Remove(p.Entity);
         _hold.Left(p.Entity);
         _blast?.Left(p.Entity);
         Salvage(s => s.Left(p.Entity));
@@ -468,7 +471,9 @@ internal sealed class LootServer
             s.MaxStack, s.BackpackCheat, Kiln.Client.IsHosting, _enabled, LineOfSight: _loop.SightAvailable,
             FocusItem: _loop.FocusOf(player));
         if (IsHostPlayer(player)) LocalServerInfo?.Invoke(msg);
-        else if (ChannelHub.HasMod(player)) AutoLootMod.Hub.SendTo(player, msg);
+        else if (ChannelHub.HasMod(player) && AutoLootMod.Hub.SendTo(player, msg)) _sendInfoWarned.Remove(player);
+        else if (_sendInfoWarned.Add(player))
+            Log?.Warn($"Kiln Auto Loot: could not send settings reply to player {player}; waiting for the client to ask again");
     }
 
     // ---------------------------------------------------------------- tick, takes by hand, smash, diagnostics

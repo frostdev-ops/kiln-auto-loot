@@ -23,9 +23,24 @@ using KClient = Kiln.Client;
 
 namespace KilnAutoLoot.Client;
 
-internal sealed class SettingsLink(Server.LootServer server)
+internal sealed class SettingsLink(Server.LootServer server, IClock? clock = null)
 {
+    internal const long ReplyRetryIntervalMs = 3_000;
+    internal const int ReplyMaxAttempts = 10;
+
+    private readonly IClock _clock = clock ?? new WallClock();
     private ModConfig<PersonalSettings>? _kilnCfg;
+
+    internal Func<bool> RemoteReady { get; set; } = () => KClient.IsRemote && Network.Server is { } p && p.HasChannel(Channels.Name);
+    internal Func<PersonalMsg, bool> SendRemote { get; set; } = m => AutoLootMod.Hub.SendToServer(m);
+    internal Action<string> LogWarn { get; set; } = msg => AutoLootMod.ModContext?.Log.Warn(msg);
+
+    private readonly object _replyLock = new();
+    private volatile bool _replyWaiting;
+    private int _infoVersion;
+    private int _replyWaitVersion;
+    private int _replyAttempts;
+    private long _replyNextTryMs;
     private IPersonalConfig? _cfg;
     private bool _following = true;            // tick thread: false while a switch writes its settings
     private string? _sentJson;                 // tick thread: what the server has from us
@@ -78,9 +93,17 @@ internal sealed class SettingsLink(Server.LootServer server)
     public ServerView? Info => _info;
 
     /// <summary>A ServerInfoMsg arrived (any thread).</summary>
-    public void SetInfo(ServerInfoMsg m) =>
+    public void SetInfo(ServerInfoMsg m)
+    {
         _info = new(SettingsJson.Read(m.EffectiveJson), SettingsJson.ReadLimits(m.LimitsJson), m.MaxStack, m.BackpackCheat,
             m.Enabled, m.LineOfSight, m.FocusItem);
+        lock (_replyLock)
+        {
+            _infoVersion++;
+            _replyWaiting = false;
+            _replyAttempts = 0;
+        }
+    }
 
     public PersonalSettings Personal => _cfg?.Value ?? new PersonalSettings();
 
@@ -122,6 +145,7 @@ internal sealed class SettingsLink(Server.LootServer server)
 
     public void Stop()
     {
+        ResetReplyWait();
         _store?.Flush(ProfileFlushMs);   // the last change is in the file before the game goes on (or closes)
         if (_kilnCfg is not null) _kilnCfg.Changed -= OnFileChanged;
         _kilnCfg = null;
@@ -344,6 +368,98 @@ internal sealed class SettingsLink(Server.LootServer server)
         return true;
     }
 
+    /// <summary>Whether a remote settings retry or timeout check is due (cheap check for the client tick). Any thread.</summary>
+    public bool RetryDue()
+    {
+        if (!_replyWaiting) return false;
+        lock (_replyLock) return _replyWaiting && _clock.NowMs >= _replyNextTryMs;
+    }
+
+    private void ResetReplyWait()
+    {
+        lock (_replyLock)
+        {
+            _replyWaiting = false;
+            _replyAttempts = 0;
+        }
+    }
+
+    /// <summary>Tick thread: asks the server again every few seconds when our settings message got no reply, stopping
+    /// after <see cref="ReplyMaxAttempts"/> attempts with one warning in kiln.log.</summary>
+    internal void TickRemoteReply()
+    {
+        if (_cfg is null)
+        {
+            ResetReplyWait();
+            return;
+        }
+        bool giveUp = false;
+        int attempts = 0;
+        lock (_replyLock)
+        {
+            if (!_replyWaiting) return;
+            if (_infoVersion != _replyWaitVersion)
+            {
+                _replyWaiting = false;
+                _replyAttempts = 0;
+                return;
+            }
+            if (_clock.NowMs < _replyNextTryMs) return;
+            if (_replyAttempts >= ReplyMaxAttempts)
+            {
+                attempts = _replyAttempts;
+                _replyWaiting = false;
+                _replyAttempts = 0;
+                giveUp = true;
+            }
+        }
+        if (giveUp)
+        {
+            long seconds = attempts * ReplyRetryIntervalMs / 1000;
+            LogWarn($"Kiln Auto Loot: no settings reply from the server after {attempts} attempts ({seconds} s); " +
+                    "stopped asking again until you change a setting or reconnect");
+            return;
+        }
+        if (!RemoteReady())
+        {
+            ResetReplyWait();
+            return;
+        }
+        var mine = Personal.Clone();
+        if (!SettingsRules.FitsMessage(mine))
+        {
+            TooLarge = true;
+            ResetReplyWait();
+            return;
+        }
+        SendRemoteSettings(mine, SettingsJson.Write(mine), server.Data.Items.Version, isRetry: true);
+    }
+
+    private void SendRemoteSettings(PersonalSettings mine, string json, int version, bool isRetry)
+    {
+        int beforeVersion;
+        lock (_replyLock) beforeVersion = _infoVersion;
+        var items = server.Data.Items;
+        if (SendRemote(new PersonalMsg(json, SkipIds(mine.SkipList, items), SkipIds(mine.OnlyList, items))))
+        {
+            _sentJson = json;
+            _sentItemsVersion = version;
+        }
+        lock (_replyLock)
+        {
+            if (_infoVersion != beforeVersion)
+            {
+                _replyWaiting = false;
+                _replyAttempts = 0;
+                return;
+            }
+            _replyWaiting = true;
+            _replyWaitVersion = beforeVersion;
+            _replyAttempts = isRetry ? _replyAttempts + 1 : 1;
+            _replyNextTryMs = _clock.NowMs + ReplyRetryIntervalMs;
+        }
+    }
+
     /// <summary>Changes one personal entry on the tick thread, then sends (F9). <paramref name="done"/> gets the saved
     /// value of the whole settings (tick thread).</summary>
     public void Change(Func<PersonalSettings, PersonalSettings> edit, Action<PersonalSettings>? done = null) => Post(() =>
@@ -424,11 +540,13 @@ internal sealed class SettingsLink(Server.LootServer server)
         if (!SettingsRules.FitsMessage(mine))
         {
             TooLarge = true;
+            ResetReplyWait();
             return;
         }
         var json = SettingsJson.Write(mine);
         if (KClient.IsHosting)
         {
+            ResetReplyWait();
             var player = KClient.LocalPlayer;
             var session = KClient.ServerWorldSession;
             if (player.IsNone || server.ServerConfig is null) return;           // the server part has not started yet
@@ -440,21 +558,21 @@ internal sealed class SettingsLink(Server.LootServer server)
             _sentSession = session;
             return;
         }
-        var items = server.Data.Items;
-        var version = items.Version;
-        if (!KClient.IsRemote || (json == _sentJson && version == _sentItemsVersion)) return;
-        if (Network.Server is not { } peer || !peer.HasChannel(Channels.Name)) return;  // a server without the mod
-        if (AutoLootMod.Hub.SendToServer(new PersonalMsg(json, SkipIds(mine.SkipList, items), SkipIds(mine.OnlyList, items))))
+        var version = server.Data.Items.Version;
+        if (!RemoteReady())
         {
-            _sentJson = json;
-            _sentItemsVersion = version;
+            ResetReplyWait();
+            return;
         }
+        if (json == _sentJson && version == _sentItemsVersion) return;
+        SendRemoteSettings(mine, json, version, isRetry: false);
     }
 
     /// <summary>Forget the server's answer (left the server or the world).</summary>
     public void Forget()
     {
         _info = null;
+        ResetReplyWait();
         Post(() =>
         {
             _sentJson = null;

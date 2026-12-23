@@ -401,6 +401,8 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
             _nextHandoffMs = Environment.TickCount64 + 250;
             _link.Resend();
         }
+        // remote server: if our settings message got no reply (a slow join), ask again every few seconds up to a limit
+        if (KClient.IsRemote && _link.RetryDue()) _link.Post(_link.TickRemoteReply);
         // the item table filled (or filled again): the skip list's ids for the server follow it
         if (data.Items.Version != _itemsVersion)
         {
