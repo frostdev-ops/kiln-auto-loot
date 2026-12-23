@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: MIT
 // SettingsLink's profile switch, delete and reset against a settings file whose writes fail, and the refusal of settings
 // too large for one message. The file is a fake (IPersonalConfig); profiles.json goes to a temporary folder.
+using System.Reflection;
+using Kiln;
+using Kiln.TestKit;
 using KilnAutoLoot.Client;
 using KilnAutoLoot.Core;
 using KilnAutoLoot.Net;
+using KilnAutoLoot.Offline.LootServerTests;
+using KilnAutoLoot.Server;
 using Xunit;
+using Texts = KilnAutoLoot.Core.Texts;
 
 namespace KilnAutoLoot.Offline.Client;
 
@@ -454,5 +460,82 @@ public class SettingsLinkTests : IDisposable
         _clock.NowMs += SettingsLink.ToggleSaveDelayMs + 1000;
         Assert.False(_link.FlushPendingToggle(force: false));
         Assert.Equal(writesAfterCommit, _file.Writes);
+    }
+
+    [Fact]
+    public void External_config_change_to_another_setting_keeps_pending_toggle_while_looting_change_or_lock_clears_it()
+    {
+        var evCtor = typeof(ConfigChangedEvent).GetConstructor(BindingFlags.NonPublic | BindingFlags.Instance,
+            [typeof(ConfigFile), typeof(IReadOnlyList<string>), typeof(IReadOnlyList<string>), typeof(ConfigChangeSource)])!;
+        var onChanged = typeof(SettingsLink).GetMethod("OnFileChanged", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        ConfigChangedEvent Changed(ConfigChangeSource source, params string[] paths) =>
+            (ConfigChangedEvent)evCtor.Invoke([null!, paths, Array.Empty<string>(), source]);
+
+        // Pending F9 toggle (true -> false on disk still true); editing a different setting must not wipe it.
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(0, _file.Writes);
+        onChanged.Invoke(_link, [Changed(ConfigChangeSource.File, "radius")]);
+        Assert.False(_link.Personal.Looting);
+        Assert.True(_link.FlushPendingToggle(force: true));
+        Assert.False(_file.Own.Looting);
+
+        // Editing looting directly in the file clears the pending toggle so the file wins.
+        Assert.True(_link.ToggleLootingNow()!.Looting);
+        onChanged.Invoke(_link, [Changed(ConfigChangeSource.File, "looting")]);
+        Assert.False(_link.Personal.Looting);
+        Assert.False(_link.FlushPendingToggle(force: true));
+
+        // Locking looting from the server clears the pending toggle so leaving the server does not resurrect it.
+        Assert.True(_link.ToggleLootingNow()!.Looting);
+        _file.Server["looting"] = false;
+        onChanged.Invoke(_link, [Changed(ConfigChangeSource.Server, "looting")]);
+        _file.Server.Clear();
+        Assert.False(_link.Personal.Looting);
+        Assert.False(_link.FlushPendingToggle(force: true));
+    }
+
+    [Fact]
+    public void Stop_flushes_pending_toggle_without_sending_remote_settings_or_arming_retries()
+    {
+        var ready = false;
+        var sent = 0;
+        _link.RemoteReady = () => ready;
+        _link.SendRemote = _ => { sent++; return true; };
+
+        Assert.False(_link.ToggleLootingNow()!.Looting);
+        Assert.Equal(0, _file.Writes);
+        Assert.Equal(0, sent);
+
+        ready = true;
+        _link.Stop();
+        Assert.Equal(1, _file.Writes);
+        Assert.False(_file.Own.Looting);
+        Assert.Equal(0, sent);
+        _clock.NowMs += SettingsLink.ReplyRetryIntervalMs;
+        Assert.False(_link.RetryDue());
+    }
+
+    [Fact]
+    public void SendInfo_does_not_warn_for_a_player_without_the_mod()
+    {
+        using var kiln = new KilnHarness();
+        kiln.Run(() =>
+        {
+            var data = new Data();
+            var server = new LootServer(data);
+            var cfg = Config.Register<ServerSettings>(ConfigKind.Server, "sendinfo-vanilla-" + Guid.NewGuid().ToString("N")[..8]);
+            var loop = new LootLoop(new FakeGame(), _clock, data, (_, _) => { }, _ => { });
+            const BindingFlags priv = BindingFlags.NonPublic | BindingFlags.Instance;
+            typeof(LootServer).GetField("_config", priv)!.SetValue(server, cfg);
+            typeof(LootServer).GetField("_loop", priv)!.SetValue(server, loop);
+            var player = new EntityId(77);
+            loop.Join(player);
+
+            typeof(LootServer).GetMethod("SendInfo", priv)!.Invoke(server, [player]);
+
+            var warned = (HashSet<EntityId>)typeof(LootServer).GetField("_sendInfoWarned", priv)!.GetValue(server)!;
+            Assert.Empty(warned);
+            Assert.Empty(kiln.FindLogs("could not send settings reply"));
+        });
     }
 }

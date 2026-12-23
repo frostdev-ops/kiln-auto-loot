@@ -44,7 +44,11 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     private int _replyWaitVersion;
     private int _replyAttempts;
     private long _replyNextTryMs;
-    private IPersonalConfig? _cfg;
+    private int _retryPosted;
+    private int _flushPosted;
+    private Action? _retryAction;
+    private Action? _flushAction;
+    private volatile IPersonalConfig? _cfg;
     private bool _following = true;            // tick thread: false while a switch writes its settings
     private string? _sentJson;                 // tick thread: what the server has from us
     private int _sentItemsVersion = -1;        // the item table the skip ids of that send came from
@@ -112,9 +116,10 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     {
         get
         {
-            var p = _cfg?.Value ?? new PersonalSettings();
+            var cfg = _cfg;
+            var p = cfg?.Value ?? new PersonalSettings();
             var pending = _pendingToggle;
-            if (pending >= 0 && _cfg?.IsFromServer("looting") != true)
+            if (pending >= 0 && cfg?.IsFromServer("looting") != true)
             {
                 var want = pending == 1;
                 if (p.Looting != want)
@@ -167,18 +172,24 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 
     public void Stop()
     {
+        if (_cfg is not null && _menuWork.Pending) _menuWork.Run();
+        FlushPendingToggle(force: true, send: false);
         ResetReplyWait();
-        FlushPendingToggle(force: true);
+        Volatile.Write(ref _retryPosted, 0);
+        Volatile.Write(ref _flushPosted, 0);
         _store?.Flush(ProfileFlushMs);   // the last change is in the file before the game goes on (or closes)
         if (_kilnCfg is not null) _kilnCfg.Changed -= OnFileChanged;
         _kilnCfg = null;
         _cfg = null;
     }
 
-    private void OnFileChanged(ConfigChangedEvent _)
+    private void OnFileChanged(ConfigChangedEvent e)
     {
         if (!_following) return;   // a switch is writing its settings: it reloads and sends once it is done
-        ClearPendingToggle();
+        if (_pendingToggle >= 0 &&
+            (_cfg?.IsFromServer("looting") == true ||
+             e.Changed.Any(p => string.Equals(p, "looting", StringComparison.OrdinalIgnoreCase))))
+            ClearPendingToggle();
         FollowActive();
         PersonalChanged?.Invoke();
         SendIfChanged();
@@ -404,6 +415,18 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
         lock (_replyLock) return _replyWaiting && _clock.NowMs >= _replyNextTryMs;
     }
 
+    /// <summary>Posts at most one remote-reply retry check to the tick thread without per-tick allocations. Any thread.</summary>
+    public void RequestRemoteReplyRetry()
+    {
+        if (Interlocked.CompareExchange(ref _retryPosted, 1, 0) != 0) return;
+        _retryAction ??= () =>
+        {
+            Volatile.Write(ref _retryPosted, 0);
+            TickRemoteReply();
+        };
+        if (!Post(_retryAction)) Volatile.Write(ref _retryPosted, 0);
+    }
+
     private void ResetReplyWait()
     {
         lock (_replyLock)
@@ -492,6 +515,18 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     /// <summary>Whether a deferred F9 toggle write is due now (cheap check for the client tick / UI frame). Any thread.</summary>
     public bool ToggleFlushDue() => _pendingToggle >= 0 && _clock.NowMs >= Volatile.Read(ref _toggleFlushAtMs);
 
+    /// <summary>Posts at most one deferred F9 toggle flush to the tick thread without per-tick allocations. Any thread.</summary>
+    public void RequestPendingToggleFlush()
+    {
+        if (Interlocked.CompareExchange(ref _flushPosted, 1, 0) != 0) return;
+        _flushAction ??= () =>
+        {
+            Volatile.Write(ref _flushPosted, 0);
+            FlushPendingToggle(force: false);
+        };
+        if (!Post(_flushAction)) Volatile.Write(ref _flushPosted, 0);
+    }
+
     private void ClearPendingToggle()
     {
         _pendingToggle = -1;
@@ -517,8 +552,8 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
         var next = Personal.Clone();
         next.Looting = KeyActions.Toggle(next.Looting).On;
         if (Refused(next)) return null;
-        _pendingToggle = next.Looting ? 1 : 0;
         Volatile.Write(ref _toggleFlushAtMs, _clock.NowMs + ToggleSaveDelayMs);
+        _pendingToggle = next.Looting ? 1 : 0;
         PersonalChanged?.Invoke();
         SendIfChanged();
         return next;
@@ -526,7 +561,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
 
     /// <summary>Tick thread: writes a pending F9 toggle once the quiet delay after the last press has elapsed (or at
     /// once when <paramref name="force"/> is true). Returns true if the settings file was written.</summary>
-    internal bool FlushPendingToggle(bool force = false)
+    internal bool FlushPendingToggle(bool force = false, bool send = true)
     {
         var pending = _pendingToggle;
         if (pending < 0 || _cfg is null) return false;
@@ -541,7 +576,7 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
         }
         SaveError = Apply(_cfg, [("looting", want)]);
         FollowActive();
-        SendIfChanged();
+        if (send) SendIfChanged();
         if (SaveError is not null) PersonalChanged?.Invoke();
         return true;
     }
@@ -660,8 +695,11 @@ internal sealed class SettingsLink(Server.LootServer server, IClock? clock = nul
     {
         _info = null;
         ResetReplyWait();
+        Volatile.Write(ref _retryPosted, 0);
+        Volatile.Write(ref _flushPosted, 0);
         Post(() =>
         {
+            ResetReplyWait();
             _sentJson = null;
             _sentSession = uint.MaxValue;
         });

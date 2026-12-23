@@ -400,9 +400,9 @@ internal sealed class ClientPart(Data data, Server.LootServer server, SightRayOv
             _link.Resend();
         }
         // remote server: if our settings message got no reply (a slow join), ask again every few seconds up to a limit
-        if (KClient.IsRemote && _link.RetryDue()) _link.Post(_link.TickRemoteReply);
+        if (KClient.IsRemote && _link.RetryDue()) _link.RequestRemoteReplyRetry();
         // F9 toggle: write the settings file once after the quiet delay following the last press
-        if (_link.ToggleFlushDue()) _link.Post(() => _link.FlushPendingToggle(force: false));
+        if (_link.ToggleFlushDue()) _link.RequestPendingToggleFlush();
         // the item table filled (or filled again): the skip list's ids for the server follow it
         if (data.Items.Version != _itemsVersion)
         {

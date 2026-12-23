@@ -471,7 +471,8 @@ internal sealed class LootServer
             s.MaxStack, s.BackpackCheat, Kiln.Client.IsHosting, _enabled, LineOfSight: _loop.SightAvailable,
             FocusItem: _loop.FocusOf(player));
         if (IsHostPlayer(player)) LocalServerInfo?.Invoke(msg);
-        else if (ChannelHub.HasMod(player) && AutoLootMod.Hub.SendTo(player, msg)) _sendInfoWarned.Remove(player);
+        else if (!ChannelHub.HasMod(player)) return;
+        else if (AutoLootMod.Hub.SendTo(player, msg)) _sendInfoWarned.Remove(player);
         else if (_sendInfoWarned.Add(player))
             Log?.Warn($"Kiln Auto Loot: could not send settings reply to player {player}; waiting for the client to ask again");
     }
