@@ -121,10 +121,14 @@ Since 0.2.31 Kiln Auto Loot is one file, `kiln-auto-loot-<version>.kiln`. The zi
   a copy installed from the launcher's Nexus Mods catalog is checked there.
 
 ## Using it
-- **F8** opens the settings window; **F9** turns auto loot on and off; **F11** turns the gather focus on and off.
+- **F8** opens the settings window (follows Kiln's UI scale in the game and translucent looks); **F9** turns auto loot
+  on and off; **F11** turns the gather focus on and off.
   Next profile has no key until you give it one. All keys can be changed in Kiln's Keys page.
-- Every change is saved at once and takes effect at once, except switching the whole mod off and on (that needs the
-  world to start again).
+- Every change takes effect at once, except switching the whole mod off and on (that needs the world to start again).
+  Window edits save straight away; quick F9 presses are written to disk once shortly after the last press (and when
+  the game closes) so rapid toggles do not stall slow disks. On a dedicated server, if the server's reply to your
+  settings is missed during a slow join, your game asks again every few seconds until it arrives (stopping after a few
+  tries with a line in `kiln.log`).
 - Inside Kiln's active config folder (your launcher profile's `config/` folder as above, or `kiln/config/` without a
   launcher profile): your own settings are in `kiln-auto-loot-client.json` (the active Auto Loot profile), the world's
   settings in `kiln-auto-loot-server.json`, and where the Skipped note shows and how big (F8 > Filters) in

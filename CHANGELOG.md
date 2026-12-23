@@ -1,9 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.2.37
 - **F8 follows Kiln's UI scale.** In the game and translucent looks, the settings window now follows
   “Match the game's UI scale”. The controls keep their compact size at 100%. The Skipped note still uses
   its own size setting. Thanks to PhxAs5as5in for reporting the small text on 4K displays.
+- **No longer stuck waiting for the server's settings reply on a slow join.** Before, if the server's first reply to
+  your settings was lost while joining, F8 stayed on "No answer from the server yet" until you changed a setting or
+  toggled F9 twice. Your game now asks again every 3 seconds until the reply arrives, stopping after 10 attempts with a
+  warning in `kiln.log`.
+- **F9 no longer writes the settings file on every press.** Toggling auto loot still takes effect and notifies the
+  server right away, while quick presses are written to `kiln-auto-loot-client.json` once after a short pause (and when
+  the game closes) so slow disks do not hitch.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
 
 ## 0.2.36
 - **The "Delete?" and "Clear all?" confirm buttons are easier to read.** Their orange and red text could hardly be read
