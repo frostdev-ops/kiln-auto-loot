@@ -15,7 +15,12 @@ internal sealed class FakeEntity
     public ulong Serial { get; set; } = 1;
     public HashSet<string> Components { get; } = [];
     public uint? PickupItem { get; set; }
+    public bool HasDefaultInventory { get; set; }
+    public TakenState Taken { get; set; } = TakenState.Unknown;
     public Offer Offer { get; set; } = Offer.None;
+    public EntityId AcceptedBy { get; set; }
+    public uint AcceptedOfferId { get; set; }
+    public bool HasAcceptData { get; set; }
     public bool Dead { get; set; }
     public List<ContainerSlot>? Slots { get; set; }
     public Sight Sight { get; set; } = Sight.Visible;
@@ -220,7 +225,26 @@ internal sealed class FakeGame : IGame
     public bool HasInventory(EntityId entity) =>
         Entities.TryGetValue(entity, out var e) && e.Components.Contains(LootLoop.InventoryComponent);
 
+    public bool HasDefaultInventory(EntityId entity) =>
+        Entities.TryGetValue(entity, out var e) && e.HasDefaultInventory;
+
+    public TakenState LootTaken(EntityId entity) =>
+        Entities.TryGetValue(entity, out var e) ? e.Taken : TakenState.Unknown;
+
     public Offer OfferOf(EntityId entity) => Entities.TryGetValue(entity, out var e) ? e.Offer : Offer.None;
+
+    public bool TryOfferAccept(EntityId entity, out EntityId guest, out uint offerId)
+    {
+        if (Entities.TryGetValue(entity, out var e) && e.HasAcceptData)
+        {
+            guest = e.AcceptedBy;
+            offerId = e.AcceptedOfferId;
+            return true;
+        }
+        guest = default;
+        offerId = 0;
+        return false;
+    }
 
     public bool IsDead(EntityId entity) => Entities.TryGetValue(entity, out var e) && e.Dead;
 

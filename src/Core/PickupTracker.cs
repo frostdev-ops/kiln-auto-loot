@@ -78,6 +78,13 @@ public sealed class PickupTracker
         if (_byKey.TryGetValue(pickup, out var s)) s.LastTake = _clock.NowMs;
     }
 
+    /// <summary>Clears the last take timestamp (the injected take was canceled before reaching the game, so a retry
+    /// does not wait out <see cref="TakeGapMs"/> if the competing take failed).</summary>
+    public void ClearTake(ulong pickup)
+    {
+        if (_byKey.TryGetValue(pickup, out var s)) s.LastTake = null;
+    }
+
     /// <summary><see cref="MayTake"/> ran for it within 250 ms. A container target that is such a
     /// pickup (the game declined it) is never accepted or looted.</summary>
     public bool SeenRecently(ulong pickup) =>

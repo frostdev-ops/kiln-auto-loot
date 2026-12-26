@@ -94,6 +94,7 @@ internal sealed class LootLoop
     private readonly Func<long> _micros;
     private readonly CandidateIndex _index;   // this scan's candidate lists and shared positions
     private readonly GameCalls _calls;        // the target phase's game calls, timed one by one (the "slow scan" line)
+    private readonly PlantLootGuard _guard;   // prevents double yields on DefaultInventory-without-Inventory targets
     // kept from scan to scan (0.2.22: a scan allocated these per player, and a closure per candidate)
     private readonly List<(WorldPosition At, double Reach)> _reachOf = [];
     private readonly PriorityQueue<(EntityId Id, bool Spot), (int Kind, double Distance, int Order)> _ordered = new();
@@ -175,6 +176,7 @@ internal sealed class LootLoop
         _calls = new GameCalls(game, _micros);
         _game = _calls;
         _clock = clock;
+        _guard = new PlantLootGuard(_game, _clock);
         _data = data;
         _notice = notice;
         _keyLine = keyLine;
@@ -426,10 +428,33 @@ internal sealed class LootLoop
         if (item != 0 && _players.TryGetValue(player, out var p)) p.HandItem = item;
     }
 
+    /// <summary>Total duplicate LootEvents canceled by the plant/default-inventory double-yield guard in this world.</summary>
+    public long GuardRefused => _guard.Refused;
+
+    /// <summary>Advances the plant/default-inventory guard's tick counter once per server tick (LootServer.OnTick).</summary>
+    public void AdvanceGuardTick() => _guard.AdvanceTick();
+
+    /// <summary>EventPriority.Lowest guard for DefaultInventory-without-Inventory targets: cancels duplicate takes on
+    /// armed hosts in the same step or after DestroyOnLoot was already flagged, and rolls back visit/pickup bookkeeping
+    /// if an injected take was canceled for a same-step race so it can retry if the competing take fails.</summary>
+    public void GuardLoot(LootEvent e)
+    {
+        if (!_guard.Refuse(e, out var unloot)) return;
+        e.Cancel();
+        if (!unloot || !_players.TryGetValue(e.Guest, out var p)) return;
+        if (_templates.TryGetValue(e.Host, out var cached) && cached.Stamp == _game.SpawnStamp(e.Host))
+        {
+            var key = KeyOf(e.Host, cached.Serial);
+            p.Visits.Unloot(key);
+            p.Pickups.ClearTake(key);
+        }
+    }
+
     /// <summary>At the world's stop: every per-world and per-player state goes (gather focus, command budgets, pending
     /// hand takes with it).</summary>
     public void Reset()
     {
+        _guard.Clear();
         _players.Clear();
         _templates.Clear();
         _judged.Clear();
@@ -1237,6 +1262,11 @@ internal sealed class LootLoop
                 UnreadSightLine(p, e, key, rule, d2);
             return;
         }
+        if (_game.LootTaken(e) == TakenState.Taken)
+        {
+            ProbeTrace.Note(e, "container: already taken (DestroyOnLoot)");
+            return;
+        }
         if (_budget <= 0)
         {
             ProbeTrace.Note(e, "container: the scan's send budget is spent");
@@ -1743,9 +1773,16 @@ internal sealed class LootLoop
             ? name
             : item.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>Returns whether the loot-all went out (false: the per-scan cap is reached).</summary>
+    /// <summary>Returns whether the loot-all went out (false: the per-scan cap is reached or another harvest is in flight).</summary>
     private bool SendLoot(PlayerLoot p, GamePlayer gp, EntityId e, ulong key, Offer offer)
     {
+        var guard = !_game.HasInventory(e) && _game.HasDefaultInventory(e);
+        var stamp = guard ? _game.SpawnStamp(e) : 0;
+        if (guard && _guard.ShouldWait(e, stamp))
+        {
+            ProbeTrace.Note(e, "loot: waiting for an in-flight harvest of this target");
+            return false;
+        }
         if (_budget <= 0)
         {
             Counters.CapReached++;
@@ -1755,6 +1792,7 @@ internal sealed class LootLoop
         Counters.Injects++;
         CountLootKind(offer);
         ProbeTrace.Note(e, $"send: loot-all (offer present {offer.Present}, disabled {offer.Disabled})");
+        if (guard) _guard.Arm(e, stamp);
         _game.Loot(gp.Entity, e);
         p.Visits.Looted(key);
         return true;
@@ -1878,6 +1916,18 @@ internal sealed class LootLoop
                 why = DoorOf(p, key) is { } door ? $"behind a closed door ({door}) (Only what I can see)" : "not in plain view (Only what I can see)";
         }
         if (watch is not null && why is not null) WatchLeft(p, key, rule, d2, dy, why);
+        if (wanted && _game.LootTaken(e) == TakenState.Taken)
+        {
+            ProbeTrace.Note(e, "pickup: already taken (DestroyOnLoot)");
+            return;
+        }
+        var guardPickup = wanted && !withInventory && _game.HasDefaultInventory(e);
+        var guardStamp = guardPickup ? _game.SpawnStamp(e) : 0;
+        if (guardPickup && _guard.ShouldWait(e, guardStamp))
+        {
+            ProbeTrace.Note(e, "pickup: waiting for an in-flight harvest of this target");
+            return;
+        }
         if (_budget <= 0)
         {
             if (wanted) Counters.CapReached++;
@@ -1913,6 +1963,7 @@ internal sealed class LootLoop
         Counters.CountLooted(item, details.Amount);
         p.Bag?.Took(item, details.Amount, game: true);
         ProbeTrace.Note(e, $"send: pickup loot ({item} x{details.Amount})");
+        if (guardPickup) _guard.Arm(e, guardStamp);
         _game.Loot(gp.Entity, e);
         p.Pickups.Taken(key);
         if (watch is not null)

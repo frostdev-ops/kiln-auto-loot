@@ -79,6 +79,13 @@ public sealed class VisitTable
         if (_byHost.TryGetValue(host, out var s)) s.Loots++;
     }
 
+    /// <summary>Undoes one counted harvest (the injected loot-all was canceled before reaching the game, so a retry
+    /// remains possible if the competing take failed, e.g. full bags).</summary>
+    public void Unloot(ulong host)
+    {
+        if (_byHost.TryGetValue(host, out var s) && s.Loots > 0) s.Loots--;
+    }
+
     /// <summary>Forget a target (it left the world).</summary>
     public void Forget(ulong host) => _byHost.Remove(host);
 

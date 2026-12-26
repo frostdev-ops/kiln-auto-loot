@@ -39,6 +39,11 @@ internal readonly record struct GroundItem(int Amount, int Rarity);
 /// <summary>A player's inventories as one read: every non-empty slot, and the free backpack slots (-1 = not known).</summary>
 internal sealed record BagRead(IReadOnlyList<BagSlot> Slots, int FreeSlots);
 
+/// <summary>Whether the game has already committed a destroy-on-loot take on an entity (DestroyOnLootActivated tag or
+/// DestroyOnLoot.shouldDestroy). <see cref="NotTaken"/> means DestroyOnLoot is present, active and still unflagged:
+/// if a previous attempt did not flip it, that attempt rolled back or was ignored.</summary>
+internal enum TakenState { Unknown, NotTaken, Taken }
+
 /// <summary>The line-of-sight answer.</summary>
 internal enum Sight
 {
@@ -125,8 +130,24 @@ internal interface IGame
     /// <summary>The entity has an Inventory (mushrooms, stone piles: pickups taken with a loot-all).</summary>
     bool HasInventory(EntityId entity);
 
+    /// <summary>True when the entity has a DefaultInventory component whose drop-table GUID is non-zero (the
+    /// immediate_loot_action path that creates items anew when the entity has no Inventory).</summary>
+    bool HasDefaultInventory(EntityId entity) => false;
+
+    /// <summary>Whether the game has already committed a destroy-on-loot harvest/take on this entity.</summary>
+    TakenState LootTaken(EntityId entity) => TakenState.Unknown;
+
     /// <summary>Ecs.InteractionOfferRuntime.</summary>
     Offer OfferOf(EntityId entity);
+
+    /// <summary>Reads InteractionOfferRuntime.lastAcceptData (guest and offerId) for stale-offer checks on non-bypass
+    /// LootEvents. False when the component or its reflection layout is unavailable.</summary>
+    bool TryOfferAccept(EntityId entity, out EntityId guest, out uint offerId)
+    {
+        guest = default;
+        offerId = 0;
+        return false;
+    }
 
     /// <summary>A dead creature: Combat.GetHealth Dead, or the loot marker the game puts on a dead enemy
     /// (DisableColliderModeChanges, transform_to_loot).</summary>

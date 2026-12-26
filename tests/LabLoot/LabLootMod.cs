@@ -239,9 +239,12 @@ public sealed class Probe
         public bool TryPickupItem(EntityId entity, out uint itemId) => inner.TryPickupItem(entity, out itemId);
         public GroundItem? PickupDetails(EntityId entity) => inner.PickupDetails(entity);
         public bool HasInventory(EntityId entity) => inner.HasInventory(entity);
+        public bool HasDefaultInventory(EntityId entity) => inner.HasDefaultInventory(entity);
+        public TakenState LootTaken(EntityId entity) => inner.LootTaken(entity);
         // a stand-in's accept moves no offer on (offers wait for a real player), so the loop would send accepts until it
         // gives up on them; with no usable offer it goes straight to the loot-all, as after a real player's accept
         public Offer OfferOf(EntityId entity) => Offer.None;
+        public bool TryOfferAccept(EntityId entity, out EntityId guest, out uint offerId) => inner.TryOfferAccept(entity, out guest, out offerId);
         public bool IsDead(EntityId entity) => inner.IsDead(entity);
         public IReadOnlyList<ContainerSlot>? Slots(EntityId container) => inner.Slots(container);
         public int FreeSlots(EntityId p) => inner.FreeSlots(p);

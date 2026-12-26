@@ -115,6 +115,7 @@ internal sealed class LootServer
         _subscriptions.Add(Events.On<ServerStartedEvent>(e => StartWorld($"ServerStarted ({e.Source})")));
         _subscriptions.Add(Events.On<ServerStoppingEvent>(e => StopWorld($"ServerStopping ({e.Reason})")));
         _subscriptions.Add(Events.On<LootEvent>(OnLoot));
+        _subscriptions.Add(Events.On<LootEvent>(OnLootGuard, EventPriority.Lowest));
         _subscriptions.Add(Events.On<ItemPickupEvent>(OnItemPickup));
         _subscriptions.Add(Events.On<ItemTossEvent>(e => Salvage(s => s.Tossed(e))));
         // loose items mods spawn through Kiln: a ground pickup from one is never ground loot; followed only with automatic
@@ -530,6 +531,10 @@ internal sealed class LootServer
                 Log?.Error(e, "Kiln Auto Loot: the loot loop failed this step");
             }
         }
+        finally
+        {
+            _loop.AdvanceGuardTick();
+        }
     }
 
     /// <summary>The player's own LootEvent (E pressed or held): never canceled, whatever the player's switches say (a
@@ -549,6 +554,16 @@ internal sealed class LootServer
             return;
         }
         LootRequested(e);
+    }
+
+    /// <summary>Last-word guard on surviving LootEvents: prevents double yields on plants and other
+    /// DefaultInventory-without-Inventory targets when Auto Loot races a player's E press or another player's Auto
+    /// Loot. Runs at EventPriority.Lowest so canceled events from other mods never consume the step slot. Pre, tick
+    /// thread.</summary>
+    private void OnLootGuard(LootEvent e)
+    {
+        if (!_running || !_enabled || !_looting || _loop is null || e.Canceled) return;
+        _loop.GuardLoot(e);
     }
 
     // As for OnPickingUp: keep the salvage capture out of the handler so a refused take allocates no closure.
@@ -927,6 +942,7 @@ internal sealed class LootServer
         if (c.PlayerScans == _lastCountedScans) return;   // only when something was scanned since the last line
         _lastCountedScans = c.PlayerScans;
         _diag?.Write(c.CountersLine() + " " + _smash.Sights.Text() + $" smashTreesLeft={_smash.TreesLeft} pickupHeld={_hold.Held}" +
+                     $" plantGuardRefused={_loop.GuardRefused}" +
                      $" pullStopped={_pulls.Stopped} pullAgain={_pulls.Again} pullRestored={_pulls.Restored} pullKept={_pulls.Count} pullAdded={_pulls.Added} pullRuns={_pulls.Runs} {_pulls.DiagText()}" +
                      (_blast is { } b ? $" blast={b.Taken}/{b.Dug}/{b.Failed}/{b.Full}/{b.Unread}/{b.Faults} blastItems={b.Items}/{b.Short} blastConflicts={b.Conflicts} blastSeen={b.Seen}/{b.Matched} blastSkip=\"{b.Skip}\" blastPlayers={b.Players.Count} blastWatch=\"{b.States()}\" blastRoots={BlastMining.EcsState()}" : ""));
         _diag?.Write(c.TimingLine() + _loop.CallsText());

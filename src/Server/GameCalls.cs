@@ -12,7 +12,7 @@ namespace KilnAutoLoot.Server;
 internal enum GameCall
 {
     Players, Find, Within, PositionOf, InAltarBase, Inspect, SpawnStamp, TemplateName, TryPickupItem, PickupDetails, HasInventory,
-    OfferOf, IsDead, Slots, FreeSlots, Bag, LineOfSight, Interact, Loot, Move,
+    HasDefaultInventory, LootTaken, OfferOf, TryOfferAccept, IsDead, Slots, FreeSlots, Bag, LineOfSight, Interact, Loot, Move,
 }
 
 internal sealed class GameCalls(IGame game, Func<long> micros) : IGame
@@ -180,11 +180,35 @@ internal sealed class GameCalls(IGame game, Func<long> micros) : IGame
         return r;
     }
 
+    public bool HasDefaultInventory(EntityId entity)
+    {
+        var t0 = Start();
+        var r = game.HasDefaultInventory(entity);
+        Done(GameCall.HasDefaultInventory, t0, entity);
+        return r;
+    }
+
+    public TakenState LootTaken(EntityId entity)
+    {
+        var t0 = Start();
+        var r = game.LootTaken(entity);
+        Done(GameCall.LootTaken, t0, entity);
+        return r;
+    }
+
     public Offer OfferOf(EntityId entity)
     {
         var t0 = Start();
         var r = game.OfferOf(entity);
         Done(GameCall.OfferOf, t0, entity);
+        return r;
+    }
+
+    public bool TryOfferAccept(EntityId entity, out EntityId guest, out uint offerId)
+    {
+        var t0 = Start();
+        var r = game.TryOfferAccept(entity, out guest, out offerId);
+        Done(GameCall.TryOfferAccept, t0, entity);
         return r;
     }
 

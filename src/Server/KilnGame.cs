@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The real game layer: Kiln 0.2.0-dev.28 calls. Tick thread only; server world only.
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using Kiln;
 using KilnAutoLoot.Core;
@@ -29,6 +30,12 @@ internal sealed class KilnGame(Action<string> logOnce, AltarZones? altars = null
 
     [StructLayout(LayoutKind.Sequential, Size = 32)]
     private struct Bytes32 { }
+
+    [StructLayout(LayoutKind.Sequential, Size = 56)]
+    private struct Bytes56 { }
+
+    [StructLayout(LayoutKind.Sequential, Size = 104)]
+    private struct Bytes104 { }
 
     public IReadOnlyList<GamePlayer> Players()
     {
@@ -150,10 +157,182 @@ internal sealed class KilnGame(Action<string> logOnce, AltarZones? altars = null
 
     public bool HasInventory(EntityId entity) => Ecs.Has<Ecs.Inventory>(entity);
 
+    // Reflected layouts for the plant double-yield guard: resolved once kiln.types answers, never pinning new
+    // Kiln.Game typed fields.
+    private readonly record struct DefaultInvLayout(int Size, int GuidAt);
+    private readonly record struct DestroyOnLootLayout(int Size, int ActiveAt, int ShouldDestroyAt);
+    private readonly record struct OfferAcceptLayout(int Size, int GuestAt, int OfferAt);
+
+    private DefaultInvLayout? _defaultInv;
+    private bool _defaultInvKnown;
+    private DestroyOnLootLayout? _destroyOnLoot;
+    private bool _destroyOnLootKnown;
+    private OfferAcceptLayout? _offerAccept;
+    private bool _offerAcceptKnown;
+
+    private DefaultInvLayout? ResolveDefaultInv()
+    {
+        if (_defaultInvKnown) return _defaultInv;
+        if (!GameTypes.Available) return null;
+        _defaultInvKnown = true;
+        try
+        {
+            if (GameTypes.Find("keen::ecs::DefaultInventory") is { } root &&
+                ResolveOffset(root, "defaultInventory", 16, out var guidAt))
+                _defaultInv = new DefaultInvLayout(root.Resolved.Size, guidAt);
+        }
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            _defaultInv = null;
+        }
+        return _defaultInv;
+    }
+
+    private DestroyOnLootLayout? ResolveDestroyOnLoot()
+    {
+        if (_destroyOnLootKnown) return _destroyOnLoot;
+        if (!GameTypes.Available) return null;
+        _destroyOnLootKnown = true;
+        try
+        {
+            if (GameTypes.Find("keen::ecs::DestroyOnLoot") is { } root &&
+                ResolveOffset(root, "isActive", 1, out var activeAt) &&
+                ResolveOffset(root, "shouldDestroy", 1, out var shouldAt))
+                _destroyOnLoot = new DestroyOnLootLayout(root.Resolved.Size, activeAt, shouldAt);
+        }
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            _destroyOnLoot = null;
+        }
+        return _destroyOnLoot;
+    }
+
+    private OfferAcceptLayout? ResolveOfferAccept()
+    {
+        if (_offerAcceptKnown) return _offerAccept;
+        if (!GameTypes.Available) return null;
+        _offerAcceptKnown = true;
+        try
+        {
+            if (GameTypes.Find("keen::ecs::InteractionOfferRuntime") is { } root &&
+                (ResolveOffset(root, "lastAcceptData.guestId.id", 4, out var guestAt) ||
+                 ResolveOffset(root, "lastAcceptData.guestId", 4, out guestAt)) &&
+                ResolveOffset(root, "lastAcceptData.offerId", 4, out var offerAt))
+                _offerAccept = new OfferAcceptLayout(root.Resolved.Size, guestAt, offerAt);
+        }
+        catch (Exception e) when (e is NotSupportedException or InvalidOperationException or ArgumentException or KilnUnavailableException)
+        {
+            _offerAccept = null;
+        }
+        return _offerAccept;
+    }
+
+    private static bool ResolveOffset(GameType root, string path, int expectedSize, out int offset)
+    {
+        offset = 0;
+        var type = root.Resolved;
+        if (type.Kind != GameTypeKind.Struct || type.Size <= 0) return false;
+        var rootSize = type.Size;
+        foreach (var part in path.Split('.'))
+        {
+            if (type.Kind != GameTypeKind.Struct) return false;
+            var found = 0;
+            var fieldOffset = 0;
+            GameType? next = null;
+            foreach (var f in type.AllFields)
+            {
+                if (f.Name != part) continue;
+                found++;
+                fieldOffset = f.Offset;
+                next = f.Type.Resolved;
+            }
+            if (found != 1 || fieldOffset < 0 || next is null) return false;
+            offset += fieldOffset;
+            type = next;
+        }
+        return type.Size == expectedSize && offset + expectedSize <= rootSize;
+    }
+
+    private static bool IsNonZeroGuid(ReadOnlySpan<byte> bytes, int at) =>
+        at >= 0 && at + 16 <= bytes.Length &&
+        (BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(at, 8)) |
+         BinaryPrimitives.ReadUInt64LittleEndian(bytes.Slice(at + 8, 8))) != 0;
+
+    public bool HasDefaultInventory(EntityId entity)
+    {
+        try
+        {
+            if (ResolveDefaultInv() is { } l)
+            {
+                var need = l.GuidAt + 16;
+                if (need <= 16 && l.Size >= 16)
+                    return World.TryRead<Bytes16>(entity, "DefaultInventory", out var raw) &&
+                           IsNonZeroGuid(MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes16>(in raw)), l.GuidAt);
+                return World.ReadBytes(entity, "DefaultInventory") is { } bytes && IsNonZeroGuid(bytes, l.GuidAt);
+            }
+            return World.Has(entity, "DefaultInventory");
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
+    public TakenState LootTaken(EntityId entity)
+    {
+        try
+        {
+            if (World.Has(entity, "DestroyOnLootActivated")) return TakenState.Taken;
+            if (ResolveDestroyOnLoot() is not { } l) return TakenState.Unknown;
+            var need = Math.Max(l.ActiveAt, l.ShouldDestroyAt) + 1;
+            if (need <= 104 && l.Size >= 104)
+            {
+                if (!World.TryRead<Bytes104>(entity, "DestroyOnLoot", out var raw)) return TakenState.Unknown;
+                var span = MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes104>(in raw));
+                if (span[l.ShouldDestroyAt] != 0) return TakenState.Taken;
+                return span[l.ActiveAt] != 0 ? TakenState.NotTaken : TakenState.Unknown;
+            }
+            if (World.ReadBytes(entity, "DestroyOnLoot") is not { } bytes || bytes.Length < need) return TakenState.Unknown;
+            if (bytes[l.ShouldDestroyAt] != 0) return TakenState.Taken;
+            return bytes[l.ActiveAt] != 0 ? TakenState.NotTaken : TakenState.Unknown;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
+        {
+            return TakenState.Unknown;
+        }
+    }
+
     public Offer OfferOf(EntityId entity) =>
         Ecs.TryGet<Ecs.InteractionOfferRuntime>(entity, out var o)
             ? new Offer(true, Flag(o.isDisabled), o.offerId)
             : Offer.None;
+
+    public bool TryOfferAccept(EntityId entity, out EntityId guest, out uint offerId)
+    {
+        guest = default;
+        offerId = 0;
+        try
+        {
+            if (ResolveOfferAccept() is not { } l) return false;
+            var need = Math.Max(l.GuestAt, l.OfferAt) + 4;
+            if (need <= 56 && l.Size >= 56)
+            {
+                if (!World.TryRead<Bytes56>(entity, "InteractionOfferRuntime", out var raw)) return false;
+                var span = MemoryMarshal.AsBytes(new ReadOnlySpan<Bytes56>(in raw));
+                guest = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(l.GuestAt, 4)));
+                offerId = BinaryPrimitives.ReadUInt32LittleEndian(span.Slice(l.OfferAt, 4));
+                return true;
+            }
+            if (World.ReadBytes(entity, "InteractionOfferRuntime") is not { } bytes || bytes.Length < need) return false;
+            guest = new EntityId(BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(l.GuestAt, 4)));
+            offerId = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(l.OfferAt, 4));
+            return true;
+        }
+        catch (Exception e) when (e is KilnUnavailableException or InvalidOperationException or ArgumentException)
+        {
+            return false;
+        }
+    }
 
     public bool IsDead(EntityId entity) =>
         (_combat && Combat.GetHealth(entity) is { Dead: true }) || Ecs.Has<Ecs.DisableColliderModeChanges>(entity);
