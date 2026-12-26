@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.38
+- **Plants and other single-harvest nodes should no longer give their yield twice when you press E at the same time.**
+  When Auto Loot harvests a plant, ripe crop, fog-nest crystal, creature drop pile, bait swarm or dual-component pickup
+  at the same moment you press E (or another player's Auto Loot reaches it), the second take is held back so the node
+  gives its yield once, while still allowing a retry if the first take rolled back with a full bag.
+- **Harvest nodes tried while your bag is full should now retry once you free room, and say why they stayed.** Before,
+  a fog-nest Archaic Essence node, wild plant, ripe crop or creature pile whose first harvest failed because your bag
+  was full stayed marked "already harvested" until you walked away long enough to reset the visit, with no notice or
+  log line. Auto Loot now notices when `DestroyOnLoot` did not fire, shows the inventory-full notice, logs the reason
+  (and reports it in `/autoloot near`), and retries once room opens (or periodically without spamming).
+- **Player-planted refilling fruit, nut and coffee trees should now be harvested automatically.** Grown player-planted
+  hazelnut, date palm, banana, coconut palm and coffee trees refill their own inventory over time; Auto Loot now reads
+  and collects their ready produce on the same schedule as farm animals, following "Ripe crops in a base" in bases,
+  "Plants" elsewhere, your skip/only/bag rules, and server inventory-access permissions.
+- The minimum Kiln is still **0.2.0-dev.32.24**. To update, replace the `.kiln` file with the new one.
+
 ## 0.2.37
 - **F8 follows Kiln's UI scale.** In the game and translucent looks, the settings window now follows
   “Match the game's UI scale”. The controls keep their compact size at 100%. The Skipped note still uses
