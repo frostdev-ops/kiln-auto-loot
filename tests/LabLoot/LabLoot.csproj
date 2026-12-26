@@ -32,6 +32,9 @@
     <Compile Include="../../src/Server/FallenEnemies.cs" Link="Mod/FallenEnemies.cs" />
     <Compile Include="../../src/Server/Release.cs" Link="Mod/Release.cs" />
     <Compile Include="../../src/Server/CandidateIndex.cs" Link="Mod/CandidateIndex.cs" />
+    <Compile Include="../../src/Server/DoorSight.cs" Link="Mod/DoorSight.cs" />
+    <Compile Include="../../src/Server/GameCalls.cs" Link="Mod/GameCalls.cs" />
+    <Compile Include="../../src/Server/PlantLootGuard.cs" Link="Mod/PlantLootGuard.cs" />
     <Compile Include="../../src/Server/PlayerLoot.cs" Link="Mod/PlayerLoot.cs" />
     <Compile Include="../../src/Server/LootCounters.cs" Link="Mod/LootCounters.cs" />
     <Compile Include="../../src/Server/NearReport.cs" Link="Mod/NearReport.cs" />
