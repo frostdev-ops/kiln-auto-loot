@@ -82,8 +82,9 @@ public static class LootRules
             float r = GroupRadius(group, s);
             if (distanceSquared > r * r) return Verdict.RadiusOut;
         }
-        // a corpse or chest is read and judged slot by slot (its yield list may lack loot added at the death)
-        if (released && (group == Group.Chest || (group == Group.Corpse && (rule.Flags & TemplateFlags.Drop) == 0)))
+        // a corpse, chest or refilling plant is read and judged slot by slot (its live inventory holds what is ready)
+        if (released && (group == Group.Chest || (group == Group.Corpse && (rule.Flags & TemplateFlags.Drop) == 0) ||
+            (rule.Flags & TemplateFlags.Refill) != 0))
             return Verdict.Allowed;
         if (filter.Picks)
         {

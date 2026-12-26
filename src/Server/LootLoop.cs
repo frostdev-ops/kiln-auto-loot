@@ -76,6 +76,8 @@ internal sealed class LootLoop
     private readonly CritterWatch _left = new("loot", "\"left\"");
     // corpses in reach the loop does not look into, and why (height window, radius, sight, a switch): one line per corpse
     private readonly CritterWatch _unread = new("loot", "\"not looked into\"");
+    // harvests still standing after a loot-all (DestroyOnLoot.shouldDestroy == 0): one line per target saying why (bag full / retrying)
+    private readonly CritterWatch _harvestStuck = new("harvest", "\"still standing\"");
     // where enemies fell (a dead enemy, an enemy's corpse, as the loop looks at them): a drop other things drop too that
     // lies near one is that enemy's, for "Loot corpses only" (FallenEnemies)
     private readonly FallenEnemies _fallen = new();
@@ -467,6 +469,7 @@ internal sealed class LootLoop
         _skipLeftLines = 0;
         _skipLeftCapSaid = false;
         _unread.Reset();
+        _harvestStuck.Reset();
         _spotsSaid.Clear();
         _fallen.Clear();
         if (_near is { } near) StopNear(near);
@@ -1237,20 +1240,23 @@ internal sealed class LootLoop
             ProbeTrace.Note(e, "container: the harvest does not fit the bag rules");
             return;   // checked before the accept too
         }
-        if (Release.IsLivestock(rule))
+        if (Release.IsPeriodicRefill(rule))
         {
-            // farm animals live in a base: a player whose user group may not access inventories (the game gives it no
-            // prompt at a chest) gets none of their produce; the slot moves would get past the game's own checks
+            // farm animals and player-planted refilling trees (InteractionLock CanAccessInventories): a player whose
+            // user group may not access inventories gets none of their produce; slot moves would bypass the game's check
+            var livestock = Release.IsLivestock(rule);
             if (!gp.MayOpenInventories)
             {
-                ProbeTrace.Note(e, "livestock: left, the player's user group may not access inventories");
-                Counters.LivestockNoAccess++;
+                ProbeTrace.Note(e, livestock
+                    ? "livestock: left, the player's user group may not access inventories"
+                    : "refill plant: left, the player's user group may not access inventories");
+                if (livestock) Counters.LivestockNoAccess++;
                 return;
             }
-            // read less than LivestockEveryMs ago: not due yet, so no sight check and no try (a base keeps hundreds)
+            // read less than LivestockEveryMs ago: not due yet, so no sight check and no try (a base keeps many)
             if (p.LivestockNext.TryGetValue(key, out var next) && _clock.NowMs < next)
             {
-                ProbeTrace.Note(e, "livestock: read again later");
+                ProbeTrace.Note(e, livestock ? "livestock: read again later" : "refill plant: read again later");
                 return;
             }
         }
@@ -1262,7 +1268,8 @@ internal sealed class LootLoop
                 UnreadSightLine(p, e, key, rule, d2);
             return;
         }
-        if (_game.LootTaken(e) == TakenState.Taken)
+        var taken = _game.LootTaken(e);
+        if (taken == TakenState.Taken)
         {
             ProbeTrace.Note(e, "container: already taken (DestroyOnLoot)");
             return;
@@ -1275,16 +1282,17 @@ internal sealed class LootLoop
         }
         Counters.ContainerTries++;
         var offer = _game.OfferOf(e);
-        if (Release.IsLivestock(rule))
+        if (Release.IsPeriodicRefill(rule))
         {
-            // a farm animal: its produce is read from its inventory and taken (loot-all, or slot moves when something
-            // stays), never with an accept; it refills slowly, so it is read again every LivestockEveryMs, not "done"
+            // farm animals and player-planted refilling trees: produce is read from live inventory and taken (loot-all,
+            // or slot moves when something stays), never with an accept; refills slowly, so polled every LivestockEveryMs
             var now = _clock.NowMs;
             if (p.LivestockNext.Count >= LivestockMemory)
                 foreach (var old in p.LivestockNext.Where(x => x.Value <= now).Select(x => x.Key).ToList()) p.LivestockNext.Remove(old);
             p.LivestockNext[key] = now + LivestockEveryMs;
-            Counters.LivestockReads++;
-            ProbeTrace.Note(e, "livestock: produce read");
+            var livestock = Release.IsLivestock(rule);
+            if (livestock) Counters.LivestockReads++;
+            ProbeTrace.Note(e, livestock ? "livestock: produce read" : "refill plant: produce read");
             TakeFromContainer(p, gp, e, key, rule, offer, at);
             return;
         }
@@ -1296,6 +1304,29 @@ internal sealed class LootLoop
                 Counters.Waiting++;
                 break;
             case TargetStep.AlreadyHarvested:
+                if (taken == TakenState.NotTaken && p.Visits.HarvestCheckDue(key))
+                {
+                    var free = BagOf(p, gp)?.FreeSlots ?? -1;
+                    var retry = p.Visits.ShouldRetryHarvest(key, free, out var bagFull);
+                    if (bagFull && p.Full.MayNotify()) InventoryFull(p);
+                    if (_harvestStuck.Left(key, () =>
+                            $"harvest: player {p.Entity} {rule.Name} (entity {e}): still standing after harvest attempt " +
+                            $"({(bagFull ? "bag full; waiting for room" : "not taken; retrying")})") is { } line)
+                        _keyLine(line);
+                    if (retry)
+                    {
+                        ProbeTrace.Note(e, bagFull
+                            ? "container: harvest did not take it (bag full); periodic retry"
+                            : "container: previous harvest did not take it; retrying");
+                        TakeFromContainer(p, gp, e, key, rule, offer, at);
+                        break;
+                    }
+                    ProbeTrace.Note(e, "container: harvest did not take it (bag full); waiting for room");
+                }
+                else if (taken == TakenState.NotTaken)
+                    ProbeTrace.Note(e, p.Visits.IsWaitingForRoom(key)
+                        ? "container: harvest did not take it (bag full); waiting for room"
+                        : "container: waiting to verify previous harvest (DestroyOnLoot not yet set)");
                 Counters.AlreadyHarvested++;
                 break;
             case TargetStep.Accept:

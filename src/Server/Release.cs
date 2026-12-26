@@ -56,17 +56,24 @@ internal static class Release
     public static bool IsPausingEnemy(TemplateRule rule, bool dead) =>
         rule.Group == Group.Enemy && (rule.Flags & TemplateFlags.Animal) == 0 && !dead;
 
+    /// <summary>A planted fruit, nut or coffee tree whose own inventory refills slowly over time
+    /// (<see cref="TemplateFlags.Refill"/>): polled on the livestock cadence, read slot by slot, never harvest-once.</summary>
+    public static bool IsRefill(TemplateRule rule) => (rule.Flags & TemplateFlags.Refill) != 0;
+
     /// <summary>One harvest per visit, also without an offer. Ground loot on the container path too (the fog-nest
-    /// crystals), and the piles a creature leaves (<see cref="IsDrop"/>): one loot-all per visit, also while the bag is
-    /// full.</summary>
-    public static bool HarvestOnce(TemplateRule rule) => rule.Group is Group.Plant or Group.Farm or Group.Ground || IsDrop(rule);
+    /// crystals), and the piles a creature leaves (<see cref="IsDrop"/>): one loot-all per visit, retried if
+    /// DestroyOnLoot shows it did not take. Refilling trees stay standing and refill their inventory, so they are not
+    /// harvest-once.</summary>
+    public static bool HarvestOnce(TemplateRule rule) =>
+        (rule.Group is Group.Plant or Group.Farm or Group.Ground || IsDrop(rule)) && !IsRefill(rule);
 
     /// <summary>A corpse group pile a creature leaves (bones, bat fur, critter parts: TemplateFlags.Drop).</summary>
     public static bool IsDrop(TemplateRule rule) => rule.Group == Group.Corpse && (rule.Flags & TemplateFlags.Drop) != 0;
 
     /// <summary>Targets whose loot-all is a harvest (the yield goes straight into the inventory, past the slot filter): their
-    /// inventory is not read for the slot filter, and a loot-all goes out even when the inventory reads empty.</summary>
-    public static bool IsHarvest(TemplateRule rule) => rule.Group is Group.Plant or Group.Farm;
+    /// inventory is not read for the slot filter, and a loot-all goes out even when the inventory reads empty. Refilling
+    /// trees hold their produce in their live inventory and go through the slot filter instead.</summary>
+    public static bool IsHarvest(TemplateRule rule) => rule.Group is Group.Plant or Group.Farm && !IsRefill(rule);
 
     /// <summary>Ground loot on the container path whose inventory cannot be read gets its loot-all anyway, like a harvest:
     /// the fog-nest crystals (Archaic Essence) have a default inventory that is only handed over by the loot-all (the
@@ -74,16 +81,21 @@ internal static class Release
     /// bat fur) are built the same way. A readable one keeps the slot filter.</summary>
     public static bool LootUnread(TemplateRule rule) => rule.Group == Group.Ground || IsDrop(rule);
 
-    /// <summary>Corpses and chests that read empty are skipped instead of sent another loot-all (they stay in the world
-    /// after looting; another loot-all would move nothing). A creature's pile is not: its default inventory may not be
-    /// in its inventory yet, and the loot-all hands it over (once per visit, <see cref="HarvestOnce"/>; the pile goes
-    /// when it is looted).</summary>
+    /// <summary>Corpses, chests and refilling containers that read empty are skipped instead of sent another loot-all
+    /// (they stay in the world after looting; another loot-all would move nothing). A creature's pile is not: its default
+    /// inventory may not be in its inventory yet, and the loot-all hands it over (once per visit, <see cref="HarvestOnce"/>;
+    /// the pile goes when it is looted).</summary>
     public static bool SkipWhenEmpty(TemplateRule rule) =>
-        (rule.Group is Group.Corpse or Group.Chest or Group.Enemy or Group.Livestock) && !IsDrop(rule);
+        (rule.Group is Group.Corpse or Group.Chest or Group.Enemy or Group.Livestock || IsRefill(rule)) && !IsDrop(rule);
 
     /// <summary>A farm animal's produce (group livestock) is taken from its inventory without an accept: the animal's
     /// offer upgrades a baby, pets an animal with nothing to give, and an accept the mod sends moves nothing. The game
     /// refills it slowly, so it is never "done" (no visit table) but read again every
     /// <see cref="LootLoop.LivestockEveryMs"/>.</summary>
     public static bool IsLivestock(TemplateRule rule) => rule.Group == Group.Livestock;
+
+    /// <summary>Refilling containers (grown farm animals and player-planted refilling trees): require inventory access
+    /// permission, polled every <see cref="LootLoop.LivestockEveryMs"/>, and emptied straight from their inventory
+    /// without an accept.</summary>
+    public static bool IsPeriodicRefill(TemplateRule rule) => IsLivestock(rule) || IsRefill(rule);
 }

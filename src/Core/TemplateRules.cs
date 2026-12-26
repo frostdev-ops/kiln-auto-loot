@@ -205,7 +205,8 @@ public static class TemplateRules
         if (t.HasPickup()) return Pickup(t, name, c);
         if (IsBareSwarm(t, name, c)) return Rule(t, Group.Critter, TemplateFlags.Swarm);
         if (c.Dropped.Contains(t.Guid) && IsGenericDrop(t)) return Rule(t, Group.Ground, TemplateFlags.Generic);
-        if (t.Has("InteractionOfferRuntime") && (t.Has("DefaultInventory") || t.Has("RandomLoot"))) return Container(t, name, c);
+        if (t.Has("InteractionOfferRuntime") && (t.Has("DefaultInventory") || t.Has("RandomLoot") || t.Has("InteractionLootRefill")))
+            return Container(t, name, c);
         return null;
     }
 
@@ -365,6 +366,9 @@ public static class TemplateRules
         if (name.StartsWith("lootpickup_material", StringComparison.Ordinal) && !t.Has("Destructible"))
             return Rule(t, Group.Corpse, flags | TemplateFlags.Drop);
         if (name.Contains("locked")) return null;                                              // opened with a key, by the player
+        // player-planted fruit, nut and coffee trees: refill their own inventory slowly (like livestock) and stay standing
+        if (name.Contains("_harvest") && !t.Has("RandomLoot") && t.Has("InteractionLootRefill") && t.Has("InventorySetup") && t.Has("Destructible"))
+            return Rule(t, Group.Plant, TemplateFlags.Refill);
         // trees that give nuts or beans and stay standing (harvested in place, refilled later)
         if (name.Contains("_harvest") && !t.Has("RandomLoot") && t.Has("DefaultInventory")) return Rule(t, Group.Plant, TemplateFlags.None);
         // world chests: random loot in a container with an inventory
