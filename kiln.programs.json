@@ -1,9 +1,0 @@
-{
-  "format": 1,
-  "programs": {
-    "kiln_auto_loot_pulls": {
-      "flags": ["system", "hostOnly"],
-      "otherRead": ["SpawnTime"]
-    }
-  }
-}
